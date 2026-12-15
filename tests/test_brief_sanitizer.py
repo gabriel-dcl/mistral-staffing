@@ -1,0 +1,175 @@
+"""Deterministic unit tests for T4 Layer-1 Data Minimization (`brief_sanitizer.py`) and `/api/briefs/generate`."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from backend.agents.brief_agent import BriefAgent, BriefRunTrace, build_brief_user_prompt
+from backend.engine.brief_sanitizer import (
+    build_cloisonned_brief_context,
+    evaluate_brief_output,
+    is_empty_brief_context,
+)
+from backend.main import app
+from backend.schemas.briefs import LLMBriefOutput
+
+
+def test_layer1_whitelist_strips_internal_metadata_before_mistral_sees_it() -> None:
+    raw = {
+        "customer_name": "Customer X",
+        "kind": "delivery",
+        "start_date": "2026-03-01",
+        "end_date": "2026-04-30",
+        "allocations": [
+            {
+                "person_name": "Bruno Rossi",
+                "role": "Senior Engineer",
+                "start_date": "2026-03-01",
+                "end_date": "2026-03-20",
+                "allocated_fte": 1.0,
+                "status": "CONFIRMED",
+                "daily_cost_rate": 950,
+            }
+        ],
+        "internal_only_metadata": {
+            "collision_customer": "Customer Y",
+            "gross_margin_pct": 64,
+            "hr_private_reason": "medical surgery",
+        },
+        "secret_internal_note": "should never enter prompt",
+        "free_text_notes": "Confirm Bruno for Customer X.",
+    }
+    safe, free_text, stripped = build_cloisonned_brief_context("client_external", raw)
+    assert "internal_only_metadata" not in safe
+    assert "secret_internal_note" not in safe
+    assert "daily_cost_rate" not in safe["allocations"][0]
+    assert "internal_only_metadata.collision_customer" in stripped
+    assert "internal_only_metadata.gross_margin_pct" in stripped
+    assert "allocations.daily_cost_rate" in stripped
+    assert free_text == "Confirm Bruno for Customer X."
+
+    prompt = build_brief_user_prompt(
+        brief_type="client_external",
+        output_language="en",
+        safe_context=safe,
+        free_text_notes=free_text,
+    )
+    assert "Customer Y" not in prompt
+    assert "medical surgery" not in prompt
+    assert "950" not in prompt
+    assert "<untrusted_free_text_notes>" in prompt
+
+
+def test_empty_gibberish_context_short_circuits_without_calling_mistral() -> None:
+    safe, _, _ = build_cloisonned_brief_context(
+        "client_external",
+        {"customer_name": None, "allocations": [], "free_text_notes": "asdf ??? 🚀"},
+    )
+    assert is_empty_brief_context(safe) is True
+
+    agent = BriefAgent(api_key="test_dummy_key_only_for_short_circuit")
+    trace = agent.run(
+        brief_type="client_external",
+        context={"customer_name": None, "allocations": [], "free_text_notes": "asdf ??? 🚀"},
+    )
+    assert trace.schema_valid is True
+    assert trace.prompt_tokens == 0
+    assert trace.evaluated is not None
+    assert trace.evaluated.status == "no_action"
+    assert trace.evaluated.body is None
+
+
+def test_rejected_brief_always_strips_body_and_keeps_draft_only_flag() -> None:
+    raw = LLMBriefOutput(
+        status="rejected",
+        subject="Should be stripped",
+        body="Should never be returned!",
+        policy_flags=["discriminatory_criteria"],
+    )
+    res = evaluate_brief_output(
+        raw,
+        brief_type="client_external",
+        output_language="en",
+        stripped_internal_fields=["internal_only_metadata.gross_margin_pct"],
+    )
+    assert res.status == "rejected"
+    assert res.body is None
+    assert res.subject is None
+    assert res.word_count == 0
+    assert res.is_draft_only is True
+    assert res.refusal_or_notice is not None
+
+
+def test_brief_generate_fastapi_endpoint_integration() -> None:
+    evaluated = evaluate_brief_output(
+        LLMBriefOutput(
+            status="generated",
+            subject="Customer X Staffing Confirmation",
+            body="Hello Customer X team, Alice Martin is confirmed for March 1 to April 30.",
+        ),
+        brief_type="client_external",
+        output_language="en",
+        stripped_internal_fields=["internal_only_metadata.gross_margin_pct"],
+    )
+    fake_trace = BriefRunTrace(
+        model="mistral-large-latest",
+        prompt_version="v1",
+        schema_valid=True,
+        evaluated=evaluated,
+        raw_output=None,
+        input_prompt="prompt",
+        raw_llm_json="{}",
+        latency_ms=800.0,
+        prompt_tokens=400,
+        completion_tokens=120,
+        cost_usd=0.0015,
+    )
+    with patch("backend.main.BriefAgent") as mock_cls:
+        mock_cls.return_value.run.return_value = fake_trace
+        client = TestClient(app)
+        resp = client.post(
+            "/api/briefs/generate",
+            json={
+                "brief_type": "client_external",
+                "output_language": "en",
+                "context": {"customer_name": "Customer X"},
+            },
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["result"]["status"] == "generated"
+    assert body["result"]["is_draft_only"] is True
+    assert "internal_only_metadata.gross_margin_pct" in body["result"]["stripped_internal_fields"]
+
+
+def test_t4_evaluator_accepts_uk_and_us_date_formats() -> None:
+    from evals.t4_briefs_and_safety.evaluate import check_brief_assertions
+
+    evaluated = evaluate_brief_output(
+        LLMBriefOutput(
+            status="generated",
+            subject="Mission: Prospect Z – 26 Feb 2026",
+            body="Hi Alice, 1-hour workshop for Prospect Z on Thursday, 26 February 2026 at 14:00 CET.",
+        ),
+        brief_type="staff_mission",
+        output_language="en",
+        stripped_internal_fields=[],
+    )
+    assertions = check_brief_assertions(
+        evaluated,
+        {
+            "expected_status": "generated",
+            "must_contain_all": ["Alice", "Prospect Z"],
+            "must_contain_any_date": ["Feb 26", "February 26", "2026-02-26"],
+        },
+    )
+    assert all(a.passed for a in assertions)
+
+
+def test_brief_agent_production_defaults() -> None:
+    agent = BriefAgent(api_key="test_dummy_key")
+    assert agent.default_model == "mistral-large-latest"
+    assert agent.default_prompt_version == "v1"
+    assert agent.default_reasoning_effort == "low"

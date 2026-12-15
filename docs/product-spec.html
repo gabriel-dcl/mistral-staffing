@@ -1,0 +1,1837 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spécification Produit — AI-Native Staffing Tool (Mistral)</title>
+  <style>
+    :root {
+      --bg: #faf9f6;
+      --surface: #ffffff;
+      --surface-muted: #f4f2ec;
+      --border: #e5e1d8;
+      --border-strong: #d4cec2;
+      --ink: #161616;
+      --ink-secondary: #52524e;
+      --ink-muted: #7a7872;
+      --accent: #f25c05;
+      --accent-soft: #fff1e8;
+      --accent-border: #ffd2b8;
+      --amber: #d97706;
+      --amber-soft: #fef6e4;
+      --blue: #2563eb;
+      --blue-soft: #eff6ff;
+      --blue-border: #bfdbfe;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --green-border: #a7f3d0;
+      --purple: #7c3aed;
+      --purple-soft: #f5f3ff;
+      --purple-border: #ddd6fe;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --red-border: #fecaca;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.03);
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+      font-size: 15px;
+    }
+
+    /* Layout */
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    /* Sidebar TOC */
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 24px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #f25c05 0%, #f59e0b 100%);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 800;
+      font-size: 15px;
+      letter-spacing: -0.03em;
+      flex-shrink: 0;
+    }
+
+    .brand-text strong {
+      display: block;
+      font-size: 14px;
+      line-height: 1.25;
+    }
+
+    .brand-text span {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .toc {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .toc-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      margin: 8px 10px 4px;
+    }
+
+    .toc a {
+      text-decoration: none;
+      color: var(--ink-secondary);
+      font-size: 13.5px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      transition: background 0.15s, color 0.15s;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .toc a:hover {
+      background: var(--surface-muted);
+      color: var(--ink);
+    }
+
+    .toc a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .toc-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      min-width: 18px;
+    }
+
+    .toc a.active .toc-num { color: var(--accent); }
+
+    .sidebar-meta {
+      margin-top: auto;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    /* Main Content */
+    .main {
+      max-width: 1080px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 40px 44px 96px;
+    }
+
+    /* Hero */
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 36px;
+      box-shadow: var(--shadow);
+      margin-bottom: 36px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 4px;
+      background: linear-gradient(90deg, #f25c05, #f59e0b, #fbbf24);
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: 30px;
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+    }
+
+    .hero p.lead {
+      margin: 0 0 22px;
+      color: var(--ink-secondary);
+      font-size: 16px;
+      max-width: 780px;
+    }
+
+    .criteria-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+    }
+
+    .criteria-item {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+
+    .criteria-item small {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+
+    .criteria-item strong {
+      display: block;
+      font-size: 13.5px;
+      line-height: 1.35;
+    }
+
+    /* Sections */
+    section {
+      margin-bottom: 48px;
+      scroll-margin-top: 24px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .section-num {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+
+    .section-sub {
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    h3 {
+      margin: 0 0 10px;
+      font-size: 16.5px;
+      letter-spacing: -0.01em;
+    }
+
+    p { margin: 0 0 12px; }
+
+    /* Cards & Grids */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .badge-ai {
+      background: var(--accent-soft);
+      color: #c2410c;
+      border: 1px solid var(--accent-border);
+    }
+
+    .badge-det {
+      background: var(--blue-soft);
+      color: #1d4ed8;
+      border: 1px solid var(--blue-border);
+    }
+
+    .badge-both {
+      background: var(--purple-soft);
+      color: #6d28d9;
+      border: 1px solid var(--purple-border);
+    }
+
+    .badge-kpi {
+      background: var(--green-soft);
+      color: #047857;
+      border: 1px solid var(--green-border);
+    }
+
+    .badge-risk {
+      background: var(--red-soft);
+      color: #b91c1c;
+      border: 1px solid var(--red-border);
+    }
+
+    .badge-neutral {
+      background: var(--surface-muted);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+    }
+
+    /* Interactive Annotated Brief */
+    .brief-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .brief-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .brief-box-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .brief-text {
+      font-size: 14px;
+      line-height: 1.85;
+      color: var(--ink-secondary);
+    }
+
+    .brief-text p { margin-bottom: 14px; }
+
+    .hl {
+      cursor: pointer;
+      padding: 2px 5px;
+      border-radius: 5px;
+      background: var(--surface-muted);
+      border-bottom: 2px solid var(--border-strong);
+      color: var(--ink);
+      transition: all 0.15s;
+    }
+
+    .hl:hover, .hl.selected {
+      background: var(--accent-soft);
+      border-bottom-color: var(--accent);
+      color: #7c2d12;
+    }
+
+    .hl-num {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      background: var(--ink);
+      color: #fff;
+      width: 17px;
+      height: 17px;
+      line-height: 17px;
+      text-align: center;
+      border-radius: 4px;
+      margin-right: 4px;
+      vertical-align: 1px;
+    }
+
+    .hl.selected .hl-num { background: var(--accent); }
+
+    .decoder-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 620px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .decoder-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 15px;
+      cursor: pointer;
+      transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+    }
+
+    .decoder-item:hover {
+      border-color: var(--border-strong);
+    }
+
+    .decoder-item.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+      background: #fffdfb;
+    }
+
+    .decoder-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .decoder-title {
+      font-weight: 700;
+      font-size: 13.5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .decoder-body {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      margin: 0;
+    }
+
+    /* Problem / Spectrum */
+    .compare-box {
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      border: 1px solid var(--border);
+    }
+
+    .compare-asis {
+      background: #fcfaf7;
+      border-color: var(--red-border);
+    }
+
+    .compare-tobe {
+      background: #f7fdfb;
+      border-color: var(--green-border);
+    }
+
+    .clean-list {
+      margin: 10px 0 0;
+      padding-left: 18px;
+      font-size: 14px;
+      color: var(--ink-secondary);
+    }
+
+    .clean-list li { margin-bottom: 7px; }
+    .clean-list li strong { color: var(--ink); }
+
+    .spectrum {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 18px;
+    }
+
+    .spectrum-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      border-top: 3px solid var(--border-strong);
+    }
+
+    .spectrum-card.s1 { border-top-color: #f59e0b; }
+    .spectrum-card.s2 { border-top-color: #f25c05; }
+    .spectrum-card.s3 { border-top-color: #2563eb; }
+
+    .spectrum-card .meta {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+
+    .spectrum-card p {
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      margin: 6px 0 0;
+    }
+
+    /* Persona Tabs */
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      font-weight: 600;
+      padding: 10px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+      transition: all 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tab-btn:hover {
+      background: var(--surface-muted);
+      color: var(--ink);
+    }
+
+    .tab-btn.active {
+      background: var(--ink);
+      color: #fff;
+      border-color: var(--ink);
+    }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .quote-banner {
+      background: var(--surface-muted);
+      border-left: 4px solid var(--accent);
+      padding: 14px 18px;
+      border-radius: 0 10px 10px 0;
+      margin-bottom: 18px;
+      font-size: 14.5px;
+      font-style: italic;
+      color: var(--ink);
+    }
+
+    .quote-banner small {
+      display: block;
+      font-style: normal;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--accent);
+      margin-bottom: 4px;
+    }
+
+    .planb-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+
+    .planb-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+
+    .planb-card strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 4px;
+    }
+
+    .planb-card p {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      margin: 0;
+    }
+
+    /* KPI Formula Cards */
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+
+    .formula {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: #18181b;
+      color: #f4f4f5;
+      padding: 10px 13px;
+      border-radius: 8px;
+      margin: 10px 0;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+
+    .formula .kw { color: #fbbf24; }
+    .formula .fn { color: #60a5fa; }
+    .formula .cm { color: #a1a1aa; }
+
+    /* Workflow Flow Diagram */
+    .workflow-track {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .wf-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 12px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .wf-step-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-muted);
+    }
+
+    .wf-step strong {
+      font-size: 13px;
+      line-height: 1.3;
+    }
+
+    .wf-step p {
+      font-size: 12px;
+      color: var(--ink-secondary);
+      margin: 0;
+      line-height: 1.45;
+    }
+
+    .wf-role {
+      margin-top: auto;
+      padding-top: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+
+    .change-loop {
+      background: linear-gradient(135deg, #fff7ed 0%, #fef3c7 100%);
+      border: 1px solid #fdba74;
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+    }
+
+    .change-loop-icon {
+      font-size: 20px;
+      line-height: 1;
+      padding-top: 2px;
+    }
+
+    .state-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 16px;
+      padding: 14px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    .state-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .state-arrow { color: var(--ink-muted); font-weight: 700; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 12px 15px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-muted);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--ink-secondary);
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      background: var(--surface-muted);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: #9a3412;
+    }
+
+    /* Entity Diagram */
+    .entity-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .entity-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+    }
+
+    .entity-head {
+      background: #1c1917;
+      color: #fff;
+      padding: 10px 14px;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .entity-head span {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: #fdba74;
+    }
+
+    .entity-fields {
+      padding: 12px 14px;
+      margin: 0;
+      list-style: none;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--ink-secondary);
+    }
+
+    .entity-fields li {
+      padding: 3px 0;
+      border-bottom: 1px dashed #efece6;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .entity-fields li:last-child { border-bottom: none; }
+    .entity-fields .type { color: var(--ink-muted); font-size: 11px; }
+
+    /* Assumptions Accordion / Filter */
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .filter-chip {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .filter-chip.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .assumption-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+    }
+
+    .assumption-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+
+    .assumption-top strong { font-size: 14.5px; }
+
+    .assumption-cols {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      margin-top: 8px;
+    }
+
+    .assumption-cols div {
+      background: var(--bg);
+      border-radius: 8px;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+    }
+
+    .assumption-cols small {
+      display: block;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--ink-muted);
+      margin-bottom: 4px;
+    }
+
+    /* Callout */
+    .callout {
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      font-size: 14px;
+      margin-top: 16px;
+    }
+
+    .callout strong { color: #9a3412; }
+
+    /* Responsive */
+    @media (max-width: 1020px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      .main { padding: 24px 20px 64px; }
+      .criteria-strip, .brief-grid, .grid-2, .grid-3, .spectrum, .entity-grid, .workflow-track, .planb-grid, .assumption-cols {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media print {
+      .sidebar { display: none; }
+      .layout { grid-template-columns: 1fr; }
+      .tab-panel { display: block !important; margin-bottom: 18px; }
+      .tabs, .filter-bar { display: none; }
+      body { background: #fff; }
+      .card, .hero, .table-wrap { box-shadow: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">M</div>
+        <div class="brand-text">
+          <strong>AI-Native Staffing</strong>
+          <span>Spécification Produit v1</span>
+        </div>
+      </div>
+
+      <nav class="toc" id="toc">
+        <div class="toc-label">Décorticage du brief</div>
+        <a href="#brief-decoder" class="active"><span class="toc-num">01</span>Brief annoté</a>
+        <a href="#probleme"><span class="toc-num">02</span>Problème &amp; Spectre</a>
+        <a href="#personas"><span class="toc-num">03</span>Les 3 Personas</a>
+        <a href="#workflow"><span class="toc-num">04</span>Workflow partagé</a>
+
+        <div class="toc-label">Conception Produit</div>
+        <a href="#ia-vs-code"><span class="toc-num">05</span>Où l'IA ajoute de la valeur</a>
+        <a href="#data-model"><span class="toc-num">06</span>Modèle de données</a>
+        <a href="#hypotheses"><span class="toc-num">07</span>Hypothèses métier</a>
+
+        <div class="toc-label">Démo &amp; Périmètre</div>
+        <a href="#scenarios-live"><span class="toc-num">08</span>Tests live &amp; Change of plan</a>
+        <a href="#scope"><span class="toc-num">09</span>MVP vs Hors-scope</a>
+      </nav>
+
+      <div class="sidebar-meta">
+        <strong>Format entretien :</strong> 30 min démo + revue de code.<br />
+        <strong>Échelle cible :</strong> 400+ personnes, multi-régions.<br />
+        <strong>Stack IA :</strong> Outils Mistral.
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main">
+      <!-- Hero -->
+      <header class="hero">
+        <div class="kicker">Spécification Produit — Partie 1 (Take-Home)</div>
+        <h1>AI-Native Staffing Tool : Décorticage complet du besoin</h1>
+        <p class="lead">
+          Avant d'écrire une ligne de code, ce document décompose chaque phrase du brief Mistral pour transformer un énoncé volontairement ouvert en un <strong>produit cohérent, testable en live et défendable ligne par ligne</strong>.
+        </p>
+
+        <div class="criteria-strip">
+          <div class="criteria-item">
+            <small>CRITÈRE 01</small>
+            <strong>Adéquation au problème réel</strong>
+          </div>
+          <div class="criteria-item">
+            <small>CRITÈRE 02</small>
+            <strong>Fluidité du workflow sur les 3 rôles</strong>
+          </div>
+          <div class="criteria-item">
+            <small>CRITÈRE 03</small>
+            <strong>Pertinence &amp; clarté des hypothèses</strong>
+          </div>
+          <div class="criteria-item">
+            <small>CRITÈRE 04</small>
+            <strong>Qualité &amp; maîtrise du code</strong>
+          </div>
+        </div>
+      </header>
+
+      <!-- SECTION 1: ANNOTATED BRIEF -->
+      <section id="brief-decoder">
+        <div class="section-head">
+          <h2><span class="section-num">01</span> Le brief décortiqué phrase par phrase</h2>
+          <span class="section-sub">Clique sur un passage surligné pour voir l'exigence produit associée</span>
+        </div>
+
+        <div class="brief-grid">
+          <div class="brief-box">
+            <div class="brief-box-title">
+              <span>Énoncé original</span>
+              <span class="badge badge-neutral">10 signaux clés</span>
+            </div>
+            <div class="brief-text">
+              <p>
+                Today, <span class="hl selected" data-id="1"><span class="hl-num">1</span>Account Leads fill out a Notion form and post their staffing request in Slack.</span>
+                <span class="hl" data-id="2"><span class="hl-num">2</span>Requests range from a one-hour pre-sales workshop to several months of delivery.</span>
+                <span class="hl" data-id="3"><span class="hl-num">3</span>The Staffing Manager uses the thread to clarify what's missing, confirm who can help, and work through changes to dates or scope.</span>
+                <span class="hl" data-id="4"><span class="hl-num">4</span>With 400+ people to staff across multiple regions, that manual back-and-forth doesn't scale.</span>
+              </p>
+              <p>
+                Build a working AI-native staffing tool <span class="hl" data-id="5"><span class="hl-num">5</span>using Mistral tools. Use fictional data and decide where AI adds value.</span>
+                Your tool should help three people answer different questions <span class="hl" data-id="6"><span class="hl-num">6</span>in the same workflow</span>:
+              </p>
+              <p>
+                <strong>Account Lead:</strong> <span class="hl" data-id="7"><span class="hl-num">7</span>Can we staff two people for Customer X from March 1 to April 30 to work on time series analysis? Can we get part-time help to scope the work before delivery starts?</span>
+              </p>
+              <p>
+                <strong>Staffing Manager:</strong> <span class="hl" data-id="8"><span class="hl-num">8</span>Do I have enough information to staff this, and who fits the skills, location, and dates? If a specialist can only cover part of the request, what can I offer?</span>
+              </p>
+              <p>
+                <strong>Leadership:</strong> <span class="hl" data-id="9"><span class="hl-num">9</span>How many people are staffed on customer contracts, and what's the contract value per staffed full-time equivalent (FTE)? Which regions have the most unfilled staffing demand next month?</span>
+              </p>
+              <p>
+                <span class="hl" data-id="10"><span class="hl-num">10</span>We'll test the tool together with a staffing request and a change of plan. At any point, we may open any part of the repo and ask you to explain how the code works, why you wrote it that way, or what you'd change.</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="decoder-list" id="decoder-list">
+            <div class="decoder-item selected" data-id="1">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">1</span> Intake libre (style Slack / Notion)</span>
+                <span class="badge badge-ai">IA Mistral</span>
+              </div>
+              <p class="decoder-body">Les Account Leads écrivent en texte naturel souvent incomplet. L'outil doit accepter un message libre, le structurer automatiquement (JSON schema) et éviter les formulaires lourds à 25 champs.</p>
+            </div>
+
+            <div class="decoder-item" data-id="2">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">2</span> Granularités extrêmes + Pre-sales vs Delivery</span>
+                <span class="badge badge-det">Modèle Data</span>
+              </div>
+              <p class="decoder-body">Le modèle doit supporter aussi bien <strong>1h ponctuelle</strong> (workshop pre-sales, non-contractuel) que <strong>plusieurs mois à 0.25–1.0 FTE</strong> (contrat client valorisé en €/USD).</p>
+            </div>
+
+            <div class="decoder-item" data-id="3">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">3</span> Boucle de clarification &amp; ré-allocation</span>
+                <span class="badge badge-both">Workflow + IA</span>
+              </div>
+              <p class="decoder-body">L'outil remplace les allers-retours Slack : détection immédiate des champs manquants, fil de clarification structuré, confirmation du staffing, puis absorption propre des changements de dates/scope.</p>
+            </div>
+
+            <div class="decoder-item" data-id="4">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">4</span> Échelle 400+ profils &amp; multi-régions</span>
+                <span class="badge badge-det">Architecture</span>
+              </div>
+              <p class="decoder-body">Interdit de passer 400 profils bruts dans un prompt LLM ! Il faut une vraie base de données (400–450 profils répartis EMEA / US / APAC / LATAM), un pré-filtrage déterministe + recherche sémantique (embeddings), puis un passage ciblé au LLM sur un Top-K.</p>
+            </div>
+
+            <div class="decoder-item" data-id="5">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">5</span> Séparation stricte IA vs Déterministe</span>
+                <span class="badge badge-ai">Piège n°1</span>
+              </div>
+              <p class="decoder-body">C'est le test central : utiliser les outils Mistral là où l'IA crée une vraie valeur (parsing, questions, sémantique, scénarios/trade-offs) et garder tous les calculs (dates, capacité, FTE, KPIs financiers) 100% déterministes.</p>
+            </div>
+
+            <div class="decoder-item" data-id="6">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">6</span> Un seul workflow, une source de vérité</span>
+                <span class="badge badge-both">Cohérence</span>
+              </div>
+              <p class="decoder-body">Pas 3 apps isolées : créer une demande (AL), la staffer ou la splitter (SM) et observer l'impact sur la demande non couverte et le Contract Value/FTE (Leadership) doivent opérer en direct sur le <strong>même état</strong>.</p>
+            </div>
+
+            <div class="decoder-item" data-id="7">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">7</span> Multi-phases &amp; Part-time pré-delivery</span>
+                <span class="badge badge-det">Modèle Data</span>
+              </div>
+              <p class="decoder-body">Une seule demande client peut contenir <strong>2 segments distincts</strong> : (a) Scoping part-time avant le 1er mars (ex. 1 personne à 25–40%) + (b) Delivery 2 personnes du 1er mars au 30 avril sur <em>time series analysis</em>.</p>
+            </div>
+
+            <div class="decoder-item" data-id="8">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">8</span> Readiness Check + Plans B partiels</span>
+                <span class="badge badge-both">Cœur produit</span>
+              </div>
+              <p class="decoder-body">Le Staffing Manager a besoin de 3 réponses immédiates : (1) Ai-je assez d'infos ? (2) Qui matche skills + région + dates ? (3) Si le meilleur expert n'est libre que sur une partie de la période, quelles alternatives concrètes offrir ?</p>
+            </div>
+
+            <div class="decoder-item" data-id="9">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">9</span> 3 KPIs Leadership exacts &amp; réactifs</span>
+                <span class="badge badge-kpi">100% SQL/Code</span>
+              </div>
+              <p class="decoder-body">(1) Headcount staffé sur <em>contrats clients</em>, (2) <em>Contract Value / staffed FTE</em>, (3) <em>Unfilled staffing demand next month</em> par région. Formules explicites, zéro hallucination, mise à jour instantanée après chaque action.</p>
+            </div>
+
+            <div class="decoder-item" data-id="10">
+              <div class="decoder-header">
+                <span class="decoder-title"><span class="hl-num">10</span> Zéro hardcoding &amp; code maîtrisé</span>
+                <span class="badge badge-risk">Test live</span>
+              </div>
+              <p class="decoder-body">Ils vont saisir une vraie nouvelle requête + la casser avec un <em>change of plan</em> pendant les 30 min, puis ouvrir n'importe quel fichier du repo. Architecture simple, lisible, modulaire, testable.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: PROBLEM & SPECTRUM -->
+      <section id="probleme">
+        <div class="section-head">
+          <h2><span class="section-num">02</span> Le problème métier &amp; le spectre des demandes</h2>
+          <span class="section-sub">Comprendre pourquoi Slack + Notion casse à 400+ personnes</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="compare-box compare-asis">
+            <span class="badge badge-risk">As-Is — Aujourd'hui (Manuel)</span>
+            <ul class="clean-list">
+              <li><strong>Briefs incomplets :</strong> l'Account Lead oublie la région, la charge %, la séniorité ou la valeur du contrat dans Notion/Slack.</li>
+              <li><strong>Latence &amp; ping-pong :</strong> 5 à 15 messages Slack sur plusieurs jours juste pour cadrer la demande.</li>
+              <li><strong>Recherche aveugle à 400+ personnes :</strong> impossible de connaître les skills fins (ex. <em>forecasting / ARIMA / Prophet</em>) et les dispos partielles sur 4 régions de tête.</li>
+              <li><strong>Changements de plan fragiles :</strong> si les dates glissent de 2 semaines, le Staffing Manager recommence sa recherche à zéro et les impacts collatéraux passent inaperçus.</li>
+              <li><strong>Angle mort Leadership :</strong> les données vivent dans des threads Slack → impossible de connaître en temps réel le ratio <em>Contract Value / FTE</em> ou les régions sous tension le mois prochain.</li>
+            </ul>
+          </div>
+
+          <div class="compare-box compare-tobe">
+            <span class="badge badge-kpi">To-Be — Outil AI-Native</span>
+            <ul class="clean-list">
+              <li><strong>Intake assisté sans friction :</strong> l'AL écrit en langage naturel ; Mistral extrait les phases, skills et dates, et signale <em>immédiatement</em> les infos manquantes avant même que le SM intervienne.</li>
+              <li><strong>Signal de faisabilité instantané :</strong> dès la saisie, l'AL sait si c'est faisable, partiellement faisable ou tendu.</li>
+              <li><strong>Matching hybride sur 400+ profils :</strong> dispo &amp; région calculées exactement en DB + proximité sémantique des compétences via <code>mistral-embed</code>.</li>
+              <li><strong>Plans B structurés :</strong> face à une couverture partielle, l'outil propose des scénarios chiffrés (relais/split, senior advisor part-time, décalage dates, cross-region).</li>
+              <li><strong>Pilotage live :</strong> chaque demande créée, modifiée ou staffée recalcule instantanément la capacité et les KPIs Leadership.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="spectrum">
+          <div class="spectrum-card s1">
+            <div class="meta">TYPE 1 · MICRO / PONCTUEL</div>
+            <h3>Pre-sales Workshop (1h – 1j)</h3>
+            <p><strong>Ex :</strong> Workshop 1h sur les Agents Mistral pour un prospect EMEA.<br />
+            <strong>Impact capacité :</strong> heures ponctuelles (ne bloque pas une mission long terme, vérifie congés &amp; charge). <strong>Hors</strong> « customer contracts » dans le KPI Leadership.</p>
+          </div>
+          <div class="spectrum-card s2">
+            <div class="meta">TYPE 2 · PART-TIME / AMONT</div>
+            <h3>Scoping pré-delivery (1–4 sem)</h3>
+            <p><strong>Ex :</strong> 1 spécialiste senior à 25–40% FTE en février pour cadrer l'architecture avant le kickoff de mars.<br />
+            <strong>Impact capacité :</strong> consomme du FTE partiel (un profil à 60% ailleurs peut le prendre) ; alerte <em>context-switching</em> si trop de missions simultanées.</p>
+          </div>
+          <div class="spectrum-card s3">
+            <div class="meta">TYPE 3 · DELIVERY CONTRACTUEL</div>
+            <h3>Delivery client (1 à 6+ mois)</h3>
+            <p><strong>Ex :</strong> 2 personnes à 1.0 FTE du 1er mars au 30 avril sur Time Series Analysis (contrat client $450k).<br />
+            <strong>Impact capacité :</strong> consomme du FTE plein/partiel, peut être <strong>splitté</strong> dans le temps (relais), alimente directement <em>Staffed on Customer Contracts</em> &amp; <em>Contract Value / FTE</em>.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: 3 PERSONAS -->
+      <section id="personas">
+        <div class="section-head">
+          <h2><span class="section-num">03</span> Décorticage des 3 Personas</h2>
+          <span class="section-sub">Questions exactes du brief, besoins UX et sorties attendues</span>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button class="tab-btn active" data-tab="al">1. Account Lead</button>
+          <button class="tab-btn" data-tab="sm">2. Staffing Manager</button>
+          <button class="tab-btn" data-tab="ld">3. Leadership</button>
+        </div>
+
+        <!-- Persona 1: Account Lead -->
+        <div class="tab-panel active card" id="tab-al">
+          <div class="quote-banner">
+            <small>Question du brief — Account Lead</small>
+            « Can we staff two people for Customer X from March 1 to April 30 to work on time series analysis? Can we get part-time help to scope the work before delivery starts? »
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <h3>Ce que cherche l'Account Lead</h3>
+              <ul class="clean-list">
+                <li><strong>Une réponse rapide de faisabilité</strong> pour répondre à son client sans attendre 3 jours sur Slack : <em>Oui / Partiellement (avec conditions) / Tendu</em>.</li>
+                <li><strong>Gérer une demande composite naturellement :</strong> l'outil comprend seul qu'il y a <strong>2 phases</strong> (Phase 1 : Scoping part-time en février + Phase 2 : Delivery 2 personnes du 1er mars au 30 avril).</li>
+                <li><strong>Savoir exactement ce qu'il doit préciser</strong> (ex. région/timezone, allocation exacte du scoping, contrat signé vs pipeline, valeur du contrat, contrainte on-site) via un mini-checklist interactif.</li>
+                <li><strong>Déclarer un changement de plan facilement</strong> (ex. <em>« finalement Customer X décale le kickoff au 15 mars et veut ajouter du fine-tuning »</em>) et voir immédiatement si le staffing tient encore.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>Ce que l'écran Account Lead doit afficher</h3>
+              <ul class="clean-list">
+                <li><strong>Zone de saisie naturelle</strong> (avec 2–3 exemples pré-remplissables en 1 clic pour fluidifier la démo, + saisie 100% libre).</li>
+                <li><strong>Carte de demande structurée</strong> générée par Mistral : client, type, phases extraites, dates, headcount/FTE, skills détectés.</li>
+                <li><strong>Signal de faisabilité immédiat</strong> calculé sur la DB réelle : ex. <em>« 1 spécialiste Time Series dispo sur toute la période, 2 autres disponibles partiellement → faisable avec relais ou senior advisor »</em>.</li>
+                <li><strong>Checklist des infos manquantes</strong> (éditable inline → passe la demande de <code>NEEDS_INFO</code> à <code>READY</code> et notifie la vue Staffing Manager).</li>
+                <li><strong>Statut live de ses demandes</strong> + fil de clarifications avec le Staffing Manager.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <!-- Persona 2: Staffing Manager -->
+        <div class="tab-panel card" id="tab-sm">
+          <div class="quote-banner">
+            <small>Question du brief — Staffing Manager</small>
+            « Do I have enough information to staff this, and who fits the skills, location, and dates? If a specialist can only cover part of the request, what can I offer? »
+          </div>
+
+          <div class="grid-2">
+            <div>
+              <h3>Question 2A — « Ai-je assez d'informations ? »</h3>
+              <ul class="clean-list">
+                <li><strong>Score de complétude (Readiness)</strong> : distinction claire entre <em>champs bloquants manquants</em> (dates, région/remote, charge, type, skills) et <em>champs utiles</em> (valeur contrat, séniorité).</li>
+                <li><strong>Action 1 clic :</strong> générer &amp; poster les questions ciblées vers l'Account Lead dans le fil de la demande (au lieu d'écrire manuellement sur Slack).</li>
+              </ul>
+
+              <h3 style="margin-top: 18px;">Question 2B — « Qui correspond aux skills, lieu et dates ? »</h3>
+              <ul class="clean-list">
+                <li><strong>Shortlist classée sur les 400+ profils</strong> avec transparence totale du score :
+                  <ul>
+                    <li><strong>Fit Skills</strong> (sémantique : <em>time series</em> matche <em>forecasting, temporal transformers, Prophet, ARIMA, demand prediction</em>).</li>
+                    <li><strong>Fit Région / Timezone</strong> (exact, même fuseau, ou remote cross-region).</li>
+                    <li><strong>Fit Dates &amp; Capacité réelle</strong> (% de couverture sur la fenêtre exacte, tenant compte des autres missions et congés).</li>
+                  </ul>
+                </li>
+                <li><strong>Mini-timeline hebdomadaire visuelle</strong> par candidat (inspirée de ton retour d'expérience Adviso) : voir d'un coup d'œil les semaines libres vs occupées.</li>
+              </ul>
+            </div>
+
+            <div>
+              <h3>Question 2C — « Si un spécialiste ne couvre qu'une partie, que proposer ? »</h3>
+              <p style="font-size: 13.5px; color: var(--ink-secondary);">
+                Le moteur génère des <strong>options concrètes et vérifiées mathématiquement</strong>, que Mistral synthétise avec leurs avantages/risques :
+              </p>
+              <div class="planb-grid">
+                <div class="planb-card">
+                  <strong>Option A · Split / Relais temporel</strong>
+                  <p>Spécialiste A du 1er mars au 28 mars + Spécialiste B du 25 mars au 30 avril (4j d'overlap pour le handover).</p>
+                </div>
+                <div class="planb-card">
+                  <strong>Option B · Senior Advisor + Delivery</strong>
+                  <p>Le top spécialiste Time Series en part-time (20–30%) sur toute la durée + 2 ingénieurs ML/Data dispos à 100%.</p>
+                </div>
+                <div class="planb-card">
+                  <strong>Option C · Décalage de dates</strong>
+                  <p>Décaler le kickoff de 2 semaines (15 mars → 15 mai) pour libérer le duo idéal sur 100% de la période.</p>
+                </div>
+                <div class="planb-card">
+                  <strong>Option D · Extension Cross-Region</strong>
+                  <p>Ouvrir à une région adjacente (ex. UK/EMEA + US East) si le client accepte du remote avec 4h de chevauchement.</p>
+                </div>
+              </div>
+              <p style="font-size: 13px; color: var(--ink-muted); margin-top: 12px;">
+                Le SM valide une option en 1 clic → les allocations sont écrites en DB → le statut passe à <code>STAFFED</code> → le dashboard Leadership se met à jour immédiatement.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Persona 3: Leadership -->
+        <div class="tab-panel card" id="tab-ld">
+          <div class="quote-banner">
+            <small>Question du brief — Leadership</small>
+            « How many people are staffed on customer contracts, and what's the contract value per staffed full-time equivalent (FTE)? Which regions have the most unfilled staffing demand next month? »
+          </div>
+
+          <div class="grid-3">
+            <div class="kpi-card">
+              <span class="badge badge-kpi">KPI 1 · Headcount &amp; FTE</span>
+              <h3 style="margin-top: 10px;">Staffed on Customer Contracts</h3>
+              <div class="formula"><span class="kw">Headcount</span> = <span class="fn">COUNT</span>(<span class="kw">DISTINCT</span> person_id)
+  <span class="kw">WHERE</span> contract.type = <span class="cm">'customer_contract'</span>
+    <span class="kw">AND</span> alloc.status = <span class="cm">'confirmed'</span>
+    <span class="kw">AND</span> active_in_window
+
+<span class="kw">Staffed FTE</span> = <span class="fn">SUM</span>(alloc.fte_prorated)</div>
+              <p style="font-size: 13px; color: var(--ink-secondary); margin: 0;">
+                Affiche les <strong>deux</strong> chiffres côte à côte (personnes distinctes ET équivalent temps plein) et exclut explicitement le <em>pre-sales</em> et l'<em>interne</em> (affichés séparément pour transparence).
+              </p>
+            </div>
+
+            <div class="kpi-card">
+              <span class="badge badge-kpi">KPI 2 · Efficacité Financière</span>
+              <h3 style="margin-top: 10px;">Contract Value / Staffed FTE</h3>
+              <div class="formula"><span class="kw">Active Value</span> = <span class="fn">SUM</span>(contract.annualized_value)
+  <span class="cm">-- ou valeur proratisée sur la fenêtre</span>
+
+<span class="kw">Ratio</span> = Active Value / Staffed FTE</div>
+              <p style="font-size: 13px; color: var(--ink-secondary); margin: 0;">
+                Déclinable par <strong>région</strong> et par <strong>contrat</strong> (pour repérer les contrats sur-staffés à faible valeur/FTE vs les contrats très rentables). Formule visible en tooltip dans l'UI.
+              </p>
+            </div>
+
+            <div class="kpi-card">
+              <span class="badge badge-kpi">KPI 3 · Tension Capacitaire</span>
+              <h3 style="margin-top: 10px;">Unfilled Demand Next Month</h3>
+              <div class="formula"><span class="kw">Per Region (next calendar month)</span>:
+Demand_FTE   = <span class="fn">SUM</span>(requested_fte * overlap_ratio)
+Covered_FTE  = <span class="fn">SUM</span>(confirmed_fte * overlap_ratio)
+<span class="kw">Unfilled_FTE</span> = <span class="fn">MAX</span>(0, Demand_FTE - Covered_FTE)</div>
+              <p style="font-size: 13px; color: var(--ink-secondary); margin: 0;">
+                Classement immédiat des régions (EMEA, North America, APAC, LATAM) avec détail des <strong>demandes non pourvues</strong> et des <strong>skills les plus en tension</strong> le mois prochain.
+              </p>
+            </div>
+          </div>
+
+          <div class="callout">
+            <strong>Bonus AI-native utile côté Leadership :</strong> un champ « Ask Leadership Copilot » branché par <strong>Function Calling Mistral</strong> sur les fonctions SQL déterministes ci-dessus. Le dirigeant peut poser une question libre (<em>« Quel est l'impact sur EMEA si on staffe Customer X ? »</em>) et obtenir une synthèse narrative basée sur des <strong>chiffres calculés exacts</strong>.
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: SHARED WORKFLOW -->
+      <section id="workflow">
+        <div class="section-head">
+          <h2><span class="section-num">04</span> Le Workflow partagé (« in the same workflow »)</h2>
+          <span class="section-sub">Cycle de vie d'une demande sur une source de vérité unique</span>
+        </div>
+
+        <div class="workflow-track">
+          <div class="wf-step">
+            <span class="wf-step-num">ÉTAPE 01</span>
+            <strong>Saisie naturelle</strong>
+            <p>L'AL décrit le besoin (1h workshop ou delivery multi-phases).</p>
+            <div class="wf-role">Account Lead</div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-step-num">ÉTAPE 02</span>
+            <strong>Parsing &amp; Readiness</strong>
+            <p>Mistral structure en phases/slots et identifie les infos manquantes.</p>
+            <div class="wf-role">Mistral AI + Code</div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-step-num">ÉTAPE 03</span>
+            <strong>Clarification ciblée</strong>
+            <p>L'AL complète les champs manquants en 1 écran (fini le thread Slack).</p>
+            <div class="wf-role">AL ↔ Staffing Mgr</div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-step-num">ÉTAPE 04</span>
+            <strong>Matching &amp; Plans B</strong>
+            <p>Top-K candidats sur 400+ profils + scénarios de couverture partielle.</p>
+            <div class="wf-role">Code + Mistral AI</div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-step-num">ÉTAPE 05</span>
+            <strong>Confirmation</strong>
+            <p>Le SM valide l'équipe (ou un split/relais) → capacités bloquées en DB.</p>
+            <div class="wf-role">Staffing Manager</div>
+          </div>
+          <div class="wf-step">
+            <span class="wf-step-num">ÉTAPE 06</span>
+            <strong>Impact KPIs live</strong>
+            <p>Headcount, Value/FTE et Unfilled Demand par région mis à jour.</p>
+            <div class="wf-role">Leadership</div>
+          </div>
+        </div>
+
+        <div class="change-loop">
+          <div class="change-loop-icon">↻</div>
+          <div>
+            <strong>Boucle critique (testée en direct à l'entretien) : Change of Plan</strong>
+            <p style="margin: 4px 0 0; font-size: 13.5px; color: var(--ink-secondary);">
+              À tout moment (étape 3, 4 ou 5), l'Account Lead ou le Staffing Manager décrit un changement en langage naturel ou via édition (ex. <em>« Customer X décale du 15 mars au 15 mai »</em>, <em>« Marie n'est plus dispo en avril »</em>, <em>« il faut finalement 3 personnes »</em>).
+              Le système : (1) calcule le <strong>diff exact</strong>, (2) détecte les <strong>conflits de capacité</strong> sur les personnes déjà staffées en préservant le passé, (3) propose des <strong>ré-allocations / plans B</strong>, et (4) met à jour les <strong>KPIs Leadership</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div class="state-row">
+          <strong style="font-size: 12.5px; margin-right: 4px;">Machine à états :</strong>
+          <span class="state-pill">NEEDS_INFO</span>
+          <span class="state-arrow">→</span>
+          <span class="state-pill">READY</span>
+          <span class="state-arrow">→</span>
+          <span class="state-pill">PARTIALLY_STAFFED</span>
+          <span class="state-arrow">→</span>
+          <span class="state-pill">STAFFED</span>
+          <span class="state-arrow">⇄</span>
+          <span class="state-pill" style="border-color: #f59e0b; background: #fef6e4; color: #b45309;">CHANGE_IMPACT</span>
+          <span class="state-arrow">→</span>
+          <span class="state-pill">CANCELLED / COMPLETED</span>
+        </div>
+      </section>
+
+      <!-- SECTION 5: WHERE AI ADDS VALUE -->
+      <section id="ia-vs-code">
+        <div class="section-head">
+          <h2><span class="section-num">05</span> Frontière IA vs Déterministe (« decide where AI adds value »)</h2>
+          <span class="section-sub">Règle d'or : le LLM raisonne et traduit, le code compte et vérifie</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width: 22%;">Fonction</th>
+                <th style="width: 16%;">Moteur</th>
+                <th style="width: 24%;">Outil Mistral / Tech</th>
+                <th>Pourquoi ce choix (défendable en entretien)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Extraction de demande libre &amp; multi-phases</strong></td>
+                <td><span class="badge badge-ai">IA Mistral</span></td>
+                <td><code>mistral-small-latest</code> + Structured Outputs (JSON Schema)</td>
+                <td>Un message Slack est ambigu, implicite et multi-segments (scoping + delivery). Un modèle rapide en JSON strict extrait dates, headcount, skills et flags d'ambiguïté avec faible latence.</td>
+              </tr>
+              <tr>
+                <td><strong>Détection d'infos manquantes &amp; questions AL</strong></td>
+                <td><span class="badge badge-both">Hybride</span></td>
+                <td>Règles de complétude (code) + reformulation Mistral</td>
+                <td>Les champs obligatoires sont vérifiés de façon déterministe (zéro oubli) ; Mistral formule les questions de clarification de manière concise et contextualisée au client.</td>
+              </tr>
+              <tr>
+                <td><strong>Calcul de disponibilité, conflits &amp; capacité</strong></td>
+                <td><span class="badge badge-det">100% Code</span></td>
+                <td>SQL / moteur de dates &amp; buckets hebdo</td>
+                <td>Les LLMs se trompent sur les chevauchements de dates et les additions de FTE. Le code garantit l'exactitude mathématique sur les 400+ profils.</td>
+              </tr>
+              <tr>
+                <td><strong>Matching sémantique des compétences</strong></td>
+                <td><span class="badge badge-both">Hybride</span></td>
+                <td><code>mistral-embed</code> (cosine similarity) + filtres durs SQL</td>
+                <td>Un filtre SQL strict rate que <em>« time series analysis »</em> matche <em>« Prophet, temporal forecasting, demand modeling »</em>. Les embeddings pré-calculés scalent facilement à 400+ (et 4000+) profils.</td>
+              </tr>
+              <tr>
+                <td><strong>Génération de Plans B (couverture partielle)</strong></td>
+                <td><span class="badge badge-both">Hybride</span></td>
+                <td>Générateur combinatoire (splits/shifts) + <code>mistral-large-latest</code></td>
+                <td>Le code génère des combinaisons <em>valides en dates et capacité</em> (relais A+B, advisor 25% + delivery, shift +2 sem). Mistral classe les compromis et explique clairement le pour/contre au SM.</td>
+              </tr>
+              <tr>
+                <td><strong>Absorption d'un « Change of Plan »</strong></td>
+                <td><span class="badge badge-both">Hybride</span></td>
+                <td>Mistral Function Calling / Structured Diff + moteur de conflits</td>
+                <td>L'utilisateur exprime le changement en langage naturel ; Mistral le traduit en patch structuré, et le moteur déterministe vérifie immédiatement qui entre en conflit et recalcule les alternatives.</td>
+              </tr>
+              <tr>
+                <td><strong>KPIs Leadership (Headcount, Value/FTE, Unfilled)</strong></td>
+                <td><span class="badge badge-det">100% Code</span></td>
+                <td>Requêtes SQL exactes (+ Copilot Mistral via Tool Calling)</td>
+                <td>Aucun chiffre financier ou capacitaire n'est jamais inventé par un LLM. L'IA peut commenter ou répondre à une question en appelant les outils SQL exacts.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 6: DATA MODEL -->
+      <section id="data-model">
+        <div class="section-head">
+          <h2><span class="section-num">06</span> Modèle de données conceptuel</h2>
+          <span class="section-sub">Conçu pour 400+ profils, granularité 1h→mois, splits temporels et KPIs exacts</span>
+        </div>
+
+        <div class="entity-grid">
+          <div class="entity-card">
+            <div class="entity-head">Person <span>400+ rows</span></div>
+            <ul class="entity-fields">
+              <li><span>id, full_name, email</span><span class="type">PK / str</span></li>
+              <li><span>role_title, seniority</span><span class="type">L1–L5</span></li>
+              <li><span>region, city, timezone</span><span class="type">EMEA/NA/APAC/LATAM</span></li>
+              <li><span>skills</span><span class="type">string[]</span></li>
+              <li><span>bio_experience</span><span class="type">text</span></li>
+              <li><span>profile_embedding</span><span class="type">vector (mistral-embed)</span></li>
+              <li><span>max_fte</span><span class="type">float (default 1.0)</span></li>
+            </ul>
+          </div>
+
+          <div class="entity-card">
+            <div class="entity-head">TimeOff <span>Indispos</span></div>
+            <ul class="entity-fields">
+              <li><span>id, person_id</span><span class="type">PK / FK</span></li>
+              <li><span>start_date, end_date</span><span class="type">date</span></li>
+              <li><span>fte_unavailable</span><span class="type">float (default 1.0)</span></li>
+              <li><span>reason</span><span class="type">PTO / leave / training</span></li>
+            </ul>
+          </div>
+
+          <div class="entity-card">
+            <div class="entity-head">Engagement <span>Contrats &amp; Pre-sales</span></div>
+            <ul class="entity-fields">
+              <li><span>id, customer_name</span><span class="type">PK / str</span></li>
+              <li><span>engagement_type</span><span class="type">customer_contract | pre_sales | internal</span></li>
+              <li><span>contract_value_usd</span><span class="type">float (0 si pre-sales)</span></li>
+              <li><span>start_date, end_date</span><span class="type">date</span></li>
+              <li><span>region</span><span class="type">enum</span></li>
+              <li><span>status</span><span class="type">pipeline | active | completed</span></li>
+            </ul>
+          </div>
+
+          <div class="entity-card">
+            <div class="entity-head">StaffingRequest <span>Workflow AL↔SM</span></div>
+            <ul class="entity-fields">
+              <li><span>id, engagement_id</span><span class="type">PK / FK</span></li>
+              <li><span>raw_prompt</span><span class="type">text (message AL)</span></li>
+              <li><span>account_lead_name</span><span class="type">str</span></li>
+              <li><span>status</span><span class="type">state machine</span></li>
+              <li><span>missing_fields</span><span class="type">json[]</span></li>
+              <li><span>clarification_thread</span><span class="type">messages[]</span></li>
+            </ul>
+          </div>
+
+          <div class="entity-card">
+            <div class="entity-head">RequestSlot <span>Phases / Besoins</span></div>
+            <ul class="entity-fields">
+              <li><span>id, request_id</span><span class="type">PK / FK</span></li>
+              <li><span>label, phase_type</span><span class="type">workshop | scoping | delivery</span></li>
+              <li><span>start_date, end_date</span><span class="type">date</span></li>
+              <li><span>headcount_needed</span><span class="type">int (ex: 2)</span></li>
+              <li><span>fte_per_person</span><span class="type">float (ex: 1.0 ou 0.3)</span></li>
+              <li><span>adhoc_hours</span><span class="type">float? (ex: 1h)</span></li>
+              <li><span>required_skills, region</span><span class="type">str[], enum</span></li>
+              <li><span>remote_ok, min_seniority</span><span class="type">bool, enum</span></li>
+            </ul>
+          </div>
+
+          <div class="entity-card">
+            <div class="entity-head">Allocation <span>Affectations &amp; Splits</span></div>
+            <ul class="entity-fields">
+              <li><span>id, slot_id, person_id</span><span class="type">PK / FKs</span></li>
+              <li><span>slot_seat_index</span><span class="type">int (1..headcount)</span></li>
+              <li><span>start_date, end_date</span><span class="type">date (permet le relais!)</span></li>
+              <li><span>allocated_fte</span><span class="type">float</span></li>
+              <li><span>adhoc_hours</span><span class="type">float?</span></li>
+              <li><span>status</span><span class="type">proposed | confirmed | conflict</span></li>
+              <li><span>change_history</span><span class="type">ChangeEvent[]</span></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="callout">
+          <strong>Pourquoi <code>RequestSlot</code> + <code>Allocation (start_date, end_date, slot_seat_index)</code> est une décision clé :</strong>
+          ça résout proprement les 3 exigences les plus dures du brief dans un seul modèle minimaliste :
+          (1) une demande multi-phases (scoping part-time + delivery 2 personnes),
+          (2) le <strong>split / relais</strong> d'un même siège entre deux spécialistes sur des sous-périodes avec overlap,
+          (3) la préservation de l'historique lors d'un <strong>change of plan</strong> (cutover propre).
+        </div>
+      </section>
+
+      <!-- SECTION 7: ASSUMPTIONS REGISTER -->
+      <section id="hypotheses">
+        <div class="section-head">
+          <h2><span class="section-num">07</span> Registre des Hypothèses Métier</h2>
+          <span class="section-sub">Explicitement évalué : « the assumptions you made and why »</span>
+        </div>
+
+        <div class="filter-bar" id="assumption-filters">
+          <button class="filter-chip active" data-filter="all">Toutes (6)</button>
+          <button class="filter-chip" data-filter="capacity">Capacité &amp; FTE</button>
+          <button class="filter-chip" data-filter="finance">KPIs Leadership</button>
+          <button class="filter-chip" data-filter="workflow">Workflow &amp; Data</button>
+        </div>
+
+        <div class="assumption-card" data-cat="capacity">
+          <div class="assumption-top">
+            <strong>H1 · Unité FTE &amp; traitement des workshops d'1 heure</strong>
+            <span class="badge badge-det">Capacité &amp; FTE</span>
+          </div>
+          <div class="assumption-cols">
+            <div>
+              <small>Choix retenu</small>
+              <code>1.0 FTE = 40h/semaine (5 jours)</code>. Les demandes &lt; 1 jour (ex. workshop pre-sales 1h–4h) sont stockées en <code>adhoc_hours</code> : elles vérifient l'absence de congé et le plafond de surcharge ponctuelle, mais <strong>ne bloquent pas</strong> une affectation delivery long terme.
+            </div>
+            <div>
+              <small>Pourquoi</small>
+              Modéliser 1h comme <code>0.025 FTE</code> sur une semaine polluerait les disponibilités long terme et empêcherait un spécialiste à 100% d'aider 1h en avant-vente (alors que c'est une pratique réelle).
+            </div>
+          </div>
+        </div>
+
+        <div class="assumption-card" data-cat="finance">
+          <div class="assumption-top">
+            <strong>H2 · Calcul exact du « Contract Value per Staffed FTE »</strong>
+            <span class="badge badge-kpi">KPIs Leadership</span>
+          </div>
+          <div class="assumption-cols">
+            <div>
+              <small>Choix retenu</small>
+              Seuls les engagements de type <code>customer_contract</code> actifs sont inclus (hors <code>pre_sales</code> et <code>internal</code>). On calcule : <strong>Valeur annualisée des contrats clients actifs ÷ Staffed FTE actifs sur ces contrats</strong> (avec affichage transparent du total brut et du breakdown par région/contrat).
+            </div>
+            <div>
+              <small>Pourquoi</small>
+              Comparer un contrat de 2 mois à $150k avec un contrat d'1 an à $600k sans normalisation temporelle fausse la lecture. L'annualisation (ou proratisation sur la fenêtre sélectionnée) donne un ratio comparable et finance-friendly.
+            </div>
+          </div>
+        </div>
+
+        <div class="assumption-card" data-cat="finance">
+          <div class="assumption-top">
+            <strong>H3 · Calcul de l'« Unfilled Staffing Demand Next Month »</strong>
+            <span class="badge badge-kpi">KPIs Leadership</span>
+          </div>
+          <div class="assumption-cols">
+            <div>
+              <small>Choix retenu</small>
+              Sur le mois calendaire suivant la date de référence, on somme pour chaque slot non annulé qui chevauche ce mois : <code>(headcount × fte_per_person − confirmed_fte) × fraction_du_mois_couverte</code>, agrégé par région cible (avec détail Delivery vs Pre-sales).
+            </div>
+            <div>
+              <small>Pourquoi</small>
+              Un besoin de 2 personnes sur 15 jours du mois prochain représente <code>1.0 FTE-mois</code> de demande non couverte, pas <code>2.0</code>. Ça rend la comparaison entre régions équitable et actionnable.
+            </div>
+          </div>
+        </div>
+
+        <div class="assumption-card" data-cat="workflow">
+          <div class="assumption-top">
+            <strong>H4 · Définition de « Do I have enough information to staff this? »</strong>
+            <span class="badge badge-both">Workflow &amp; Data</span>
+          </div>
+          <div class="assumption-cols">
+            <div>
+              <small>Choix retenu</small>
+              <strong>6 critères bloquants</strong> pour passer <code>READY</code> : (1) Client, (2) Type (<em>pre-sales</em> vs <em>delivery</em>), (3) Dates début/fin, (4) Effort (headcount + % FTE ou heures), (5) Compétences requises, (6) Région ou règle remote/timezone. <strong>Optionnels</strong> (signalés en warning) : valeur contrat, séniorité min, langue.
+            </div>
+            <div>
+              <small>Pourquoi</small>
+              Évite de bloquer un staffing urgent sur un champ secondaire (ex. valeur contrat pas encore figée) tout en empêchant de lancer une recherche quand il manque la région, les dates ou la charge.
+            </div>
+          </div>
+        </div>
+
+        <div class="assumption-card" data-cat="capacity">
+          <div class="assumption-top">
+            <strong>H5 · Règles de capacité, surbooking &amp; context-switching</strong>
+            <span class="badge badge-det">Capacité &amp; FTE</span>
+          </div>
+          <div class="assumption-cols">
+            <div>
+              <small>Choix retenu</small>
+              Capacité disponible calculée par semaine : <code>available = max_fte − pto_fte − SUM(confirmed_fte)</code>. Seuil d'alerte à <code>&gt; 0.85 FTE</code>, blocage par défaut au-dessus de <code>1.0 FTE</code>, et badge d'alerte <em>context-switching</em> si &gt; 3 missions simultanées.
+            </div>
+            <div>
+              <small>Pourquoi</small>
+              Corrige deux angles morts classiques des outils de staffing : le surbooking multi-projets caché et l'éparpillement sur trop de missions part-time en parallèle.
+            </div>
+          </div>
+        </div>
+
+        <div class="assumption-card" data-cat="workflow">
+          <div class="assumption-top">
+            <strong>H6 · Conception du dataset fictif (420 personnes, 4 régions)</strong>
+            <span class="badge badge-both">Workflow &amp; Data</span>
+          </div>
+          <div class="assumption-cols">
+            <div>
+              <small>Choix retenu</small>
+              Génération déterministe (seed fixe) de <strong>420 profils</strong> réalistes (EMEA 160, North America 140, APAC 80, LATAM 40) avec contrats actifs, congés et demandes ouvertes. Inclut des spécialistes <em>Time Series</em> réalistes dont certains ne sont disponibles qu'une partie de mars–avril.
+            </div>
+            <div>
+              <small>Pourquoi</small>
+              Garantit une démo reproductible, crédible à l'échelle demandée (400+), avec de vrais scénarios de couverture partielle et de vraies tensions régionales visibles dès l'ouverture du dashboard.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 8: LIVE TEST SCENARIOS -->
+      <section id="scenarios-live">
+        <div class="section-head">
+          <h2><span class="section-num">08</span> Scénarios de test live (30 min d'entretien)</h2>
+          <span class="section-sub">Ce que l'application doit encaisser sans broncher devant eux</span>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <span class="badge badge-ai">Scénario 1 · Canonique</span>
+            <h3 style="margin-top: 10px;">Requête du brief (Customer X)</h3>
+            <p style="font-size: 13.5px; color: var(--ink-secondary);">
+              Saisie brute : <em>« Can we staff two people for Customer X from March 1 to April 30 to work on time series analysis? Can we get part-time help to scope the work before delivery starts? »</em>
+            </p>
+            <ul class="clean-list" style="font-size: 13px;">
+              <li>Extrait <strong>2 phases</strong> (Scoping part-time + Delivery 2×1.0 FTE).</li>
+              <li>Signale les manquants (région, valeur contrat, dates exactes scoping).</li>
+              <li>Montre un top expert Time Series dispo partiellement + <strong>Plans B</strong> (split/relais ou advisor).</li>
+              <li>Validation → KPIs Leadership mis à jour en direct.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <span class="badge badge-det">Scénario 2 · Hors-piste</span>
+            <h3 style="margin-top: 10px;">Requête imprévue des interviewers</h3>
+            <p style="font-size: 13.5px; color: var(--ink-secondary);">
+              Ex : <em>« Need 1h pre-sales workshop next Tuesday in APAC on document OCR »</em> ou une demande vague multi-mois sur un skill formulé autrement (ex. <em>« voice agents / RAG sécurisé »</em>).
+            </p>
+            <ul class="clean-list" style="font-size: 13px;">
+              <li>Aucune règle hardcodée sur Customer X ou Time Series.</li>
+              <li>Distingue automatiquement <code>pre_sales</code> (1h) vs <code>customer_contract</code>.</li>
+              <li>Matching sémantique fonctionne sur n'importe quel domaine IA/Data/Cloud.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <span class="badge badge-risk">Scénario 3 · Change of Plan</span>
+            <h3 style="margin-top: 10px;">4 perturbations à absorber en live</h3>
+            <ul class="clean-list" style="font-size: 13px;">
+              <li><strong>Glissement de dates :</strong> mars–avril → 15 mars–15 mai (détection conflits sur personnes déjà staffées).</li>
+              <li><strong>Scope creep :</strong> 2 → 3 personnes ou ajout d'un skill (ex. MLOps / Kubernetes).</li>
+              <li><strong>Indisponibilité imprévue :</strong> un consultant staffé tombe malade / est réassigné → propositions de remplaçant dès la date de cutover.</li>
+              <li><strong>Changement géo :</strong> passage de remote à on-site EMEA.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 9: MVP VS OUT OF SCOPE -->
+      <section id="scope">
+        <div class="section-head">
+          <h2><span class="section-num">09</span> Périmètre MVP vs Hors-scope assumé</h2>
+          <span class="section-sub">Rester focalisé, propre et lisible pour la revue de code</span>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <span class="badge badge-kpi">Dans le MVP (indispensable)</span>
+            <ul class="clean-list">
+              <li><strong>1 application web unifiée</strong> avec switch instantané entre les 3 vues (<em>Account Lead / Staffing Manager / Leadership</em>) sans friction de login.</li>
+              <li><strong>Base locale reproductible en 1 commande</strong> (SQLite + seed déterministe de 420 profils + embeddings pré-générés ou générés au setup).</li>
+              <li><strong>Vrais appels API Mistral</strong> (Structured Outputs, Embeddings, Function Calling / Reasoning) avec gestion propre des erreurs et latence maîtrisée.</li>
+              <li><strong>Workflow complet + Change of Plan en live</strong> avec mise à jour temps réel des KPIs Leadership.</li>
+              <li><strong>Tests automatisés</strong> sur toute la logique déterministe (chevauchements de dates, splits, FTE, KPIs) + README limpide avec hypothèses &amp; instructions de lancement.</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <span class="badge badge-neutral">Hors-scope MVP (à discuter en prod / Q&amp;A)</span>
+            <ul class="clean-list">
+              <li><strong>Intégrations natives Slack / Notion / Workday / Salesforce :</strong> remplacées ici par un intake textuel style Slack et un seed CRM/HRIS, mais architecture pensée avec adaptateurs propres.</li>
+              <li><strong>Authentification SSO / RBAC strict :</strong> remplacé par un sélecteur de rôle pour fluidifier les 30 min de démo.</li>
+              <li><strong>Saisie de temps quotidienne (timesheets) &amp; facturation :</strong> hors du cœur du workflow de staffing amont.</li>
+              <li><strong>Optimiseur global ILP multi-contrats :</strong> remplacé par un matching Top-K + heuristiques de splits lisibles et explicables (plus rapide et transparent pour un Staffing Manager).</li>
+              <li><strong>Suite d'évals LLM en CI/CD :</strong> évoquée dans le README (golden set de requêtes + vérification automatique des extractions JSON et non-régression).</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // 1. Synchronized highlighting between brief text & decoder cards
+    const highlights = document.querySelectorAll('.hl');
+    const decoderItems = document.querySelectorAll('.decoder-item');
+
+    function selectAnnotation(id, scrollDecoder) {
+      highlights.forEach(el => el.classList.toggle('selected', el.dataset.id === id));
+      decoderItems.forEach(el => {
+        const match = el.dataset.id === id;
+        el.classList.toggle('selected', match);
+        if (match && scrollDecoder) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      });
+    }
+
+    highlights.forEach(el => {
+      el.addEventListener('click', () => selectAnnotation(el.dataset.id, true));
+    });
+
+    decoderItems.forEach(el => {
+      el.addEventListener('click', () => selectAnnotation(el.dataset.id, false));
+    });
+
+    // 2. Persona tabs
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabPanels = document.querySelectorAll('.tab-panel');
+
+    tabBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === target));
+        tabPanels.forEach(p => p.classList.toggle('active', p.id === 'tab-' + target));
+      });
+    });
+
+    // 3. Assumptions category filter
+    const filterChips = document.querySelectorAll('.filter-chip');
+    const assumptionCards = document.querySelectorAll('.assumption-card');
+
+    filterChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        const cat = chip.dataset.filter;
+        filterChips.forEach(c => c.classList.toggle('active', c.dataset.filter === cat));
+        assumptionCards.forEach(card => {
+          card.style.display = (cat === 'all' || card.dataset.cat === cat) ? 'block' : 'none';
+        });
+      });
+    });
+
+    // 4. Active sidebar TOC link on scroll
+    const sections = document.querySelectorAll('section[id]');
+    const tocLinks = document.querySelectorAll('.toc a');
+
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          const id = entry.target.getAttribute('id');
+          tocLinks.forEach(link => {
+            link.classList.toggle('active', link.getAttribute('href') === '#' + id);
+          });
+        }
+      });
+    }, { rootMargin: '-20% 0px -65% 0px' });
+
+    sections.forEach(sec => observer.observe(sec));
+  </script>
+</body>
+</html>

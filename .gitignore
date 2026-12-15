@@ -1,0 +1,39 @@
+# Secrets & local env
+.env
+.env.local
+.env.*.local
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# SQLite local DBs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Node / Vite frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Eval run raw traces (keep lightweight .md summary reports tracked for docs/eval-decisions.md links)
+evals/results/*
+!evals/results/*.md
+
+# OS / IDE / Office lock files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.~lock.*
+~$*.xlsx
+*.tsbuildinfo
+evals/t3_plan_b_synthesis/
