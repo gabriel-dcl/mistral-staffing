@@ -1,4 +1,4 @@
-"""Deterministic unit tests for `backend.engine.cutover` (R7) and `/api/change-of-plan/parse`."""
+"""Deterministic unit tests for `backend.domains.staffing.cutover` (R7) and `/api/change-of-plan/parse`."""
 
 from __future__ import annotations
 
@@ -7,18 +7,18 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.agents.change_of_plan_agent import (
+from backend.domains.staffing.change_agent import (
     ChangeOfPlanAgent,
     ChangeOfPlanRunTrace,
     build_change_of_plan_user_prompt,
 )
-from backend.engine.cutover import evaluate_change_of_plan
-from backend.main import app
-from backend.schemas.change_of_plan import (
+from backend.domains.staffing.cutover import evaluate_change_of_plan
+from backend.domains.staffing.schemas import (
     ActionParam,
     LLMChangeAction,
     LLMChangeOfPlanExtraction,
 )
+from backend.main import app
 
 CUSTOMER_X_ACTIVE = {
     "project_id": "PRJ-CX",
@@ -240,7 +240,7 @@ def test_change_of_plan_fastapi_endpoint_and_spotlighting() -> None:
         completion_tokens=90,
         cost_usd=0.00013,
     )
-    with patch("backend.main.ChangeOfPlanAgent") as mock_cls:
+    with patch("backend.domains.staffing.router.ChangeOfPlanAgent") as mock_cls:
         mock_cls.return_value.run.return_value = fake_trace
         client = TestClient(app)
         resp = client.post(

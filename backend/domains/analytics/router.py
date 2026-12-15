@@ -1,0 +1,103 @@
+"""Analytics Domain Router — Leadership KPIs (R8/R9), Alerts, Demo Reset & Live SSE Stream."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from backend.core.db import db_session, log_activity
+from backend.core.events import event_bus
+from backend.core.seed import seed_database
+from backend.domains.analytics.kpis import get_leadership_dashboard_snapshot
+from backend.domains.analytics.qa_agent import LeadershipQAAgent
+
+router = APIRouter(tags=["analytics"])
+
+
+class LeadershipQAPayload(BaseModel):
+    question: str = Field(min_length=1, max_length=4000)
+    model: str | None = None
+
+
+class AlertDirectivePayload(BaseModel):
+    status: str = Field(default="actioned")
+    directive_note: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/api/analytics/qa")
+def leadership_qa(payload: LeadershipQAPayload) -> dict[str, Any]:
+    """T5 Leadership Q&A — Mistral Function Calling over deterministic SQL KPI tools."""
+    try:
+        agent = LeadershipQAAgent()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    with db_session() as conn:
+        trace = agent.run(payload.question, conn=conn, model=payload.model)
+
+    if not trace.schema_valid or trace.result is None:
+        raise HTTPException(status_code=502, detail=trace.error or "Leadership Q&A failed.")
+
+    return {
+        "result": trace.result.model_dump(),
+        "tool_calls": trace.tool_calls,
+        "model": trace.model,
+        "latency_ms": round(trace.latency_ms, 1),
+        "cost_usd": round(trace.cost_usd, 6),
+    }
+
+
+@router.get("/api/analytics/dashboard")
+def leadership_dashboard(
+    month: str = Query(default="2026-03"),
+    region: str | None = Query(default=None),
+) -> dict[str, Any]:
+    with db_session() as conn:
+        return get_leadership_dashboard_snapshot(conn, month=month, region=region or None)
+
+
+@router.post("/api/analytics/alerts/{alert_id}/directive")
+def action_leadership_alert(alert_id: str, payload: AlertDirectivePayload) -> dict[str, Any]:
+    if payload.status not in ("open", "acknowledged", "actioned"):
+        raise HTTPException(status_code=400, detail="Invalid status")
+    with db_session() as conn:
+        row = conn.execute("SELECT id FROM leadership_alerts WHERE id = ?", (alert_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail=f"Alert not found: {alert_id}")
+        conn.execute(
+            "UPDATE leadership_alerts SET status = ?, directive_note = ? WHERE id = ?",
+            (payload.status, payload.directive_note, alert_id),
+        )
+        log_activity(
+            conn,
+            entity_type="alert",
+            entity_id=alert_id,
+            event_type="LEADERSHIP_DIRECTIVE",
+            actor_role="leadership",
+            payload=payload.model_dump(),
+        )
+        event_bus.publish("leadership_alert_updated", {"alert_id": alert_id, "status": payload.status})
+        return {"alert_id": alert_id, "status": payload.status, "directive_note": payload.directive_note}
+
+
+@router.post("/api/demo/reset")
+def reset_demo_database(scenario: str = Query(default="golden_1b")) -> dict[str, Any]:
+    """Reset SQLite database to a clean 420-profile demo scenario (`golden_1b`, `golden_1a`, `golden_2b`) in <100ms."""
+    if scenario not in ("golden_1b", "golden_1a", "golden_2b"):
+        raise HTTPException(status_code=400, detail="scenario must be golden_1b, golden_1a, or golden_2b")
+    with db_session() as conn:
+        stats = seed_database(conn, scenario=scenario, include_showcase_queue=True)
+    event_bus.publish("demo_reset", {"scenario": scenario, "stats": stats})
+    return {"scenario": scenario, "stats": stats}
+
+
+@router.get("/api/events/stream")
+async def sse_events_stream() -> StreamingResponse:
+    return StreamingResponse(
+        event_bus.subscribe(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )

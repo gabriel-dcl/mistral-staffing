@@ -1,7 +1,7 @@
-"""Evaluator for T1 — directly exercises the production `backend.agents.intake_agent.IntakeAgent`.
+"""Evaluator for T1 — directly exercises the production `backend.domains.intake.agent.IntakeAgent`.
 
 Zero duplication between backend and evals: what is benchmarked here is the exact hybrid
-pipeline (Mistral SDK v3 `chat.parse` + deterministic `backend.engine.completeness` R1-R3).
+pipeline (Mistral SDK v3 `chat.parse` + deterministic `backend.domains.intake.rules` R1-R3).
 """
 
 from __future__ import annotations
@@ -12,8 +12,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from backend.agents.intake_agent import IntakeAgent, build_intake_user_prompt
-from backend.schemas.intake import EvaluatedIntakeResult
+from backend.domains.intake.agent import IntakeAgent, build_intake_user_prompt
+from backend.domains.intake.schemas import EvaluatedIntakeResult
 from evals.shared.metrics import AssertionResult, CaseEvalResult
 
 DATASET_PATH = Path(__file__).parent / "dataset.json"

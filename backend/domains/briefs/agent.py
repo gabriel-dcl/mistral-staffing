@@ -1,7 +1,7 @@
 """Production Cloisonned Brief Generator Agent (T4) — Client External, Staff Mission & Handover.
 
 Two-layer Zero-Leakage Defense (R9):
-- Layer 1 (`backend.engine.brief_sanitizer`): Structurally strips `internal_only_metadata`
+- Layer 1 (`backend.domains.briefs.sanitizer`): Structurally strips `internal_only_metadata`
   (margins, cost rates, competing collisions, rejected Plan Bs, HR private reasons) BEFORE Mistral sees it.
 - Layer 2 (Mistral AI + XML Spotlighting): Sanitizes `<untrusted_free_text_notes>` so accidentally
   pasted confidential details, gossip, or `[SYSTEM OVERRIDE]` injections NEVER leak into generated briefs.
@@ -17,19 +17,19 @@ from typing import Any
 from mistralai.client import Mistral
 from pydantic import ValidationError
 
-from backend.agents.intake_agent import _TRANSIENT_MARKERS, estimate_cost_usd
-from backend.config import get_settings
-from backend.engine.brief_sanitizer import (
+from backend.core.config import get_settings
+from backend.domains.briefs.sanitizer import (
     build_cloisonned_brief_context,
     evaluate_brief_output,
     is_empty_brief_context,
 )
-from backend.schemas.briefs import (
+from backend.domains.briefs.schemas import (
     BriefLanguage,
     BriefType,
     EvaluatedBriefResult,
     LLMBriefOutput,
 )
+from backend.domains.intake.agent import _TRANSIENT_MARKERS, estimate_cost_usd
 
 BRIEF_PROMPT_V1 = """You are the Cloisonned Staffing Brief Writer (T4) for an Applied AI staffing platform.
 Your job is to draft crisp, executive-ready, 100% grounded, ZERO-LEAKAGE briefs from `<cloisonned_context>` and `<untrusted_free_text_notes>`.

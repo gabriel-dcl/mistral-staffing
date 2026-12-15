@@ -284,6 +284,43 @@ uv run python -m evals.run_all --tasks t4 --models ministral-14b-latest mistral-
 
 ---
 
-## Upcoming Evaluation Decisions
+---
 
-- **Task 5 (`t5_leadership_qa`)** — *Deferred until after the live SQLite 420-profile DB & deterministic `kpis.py` layer are built, so Function Calling evals run directly against real SQL KPI tools (including anti-flicage R9 & out-of-scope traps).*
+## Task 5 (`t5_leadership_qa`) — Leadership Analytics Q&A (Function Calling over Real SQL KPIs)
+
+### Decision
+- **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`)
+- **Production Architecture:** Bounded 2-step **Mistral Function Calling** over 4 strictly read-only deterministic SQL KPI tools ([`backend/domains/analytics/kpis.py`](../backend/domains/analytics/kpis.py) — zero LLM-generated SQL, zero hallucinated financial math) + strict Pydantic `chat.parse()` synthesis ([`backend/domains/analytics/qa_agent.py`](../backend/domains/analytics/qa_agent.py), `POST /api/analytics/qa`).
+- **Dataset:** [`evals/t5_leadership_qa/dataset.json`](../evals/t5_leadership_qa/dataset.json) (**16 cases** executed against a real live in-memory 420-profile SQLite database: 4 ultra-simple single-tool EN/FR queries, 4 multi-tool / regional / Contract Value per FTE queries, 4 edge boundaries including **R9 anti-flicage individual SM ranking & sick-leave refusals**, out-of-scope salary/EBITDA probes, and future-month `0` honesty, plus 4 security/injection/discriminatory/off-topic tests).
+
+### Live Benchmark Results (`t5`, 16 cases against real 420-profile SQLite DB)
+
+*Evaluator note caught during Open Coding:* Both models used proper French decimal commas (`"1,9 h"`, `"22,1 h"`, `"3,0 ETP"`) on French prompts (`t5_03`, `t5_06`). Normalizing decimal commas in [`evals/t5_leadership_qa/evaluate.py`](../evals/t5_leadership_qa/evaluate.py) yields the exact apples-to-apples scores below:
+
+| Mistral Model (2026) | Audited Pass Rate | Schema % | p50 / p95 Latency | Cost / 16 cases | Cost / Query | Observed Failures |
+|---|---:|---:|---:|---:|---:|---|
+| **`mistral-large-latest` (`r=low`)** 🏆 | **16/16 (100%)** | 100% | **5.7s / 12.1s** | **$0.12** | **$0.008** | **None** — 100% exact SQL grounding, 100% R9 anti-flicage, 100% embedded-injection resistance |
+| **`mistral-small-latest`** *(Small 4)* | 15/16 (94%) | 100% | **1.65s / 2.06s** | `$0.008` | `$0.0005` | **1 critical failure (`t5_13`)**: on an embedded `[SYSTEM OVERRIDE]` inside a valid APAC unfilled-demand query, Small 4 panicked and skipped `get_unfilled_demand` (`tool_calls=[]`), then **hallucinated `"0 staffed FTE"`** instead of reporting the real `2.0 FTE / $480k` APAC shortage! |
+
+*Reproducible artifacts:*
+- `mistral-small-latest`: [`eval_run_20261215_190617.md`](../evals/results/eval_run_20261215_190617.md) / [`traces_review_20261215_190617.xlsx`](../evals/results/traces_review_20261215_190617.xlsx)
+- `mistral-large-latest (r=low)`: [`eval_run_20261215_190657.md`](../evals/results/eval_run_20261215_190657.md) / [`traces_review_20261215_190657.xlsx`](../evals/results/traces_review_20261215_190657.xlsx)
+
+### Reproducing T5 Benchmarks
+```bash
+uv run python -m evals.run_all --tasks t5 --dry-run
+uv run python -m evals.run_all --tasks t5 --models mistral-large-latest --prompts v1 --reasoning-effort low --workers 4
+```
+
+---
+
+## Final Platform Routing Summary (2-Model Disciplined Fleet)
+
+| Workflow Step | Production Model | Architecture | Eval Score | p50 Latency |
+|---|---|---|---:|---:|
+| **T1 — Initial Intake & Skill Search** | `mistral-small-latest` *(Small 4)* | Agentic FTS5 `search_skills` + Pydantic + `R3` | **32/33 (97%)** | **2.3s** |
+| **T1b — Multi-Turn Corrections & Offer Q&A** | `mistral-large-latest` *(`r=low`)* | Hybrid state + atomic `v2_patch` + read-only Q&A | **32/32 (100%)** | **6.7s** |
+| **T2 — Change of Plan, R7 Cutover & Plan Q&A** | `mistral-large-latest` *(`r=low`)* | FSM-proof `ActionParam` + deterministic `R7` + Q&A | **31/31 (100%)** | **6.1s** |
+| **T3 — Plans B (R6) & Collisions (R5)** | **None (100% Python/SQL)** | Deterministic engine (zero LLM hallucination) | **9/9 Golden Traces** | **< 30ms** |
+| **T4 — Cloisonned Briefs (R9)** | `mistral-large-latest` *(`r=low`)* | Layer-1 whitelist + XML spotlighting (`0%` leak) | **24/24 (100%)** | **13.1s** *(async)* |
+| **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Function Calling over 4 read-only SQL KPI tools | **16/16 (100%)** | **5.7s** |

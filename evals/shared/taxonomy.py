@@ -1,6 +1,6 @@
 """Re-export canonical taxonomy from backend (single source of truth, zero duplication)."""
 
-from backend.shared.taxonomy import (
+from backend.core.taxonomy import (
     CANONICAL_LANGUAGES,
     CANONICAL_REGIONS,
     CANONICAL_SKILL_SLUGS,

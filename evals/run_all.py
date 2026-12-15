@@ -17,16 +17,18 @@ from typing import Any
 
 from rich.console import Console
 
-from backend.agents.brief_agent import BRIEF_PROMPTS, BriefAgent
-from backend.agents.change_of_plan_agent import CHANGE_OF_PLAN_PROMPTS, ChangeOfPlanAgent
-from backend.agents.intake_agent import IntakeAgent
-from backend.agents.prompts import INTAKE_PROMPTS
+from backend.domains.analytics.qa_agent import LEADERSHIP_PROMPTS, LeadershipQAAgent
+from backend.domains.briefs.agent import BRIEF_PROMPTS, BriefAgent
+from backend.domains.intake.agent import IntakeAgent
+from backend.domains.intake.prompts import INTAKE_PROMPTS
+from backend.domains.staffing.change_agent import CHANGE_OF_PLAN_PROMPTS, ChangeOfPlanAgent
 from evals.shared.metrics import CaseEvalResult, RunMatrixRow, summarize_results
 from evals.shared.report import print_matrix_table, save_eval_report
 from evals.t1_intake_search import evaluate as t1_eval
 from evals.t1b_intake_corrections import evaluate as t1b_eval
 from evals.t2_change_of_plan import evaluate as t2_eval
 from evals.t4_briefs_and_safety import evaluate as t4_eval
+from evals.t5_leadership_qa import evaluate as t5_eval
 
 console = Console()
 
@@ -35,6 +37,7 @@ TASK_REGISTRY: dict[str, tuple[str, Any, type[Any], list[str]]] = {
     "t1b": ("t1b_intake_corrections", t1b_eval, IntakeAgent, list(INTAKE_PROMPTS.keys())),
     "t2": ("t2_change_of_plan", t2_eval, ChangeOfPlanAgent, list(CHANGE_OF_PLAN_PROMPTS.keys())),
     "t4": ("t4_briefs_and_safety", t4_eval, BriefAgent, list(BRIEF_PROMPTS.keys())),
+    "t5": ("t5_leadership_qa", t5_eval, LeadershipQAAgent, list(LEADERSHIP_PROMPTS.keys())),
 }
 
 DEFAULT_MODELS = [
@@ -49,7 +52,10 @@ DEFAULT_MODELS = [
 
 def parse_args() -> argparse.Namespace:
     all_prompt_choices = sorted(
-        set(INTAKE_PROMPTS.keys()) | set(CHANGE_OF_PLAN_PROMPTS.keys()) | set(BRIEF_PROMPTS.keys())
+        set(INTAKE_PROMPTS.keys())
+        | set(CHANGE_OF_PLAN_PROMPTS.keys())
+        | set(BRIEF_PROMPTS.keys())
+        | set(LEADERSHIP_PROMPTS.keys())
     )
     parser = argparse.ArgumentParser(description="Mistral Staffing LLM Evaluation Suite")
     parser.add_argument(

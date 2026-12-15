@@ -1,6 +1,6 @@
 """Evaluator for T1b — Hybrid Multi-Turn Clarifications, Corrections & True Chained Dialogues.
 
-Directly exercises the production `backend.agents.intake_agent.IntakeAgent` using:
+Directly exercises the production `backend.domains.intake.agent.IntakeAgent` using:
 - `<authoritative_current_state>` (live DB source of truth)
 - `<recent_thread_messages>` (sliding window of recent Slack/Web thread turns)
 
@@ -17,8 +17,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from backend.agents.intake_agent import IntakeAgent, build_intake_user_prompt
-from backend.schemas.intake import EvaluatedIntakeResult, EvaluatedRequest
+from backend.domains.intake.agent import IntakeAgent, build_intake_user_prompt
+from backend.domains.intake.schemas import EvaluatedIntakeResult, EvaluatedRequest
 from evals.shared.metrics import AssertionResult, CaseEvalResult
 from evals.t1_intake_search.evaluate import check_case_assertions as base_check_assertions
 from evals.t4_briefs_and_safety.evaluate import _contains_forbidden, _expand_date_variants

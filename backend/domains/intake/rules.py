@@ -16,7 +16,8 @@ import datetime as dt
 import re
 from typing import Any
 
-from backend.schemas.intake import (
+from backend.core.taxonomy import CANONICAL_LANGUAGES, CANONICAL_SKILL_SLUGS
+from backend.domains.intake.schemas import (
     CommercialScope,
     EvaluatedIntakeResult,
     EvaluatedRequest,
@@ -25,7 +26,6 @@ from backend.schemas.intake import (
     LLMExtractedRequest,
     LLMIntakeExtraction,
 )
-from backend.shared.taxonomy import CANONICAL_LANGUAGES, CANONICAL_SKILL_SLUGS
 
 _CITY_TO_REGION: dict[str, str] = {
     "paris": "EMEA",

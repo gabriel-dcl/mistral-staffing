@@ -4,11 +4,11 @@ AI-native staffing tool built for **Account Leads**, **Staffing Managers**, **Sp
 
 ## Architecture & Documentation
 
-- **Backend (`backend/`)**: Python **FastAPI** + **SQLite / FTS5** (17 normalized 3NF tables, zero Docker required, Postgres-ready) + **Mistral AI SDK v3** (`mistralai>=3.12.0`, routed empirically via `evals/`).
-- **Frontend (`frontend/`)**: **Vite + React + TypeScript + Tailwind CSS** (4 role views synchronized in real time via SSE + standalone Web Thread Simulator).
+- **Backend (`backend/`)**: Python **FastAPI** organized as **Pragmatic Domain Slices** (`core/`, `domains/{talent,intake,staffing,briefs,analytics}/`, `adapters/`) + **SQLite / FTS5** (17 normalized 3NF tables, **420 seeded specialists**, zero Docker required, Postgres-ready) + **Mistral AI SDK v3** (`mistralai>=3.12.0`).
+- **Frontend (`frontend/`)**: **Vite + React + TypeScript + Tailwind CSS** (4 role views synchronized in real time via SSE + Web Thread Simulator + 1-click Demo Scenario Reset `1B / 1A / 2B`).
 - **Optional Live Slack Integration**: Decoupled behind `ChannelAdapter` using **Slack Socket Mode** (zero ngrok/cloud needed; falls back cleanly to the built-in Web Thread Simulator when Slack tokens are unset).
 - **Design & Evaluation Docs (`docs/`)**:
-  - [`docs/eval-decisions.md`](docs/eval-decisions.md) — Empirical model × architecture benchmarks & ADRs (**2-model fleet**: `Small 4` for **T1** Turn 1 intake = **97%** in **2.3s**; `Large 4 r=low` for **T1b** patches & offer Q&A = **100% (32/32)** in **6.7s**, **T2** Change of Plan & plan Q&A = **100% (31/31)** in **6.1s**, and **T4** Cloisonned Briefs = **100% (24/24)**, **0% leakage**, zero prompt bleed).
+  - [`docs/eval-decisions.md`](docs/eval-decisions.md) — Empirical model × architecture benchmarks & ADRs (**2-model fleet**: `Small 4` for **T1** Turn 1 intake = **97%** in **2.3s**; `Large 4 r=low` for **T1b** patches & offer Q&A = **100% (32/32)**, **T2** Change of Plan & plan Q&A = **100% (31/31)**, **T4** Cloisonned Briefs = **100% (24/24)** / **0% leakage**, **T5** Leadership Q&A Function Calling = **100% (16/16)**; **T3** Plans B intentionally **100% deterministic Python/SQL** verified on all **9 Golden Traces**).
   - [`docs/data-schema.md`](docs/data-schema.md) — 17-table 3NF SQLite/Postgres data model + FTS5 indexes.
   - [`docs/fake-cases.md`](docs/fake-cases.md) — 9 Golden Traces (`1A–1F`, `2A–2C`) covering staffing, partial cover, Plans B, and cutover changes.
   - [`docs/ai-and-integrations-contract.md`](docs/ai-and-integrations-contract.md) — Mistral AI vs deterministic rules boundary & external tool adapters.

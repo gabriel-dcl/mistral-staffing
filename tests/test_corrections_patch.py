@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from backend.agents.intake_agent import IntakeAgent, build_intake_user_prompt
-from backend.engine.completeness import apply_correction_patch, evaluate_intake
-from backend.schemas.intake import (
+from backend.domains.intake.agent import IntakeAgent, build_intake_user_prompt
+from backend.domains.intake.rules import apply_correction_patch, evaluate_intake
+from backend.domains.intake.schemas import (
     LLMCorrectionPatch,
     LLMExtractedRequest,
     LLMIntakeExtraction,

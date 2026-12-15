@@ -1,64 +1,127 @@
-import { useEffect, useState } from "react";
-import { Users, MessageSquare, Briefcase, BarChart3, CheckCircle2, AlertCircle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Users,
+  MessageSquare,
+  Briefcase,
+  BarChart3,
+  CheckCircle2,
+  AlertCircle,
+  RotateCcw,
+  Radio,
+} from "lucide-react";
+import { apiJson, HealthInfo, ProjectQueueItem } from "./api";
+import AccountLeadView from "./components/AccountLeadView";
+import StaffingManagerView from "./components/StaffingManagerView";
+import SpecialistInboxView from "./components/SpecialistInboxView";
+import LeadershipView from "./components/LeadershipView";
 
 type RoleTab = "account_lead" | "staffing_manager" | "specialist" | "leadership";
 
-interface HealthResponse {
-  status: string;
-  env: string;
-  mistral_configured: boolean;
-  slack_enabled: boolean;
-}
-
 const TABS: { id: RoleTab; label: string; subtitle: string; icon: typeof Users }[] = [
-  { id: "account_lead", label: "Account Lead", subtitle: "Thread Simulator (Slack mirror)", icon: MessageSquare },
-  { id: "staffing_manager", label: "Staffing Manager", subtitle: "Triage, Plans B & Cutovers", icon: Users },
-  { id: "specialist", label: "Specialist (Staffé)", subtitle: "Options, Mission & Handover Briefs", icon: Briefcase },
-  { id: "leadership", label: "Leadership", subtitle: "KPIs, Unfilled Demand & Q&A", icon: BarChart3 },
+  { id: "account_lead", label: "Account Lead", subtitle: "Thread Simulator, Plans B & Briefs", icon: MessageSquare },
+  { id: "staffing_manager", label: "Staffing Manager", subtitle: "420+ Match, Plans B & Cutovers", icon: Users },
+  { id: "specialist", label: "Specialist (Staffé)", subtitle: "Inbox, .ics & Unavailability", icon: Briefcase },
+  { id: "leadership", label: "Leadership", subtitle: "Live KPIs (R8/R9) & T5 Q&A", icon: BarChart3 },
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<RoleTab>("staffing_manager");
-  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [activeTab, setActiveTab] = useState<RoleTab>("account_lead");
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [projects, setProjects] = useState<ProjectQueueItem[]>([]);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [resetting, setResetting] = useState(false);
+
+  const refreshAll = useCallback(() => {
+    apiJson<HealthInfo>("/api/health").then(setHealth).catch(() => setHealth(null));
+    apiJson<{ projects: ProjectQueueItem[] }>("/api/staffing/queue")
+      .then((d) => setProjects(d.projects))
+      .catch(() => {});
+    setRefreshTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
-    fetch("/api/health")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: HealthResponse | null) => setHealth(data))
-      .catch(() => setHealth(null));
-  }, []);
+    refreshAll();
+    const es = new EventSource("/api/events/stream");
+    es.onopen = () => setSseConnected(true);
+    es.onerror = () => setSseConnected(false);
+    es.onmessage = (ev) => {
+      try {
+        const parsed = JSON.parse(ev.data);
+        if (parsed.type && parsed.type !== "connected") {
+          refreshAll();
+        }
+      } catch {
+        /* ignore keep-alive */
+      }
+    };
+    return () => es.close();
+  }, [refreshAll]);
+
+  const handleReset = async (scenario: "golden_1b" | "golden_1a" | "golden_2b") => {
+    setResetting(true);
+    try {
+      await apiJson(`/api/demo/reset?scenario=${scenario}`, { method: "POST" });
+      refreshAll();
+    } finally {
+      setResetting(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white px-6 py-4">
-        <div className="mx-auto flex max-w-7xl items-center justify-between">
+      <header className="border-b border-slate-200 bg-white px-6 py-3.5">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+            <h1 className="text-lg font-bold tracking-tight text-slate-900">
               Mistral Staffing <span className="text-orange-600">AI</span>
             </h1>
             <p className="text-xs text-slate-500">
-              AI-native staffing workflow across 400+ specialists
+              420 specialists · SQLite/FTS5 deterministic engine · 2-model Mistral fleet (Small 4 + Large 4 r=low)
             </p>
           </div>
 
-          <div className="flex items-center gap-3 text-xs">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-medium text-slate-700">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
               {health?.status === "ok" ? (
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
               ) : (
                 <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
               )}
-              API: {health?.status === "ok" ? "Connected" : "Offline"}
+              {health?.database ? `${health.database.people} profiles` : "API Offline"}
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 font-medium text-slate-700">
-              Channel: {health?.slack_enabled ? "Slack Socket Mode" : "Web Simulator"}
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
+              <Radio className={`h-3 w-3 ${sseConnected ? "text-emerald-600" : "text-slate-400"}`} />
+              {sseConnected ? "SSE Live" : "Syncing"}
             </span>
+
+            {/* Instant 60ms Demo Scenario Reset Switcher */}
+            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+              <RotateCcw className={`ml-1.5 h-3 w-3 text-slate-500 ${resetting ? "animate-spin" : ""}`} />
+              {(
+                [
+                  ["golden_1b", "1B Plans B"],
+                  ["golden_1a", "1A Nominal"],
+                  ["golden_2b", "2B War-Room"],
+                ] as const
+              ).map(([sc, label]) => (
+                <button
+                  key={sc}
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => handleReset(sc)}
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-white hover:text-orange-700"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-6 py-6">
-        <nav className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <main className="mx-auto max-w-7xl px-6 py-5">
+        <nav className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TABS.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id;
@@ -67,9 +130,9 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`flex items-start gap-3 rounded-xl border p-4 text-left transition ${
+                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
                   isActive
-                    ? "border-orange-500 bg-orange-50/60 shadow-sm"
+                    ? "border-orange-500 bg-orange-50/60 shadow-xs"
                     : "border-slate-200 bg-white hover:border-slate-300"
                 }`}
               >
@@ -83,16 +146,10 @@ export default function App() {
           })}
         </nav>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-8 shadow-xs">
-          <h2 className="text-lg font-semibold text-slate-900">
-            {TABS.find((t) => t.id === activeTab)?.label} Workspace
-          </h2>
-          <p className="mt-2 text-sm text-slate-600">
-            Frontend scaffold ready. Next: run Mistral model &amp; prompt benchmarks in{" "}
-            <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">evals/</code>, then
-            wire the deterministic SQLite/FTS5 staffing engine and live views.
-          </p>
-        </section>
+        {activeTab === "account_lead" && <AccountLeadView projects={projects} onRefresh={refreshAll} />}
+        {activeTab === "staffing_manager" && <StaffingManagerView projects={projects} onRefresh={refreshAll} />}
+        {activeTab === "specialist" && <SpecialistInboxView onRefresh={refreshAll} refreshTick={refreshTick} />}
+        {activeTab === "leadership" && <LeadershipView refreshTick={refreshTick} />}
       </main>
     </div>
   );

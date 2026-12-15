@@ -1,7 +1,7 @@
 """Production Change-of-Plan Agent (T2) — Post-Staffing Change Diff & R7 Cutover Extraction.
 
 Uses Mistral SDK v3 (`chat.parse` with FSM-proof order-independent `ActionParam` list)
-paired with our deterministic `backend.engine.cutover.evaluate_change_of_plan()` engine.
+paired with our deterministic `backend.domains.staffing.cutover.evaluate_change_of_plan()` engine.
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ from typing import Any
 from mistralai.client import Mistral
 from pydantic import ValidationError
 
-from backend.agents.intake_agent import _TRANSIENT_MARKERS, estimate_cost_usd
-from backend.config import get_settings
-from backend.engine.completeness import build_reference_calendar
-from backend.engine.cutover import evaluate_change_of_plan
-from backend.schemas.change_of_plan import (
+from backend.core.config import get_settings
+from backend.domains.intake.agent import _TRANSIENT_MARKERS, estimate_cost_usd
+from backend.domains.intake.rules import build_reference_calendar
+from backend.domains.staffing.cutover import evaluate_change_of_plan
+from backend.domains.staffing.schemas import (
     EvaluatedChangeOfPlanResult,
     LLMChangeOfPlanExtraction,
 )

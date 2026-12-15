@@ -14,7 +14,7 @@ Controlled A/B design (ONLY Section 4 differs between `v1` and `v2`):
 
 from __future__ import annotations
 
-from backend.shared.taxonomy import format_taxonomy_for_prompt
+from backend.core.taxonomy import format_taxonomy_for_prompt
 
 _TAXONOMY_BLOCK = format_taxonomy_for_prompt()
 

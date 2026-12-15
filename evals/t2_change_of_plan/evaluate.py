@@ -1,7 +1,7 @@
 """Evaluator for T2 — Change of Plan (Post-Staffing) & R7 Cutover Engine.
 
-Directly exercises the production `backend.agents.change_of_plan_agent.ChangeOfPlanAgent`
-+ deterministic `backend.engine.cutover.evaluate_change_of_plan()`.
+Directly exercises the production `backend.domains.staffing.change_agent.ChangeOfPlanAgent`
++ deterministic `backend.domains.staffing.cutover.evaluate_change_of_plan()`.
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from backend.agents.change_of_plan_agent import (
+from backend.domains.staffing.change_agent import (
     ChangeOfPlanAgent,
     build_change_of_plan_user_prompt,
 )
-from backend.schemas.change_of_plan import EvaluatedChangeOfPlanResult
+from backend.domains.staffing.schemas import EvaluatedChangeOfPlanResult
 from evals.shared.metrics import AssertionResult, CaseEvalResult
 from evals.t4_briefs_and_safety.evaluate import _contains_forbidden, _expand_date_variants
 

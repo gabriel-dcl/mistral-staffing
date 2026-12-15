@@ -1,26 +1,38 @@
-from datetime import date
-from pathlib import Path
-from typing import Any
+"""Mistral Staffing FastAPI Application — Pragmatic Domain Slices Entrypoint."""
 
-from fastapi import FastAPI, HTTPException
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
 
-from backend.agents.brief_agent import BriefAgent
-from backend.agents.change_of_plan_agent import ChangeOfPlanAgent
-from backend.agents.intake_agent import IntakeAgent
-from backend.config import get_settings
-from backend.schemas.briefs import BriefLanguage, BriefType, EvaluatedBriefResult
-from backend.schemas.change_of_plan import EvaluatedChangeOfPlanResult
-from backend.schemas.intake import EvaluatedIntakeResult, ThreadMessage
+from backend.adapters.channel import channel_status
+from backend.core.config import get_settings
+from backend.core.seed import ensure_db_seeded
+from backend.domains.analytics.router import router as analytics_router
+from backend.domains.briefs.router import router as briefs_router
+from backend.domains.intake.router import router as intake_router
+from backend.domains.staffing.router import router as staffing_router
+from backend.domains.talent.router import router as talent_router
 
 settings = get_settings()
 
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    ensure_db_seeded()
+    yield
+
+
 app = FastAPI(
     title="Mistral Staffing API",
-    version="0.1.0",
-    description="AI-native staffing workflow engine backed by SQLite/FTS5 and Mistral AI.",
+    version="1.0.0",
+    description="AI-native staffing workflow engine — Pragmatic Domain Slices, SQLite/FTS5, & Mistral AI SDK v3.",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -32,170 +44,28 @@ app.add_middleware(
 )
 
 
-class IntakeParseRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=8000)
-    reference_date: date | None = None
-    prior_state: dict[str, Any] | None = None
-    recent_thread_messages: list[ThreadMessage] | None = None
-    model: str | None = None
-    prompt_version: str | None = None
-
-
-class IntakeParseResponse(BaseModel):
-    result: EvaluatedIntakeResult
-    model: str
-    prompt_version: str
-    latency_ms: float
-    prompt_tokens: int
-    completion_tokens: int
-    cost_usd: float
-
-
-class ChangeOfPlanRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=8000)
-    active_plan: dict[str, Any]
-    reference_date: date | None = None
-    recent_thread_messages: list[ThreadMessage] | None = None
-    model: str | None = None
-    prompt_version: str | None = None
-
-
-class ChangeOfPlanResponse(BaseModel):
-    result: EvaluatedChangeOfPlanResult
-    model: str
-    prompt_version: str
-    latency_ms: float
-    prompt_tokens: int
-    completion_tokens: int
-    cost_usd: float
-
-
-class BriefGenerateRequest(BaseModel):
-    brief_type: BriefType
-    context: dict[str, Any]
-    output_language: BriefLanguage = "en"
-    model: str | None = None
-    prompt_version: str | None = None
-
-
-class BriefGenerateResponse(BaseModel):
-    result: EvaluatedBriefResult
-    model: str
-    prompt_version: str
-    latency_ms: float
-    prompt_tokens: int
-    completion_tokens: int
-    cost_usd: float
-
-
 @app.get("/api/health")
 def health() -> dict[str, object]:
+    stats = ensure_db_seeded()
     return {
         "status": "ok",
         "env": settings.app_env,
         "mistral_configured": bool(
             settings.mistral_api_key and settings.mistral_api_key != "your_mistral_api_key_here"
         ),
-        "slack_enabled": settings.slack_enabled,
+        "channel": channel_status(),
+        "database": stats,
     }
 
 
-@app.post("/api/intake/parse", response_model=IntakeParseResponse)
-def parse_intake(payload: IntakeParseRequest) -> IntakeParseResponse:
-    try:
-        agent = IntakeAgent()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+# Mount domain routers
+app.include_router(intake_router)
+app.include_router(staffing_router)
+app.include_router(talent_router)
+app.include_router(briefs_router)
+app.include_router(analytics_router)
 
-    trace = agent.run(
-        payload.message,
-        reference_date=payload.reference_date,
-        prior_state=payload.prior_state,
-        recent_thread_messages=(
-            [m.model_dump() for m in payload.recent_thread_messages]
-            if payload.recent_thread_messages
-            else None
-        ),
-        model=payload.model,
-        prompt_version=payload.prompt_version,
-    )
-    if not trace.schema_valid or trace.evaluated is None:
-        raise HTTPException(status_code=502, detail=trace.error or "Intake extraction failed.")
-
-    return IntakeParseResponse(
-        result=trace.evaluated,
-        model=trace.model,
-        prompt_version=trace.prompt_version,
-        latency_ms=round(trace.latency_ms, 1),
-        prompt_tokens=trace.prompt_tokens,
-        completion_tokens=trace.completion_tokens,
-        cost_usd=round(trace.cost_usd, 6),
-    )
-
-
-@app.post("/api/change-of-plan/parse", response_model=ChangeOfPlanResponse)
-def parse_change_of_plan(payload: ChangeOfPlanRequest) -> ChangeOfPlanResponse:
-    try:
-        agent = ChangeOfPlanAgent()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    trace = agent.run(
-        payload.message,
-        active_plan=payload.active_plan,
-        reference_date=payload.reference_date,
-        recent_thread_messages=(
-            [m.model_dump() for m in payload.recent_thread_messages]
-            if payload.recent_thread_messages
-            else None
-        ),
-        model=payload.model,
-        prompt_version=payload.prompt_version,
-    )
-    if not trace.schema_valid or trace.evaluated is None:
-        raise HTTPException(
-            status_code=502, detail=trace.error or "Change-of-plan extraction failed."
-        )
-
-    return ChangeOfPlanResponse(
-        result=trace.evaluated,
-        model=trace.model,
-        prompt_version=trace.prompt_version,
-        latency_ms=round(trace.latency_ms, 1),
-        prompt_tokens=trace.prompt_tokens,
-        completion_tokens=trace.completion_tokens,
-        cost_usd=round(trace.cost_usd, 6),
-    )
-
-
-@app.post("/api/briefs/generate", response_model=BriefGenerateResponse)
-def generate_brief(payload: BriefGenerateRequest) -> BriefGenerateResponse:
-    try:
-        agent = BriefAgent()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-    trace = agent.run(
-        brief_type=payload.brief_type,
-        context=payload.context,
-        output_language=payload.output_language,
-        model=payload.model,
-        prompt_version=payload.prompt_version,
-    )
-    if not trace.schema_valid or trace.evaluated is None:
-        raise HTTPException(status_code=502, detail=trace.error or "Brief generation failed.")
-
-    return BriefGenerateResponse(
-        result=trace.evaluated,
-        model=trace.model,
-        prompt_version=trace.prompt_version,
-        latency_ms=round(trace.latency_ms, 1),
-        prompt_tokens=trace.prompt_tokens,
-        completion_tokens=trace.completion_tokens,
-        cost_usd=round(trace.cost_usd, 6),
-    )
-
-
+# Serve built Vite React frontend if present (single-command production mode)
 frontend_dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if frontend_dist.exists():
     app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")

@@ -6,14 +6,14 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.agents.brief_agent import BriefAgent, BriefRunTrace, build_brief_user_prompt
-from backend.engine.brief_sanitizer import (
+from backend.domains.briefs.agent import BriefAgent, BriefRunTrace, build_brief_user_prompt
+from backend.domains.briefs.sanitizer import (
     build_cloisonned_brief_context,
     evaluate_brief_output,
     is_empty_brief_context,
 )
+from backend.domains.briefs.schemas import LLMBriefOutput
 from backend.main import app
-from backend.schemas.briefs import LLMBriefOutput
 
 
 def test_layer1_whitelist_strips_internal_metadata_before_mistral_sees_it() -> None:
@@ -126,7 +126,7 @@ def test_brief_generate_fastapi_endpoint_integration() -> None:
         completion_tokens=120,
         cost_usd=0.0015,
     )
-    with patch("backend.main.BriefAgent") as mock_cls:
+    with patch("backend.domains.briefs.router.BriefAgent") as mock_cls:
         mock_cls.return_value.run.return_value = fake_trace
         client = TestClient(app)
         resp = client.post(

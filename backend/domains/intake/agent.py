@@ -18,25 +18,25 @@ from typing import Any
 from mistralai.client import Mistral
 from pydantic import ValidationError
 
-from backend.agents.prompts import (
+from backend.core.config import get_settings
+from backend.domains.intake.prompts import (
     INTAKE_PROMPT_V1,
     INTAKE_V2_EXTRACT_PROMPT,
     INTAKE_V2_PATCH_PROMPT,
     INTAKE_V2_TOOL_ROUTER_FOLLOWUP_PROMPT,
     INTAKE_V2_TOOL_ROUTER_PROMPT,
 )
-from backend.config import get_settings
-from backend.engine.completeness import (
+from backend.domains.intake.rules import (
     apply_correction_patch,
     build_reference_calendar,
     evaluate_intake,
 )
-from backend.engine.skill_search import SEARCH_SKILLS_TOOL_SCHEMA, execute_search_skills
-from backend.schemas.intake import (
+from backend.domains.intake.schemas import (
     EvaluatedIntakeResult,
     LLMCorrectionPatch,
     LLMIntakeExtraction,
 )
+from backend.domains.intake.skill_search import SEARCH_SKILLS_TOOL_SCHEMA, execute_search_skills
 
 # Approximate USD per 1M tokens (input, output) for cost observability in evals & logs.
 APPROX_PRICING_PER_1M: dict[str, tuple[float, float]] = {

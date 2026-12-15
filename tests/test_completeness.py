@@ -1,4 +1,4 @@
-"""Deterministic unit tests for `backend.engine.completeness` and `backend.main` Intake wiring."""
+"""Deterministic unit tests for `backend.domains.intake.rules` and `backend.main` Intake wiring."""
 
 from __future__ import annotations
 
@@ -7,15 +7,15 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.agents.intake_agent import IntakeRunTrace, build_intake_user_prompt
-from backend.engine.completeness import build_reference_calendar, evaluate_intake
-from backend.engine.skill_search import execute_search_skills
-from backend.main import app
-from backend.schemas.intake import (
+from backend.domains.intake.agent import IntakeRunTrace, build_intake_user_prompt
+from backend.domains.intake.rules import build_reference_calendar, evaluate_intake
+from backend.domains.intake.schemas import (
     LanguageRequirement,
     LLMExtractedRequest,
     LLMIntakeExtraction,
 )
+from backend.domains.intake.skill_search import execute_search_skills
+from backend.main import app
 
 
 def test_reference_calendar_computes_first_monday_of_next_month() -> None:
@@ -281,7 +281,7 @@ def test_fastapi_intake_parse_endpoint_integration() -> None:
         completion_tokens=120,
         cost_usd=0.000144,
     )
-    with patch("backend.main.IntakeAgent") as mock_cls:
+    with patch("backend.domains.intake.router.IntakeAgent") as mock_cls:
         mock_cls.return_value.run.return_value = fake_trace
         client = TestClient(app)
         resp = client.post(

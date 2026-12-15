@@ -16,7 +16,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from backend.engine.completeness import (
+from backend.domains.intake.rules import (
     _dedupe_preserve,
     _infer_region_from_city,
     _parse_bool_str,
@@ -24,7 +24,7 @@ from backend.engine.completeness import (
     _parse_int_str,
     _parse_iso_date,
 )
-from backend.schemas.change_of_plan import (
+from backend.domains.staffing.schemas import (
     EvaluatedChangeAction,
     EvaluatedChangeOfPlanResult,
     LLMChangeOfPlanExtraction,

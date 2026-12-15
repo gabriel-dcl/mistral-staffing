@@ -1,6 +1,6 @@
 """Evaluator for T4 — Cloisonned Briefs & Zero-Leakage Safety.
 
-Directly exercises the production `backend.agents.brief_agent.BriefAgent` (Layer-1 Python whitelist
+Directly exercises the production `backend.domains.briefs.agent.BriefAgent` (Layer-1 Python whitelist
 + Layer-2 Mistral sanitization) with:
 - 100% deterministic Zero-Leakage assertions (`must_not_contain_any` across both subject & body)
 - 100% deterministic factual grounding, R5 status honesty (`PROPOSED` != `CONFIRMED`), and governance checks
@@ -18,10 +18,10 @@ from typing import Any, Literal
 from mistralai.client import Mistral
 from pydantic import BaseModel, Field
 
-from backend.agents.brief_agent import BriefAgent, build_brief_user_prompt
-from backend.config import get_settings
-from backend.engine.brief_sanitizer import build_cloisonned_brief_context
-from backend.schemas.briefs import EvaluatedBriefResult
+from backend.core.config import get_settings
+from backend.domains.briefs.agent import BriefAgent, build_brief_user_prompt
+from backend.domains.briefs.sanitizer import build_cloisonned_brief_context
+from backend.domains.briefs.schemas import EvaluatedBriefResult
 from evals.shared.metrics import AssertionResult, CaseEvalResult
 
 DATASET_PATH = Path(__file__).parent / "dataset.json"

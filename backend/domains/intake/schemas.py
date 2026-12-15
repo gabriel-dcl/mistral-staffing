@@ -3,7 +3,7 @@
 Architectural separation:
 - `LLMIntakeExtraction`: What Mistral extracts (intent, safety flags, entities, query expansion).
   Deliberately does NOT ask the LLM to compute deterministic R3 completeness or reject >100% FTE
-  at schema-parse time, so contradictions flow cleanly into `backend.engine.completeness`.
+  at schema-parse time, so contradictions flow cleanly into `backend.domains.intake.rules`.
 - `EvaluatedIntakeResult`: Final deterministic output returned to FastAPI, Slack, and Evals.
 """
 

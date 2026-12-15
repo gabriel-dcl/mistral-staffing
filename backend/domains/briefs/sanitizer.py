@@ -14,13 +14,13 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from backend.engine.completeness import _dedupe_preserve
-from backend.schemas.briefs import (
+from backend.domains.briefs.schemas import (
     BriefLanguage,
     BriefType,
     EvaluatedBriefResult,
     LLMBriefOutput,
 )
+from backend.domains.intake.rules import _dedupe_preserve
 
 _CLIENT_EXTERNAL_WHITELIST = {
     "customer_name",

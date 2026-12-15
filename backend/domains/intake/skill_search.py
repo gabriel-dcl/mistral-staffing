@@ -14,7 +14,7 @@ import threading
 from functools import lru_cache
 from typing import Any
 
-from backend.shared.taxonomy import CANONICAL_SKILLS
+from backend.core.taxonomy import CANONICAL_SKILLS
 
 # Rich search aliases per canonical slug (simulates a real enterprise skill graph / synonym table).
 SKILL_ALIASES: dict[str, str] = {

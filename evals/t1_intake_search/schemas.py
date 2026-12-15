@@ -1,6 +1,6 @@
 """Re-export production intake schemas from backend (single source of truth)."""
 
-from backend.schemas.intake import (
+from backend.domains.intake.schemas import (
     EvaluatedIntakeResult,
     EvaluatedRequest,
     LanguageRequirement,

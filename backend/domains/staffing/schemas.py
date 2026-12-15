@@ -3,7 +3,7 @@
 Applies the FSM constrained-decoding lesson from T1b directly from day 1:
 - `LLMChangeAction` uses an order-independent `params: list[ActionParam]` (`key`, `value`)
   instead of a sparse 15-field optional object, eliminating key-order drop-offs in `chat.parse()`.
-- `EvaluatedChangeOfPlanResult` is the deterministic output produced by `backend.engine.cutover`
+- `EvaluatedChangeOfPlanResult` is the deterministic output produced by `backend.domains.staffing.cutover`
   (R7 immutability clamping, entity grounding against active allocations, handover/upgrade flags).
 """
 
