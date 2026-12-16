@@ -18,11 +18,11 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
   const handleGenerate = async (projectId: string) => {
     setGenProjectId(projectId);
     try {
-      await api.generateProjectBriefs(projectId, lang);
-      onToast("Brouillon client R9 (external_safe) généré via T4 !");
+      await api.generateProjectBriefs(projectId, lang, "", false);
+      onToast("Brouillon client prêt à relire (cloisonné externe) !");
       onRefreshAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Erreur génération T4", "error");
+      onToast(err instanceof Error ? err.message : "Erreur génération du brief", "error");
     } finally {
       setGenProjectId(null);
     }
@@ -37,8 +37,8 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
     <div className="max-w-4xl space-y-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-[13px] text-[#6C6962]">
-          Cloisonnement R9 actif : seuls les brouillons <code>external_safe</code> sont visibles côté
-          Account Lead (aucune contrainte RH interne ni note médicale).
+          Cloisonnement confidentiel actif : seuls les brouillons prêts à partager au client sont
+          visibles ici (zéro donnée financière interne, client concurrent ou note RH).
         </p>
         <div className="inline-flex rounded-lg border border-[#E6E2D8] bg-[#F3F1EA] p-0.5">
           {(["fr", "en"] as const).map((l) => (
@@ -86,7 +86,7 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" />
                 )}
-                Générer brouillon T4 ({lang.toUpperCase()})
+                Générer brouillon client ({lang.toUpperCase()})
               </button>
             </div>
 
@@ -99,7 +99,7 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
                   >
                     <div className="mb-2 flex items-center justify-between">
                       <span className="font-mono-num rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#047857]">
-                        external_safe · R9
+                        Brouillon client vérifié
                       </span>
                       <button
                         type="button"

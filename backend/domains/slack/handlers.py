@@ -84,17 +84,22 @@ def _clean_slack_text(raw_text: str) -> str:
     return _MENTION_RE.sub("", raw_text or "").strip()
 
 
-def _is_leadership_query(channel_id: str, text: str) -> tuple[bool, str]:
+def _is_leadership_channel(channel_id: str) -> bool:
     settings = get_settings()
-    low = text.strip().lower()
     if settings.slack_leadership_channel and channel_id == settings.slack_leadership_channel:
-        return True, text.strip()
-    if channel_id.lower() in ("#leadership-staffing", "leadership-staffing", "c-leadership"):
-        return True, text.strip()
+        return True
+    return channel_id.lower() in ("#leadership-staffing", "leadership-staffing", "c-leadership", "#demo-leadership-staffing")
+
+
+def _is_leadership_query(channel_id: str, text: str) -> tuple[bool, str, bool]:
+    """Return `(is_qa, clean_question, is_authorized_channel)` enforcing R9 channel isolation."""
+    low = text.strip().lower()
+    if _is_leadership_channel(channel_id):
+        return True, text.strip(), True
     for prefix in ("kpi:", "leadership:", "/staffing-qa"):
         if low.startswith(prefix):
-            return True, text.strip()[len(prefix) :].strip()
-    return False, text.strip()
+            return True, text.strip()[len(prefix) :].strip(), False
+    return False, text.strip(), False
 
 
 def _run_leadership_qa_to_slack(
@@ -168,15 +173,30 @@ def handle_slack_message(
     if message_ts:
         tx.add_reaction(channel=channel_id, timestamp=message_ts, name="eyes")
 
-    # Leadership channel / KPI prefix -> T5 Leadership Q&A
-    is_qa, clean_q = _is_leadership_query(channel_id, text)
+    # Leadership channel / KPI prefix -> T5 Leadership Q&A (strict R9 channel gate!)
+    is_qa, clean_q, qa_allowed = _is_leadership_query(channel_id, text)
     if is_qa and clean_q:
+        if not qa_allowed:
+            refusal = "🔒 Les requêtes KPI Leadership (données agrégées multi-clients) sont réservées au canal `#leadership-staffing`."
+            posted = tx.post_message(channel=channel_id, thread_ts=thread_ts or None, text=refusal)
+            return {"route": "leadership_qa_forbidden_channel", "slack_message": posted}
         return _run_leadership_qa_to_slack(
             question=clean_q,
             channel_id=channel_id,
             thread_ts=thread_ts or None,
             transport=tx,
         )
+
+    # Immediate feedback placeholder in live Socket Mode so users never face 15-30s silent dead air
+    placeholder_ts: str | None = None
+    if tx.mode == "live_socket_mode":
+        ph = tx.post_message(
+            channel=channel_id,
+            thread_ts=thread_ts or None,
+            text="⏳ Mistral Staffing AI analyse votre message…",
+            metadata={"kind": "intake_thinking"},
+        )
+        placeholder_ts = str(ph.get("ts") or "") or None
 
     # Intake / Clarification / T2 Change of Plan -> 1:1 SQLite conversation_thread
     with db_session() as conn:
@@ -198,7 +218,10 @@ def handle_slack_message(
         )
     except (AgentConfigurationError, AgentInferenceError, DomainError) as exc:
         err_msg = f"⚠️ Mistral Staffing AI n'a pas pu traiter ce message : {exc}"
-        posted = tx.post_message(channel=channel_id, thread_ts=thread_ts or None, text=err_msg)
+        if placeholder_ts:
+            posted = tx.update_message(channel=channel_id, ts=placeholder_ts, text=err_msg)
+        else:
+            posted = tx.post_message(channel=channel_id, thread_ts=thread_ts or None, text=err_msg)
         return {"route": "error", "thread_id": internal_tid, "error": str(exc), "slack_message": posted}
 
     settings = get_settings()
@@ -210,18 +233,28 @@ def handle_slack_message(
         project_id=outcome.get("project_id"),
         app_url=settings.app_public_url,
     )
-    posted = tx.post_message(
-        channel=channel_id,
-        thread_ts=thread_ts or None,
-        text=reply_text,
-        blocks=blocks,
-        metadata={
-            "kind": "intake_reply",
-            "route": outcome["route"],
-            "thread_id": internal_tid,
-            "project_id": outcome.get("project_id"),
-        },
-    )
+    meta = {
+        "kind": "intake_reply",
+        "route": outcome["route"],
+        "thread_id": internal_tid,
+        "project_id": outcome.get("project_id"),
+    }
+    if placeholder_ts:
+        posted = tx.update_message(
+            channel=channel_id,
+            ts=placeholder_ts,
+            text=reply_text,
+            blocks=blocks,
+            metadata=meta,
+        )
+    else:
+        posted = tx.post_message(
+            channel=channel_id,
+            thread_ts=thread_ts or None,
+            text=reply_text,
+            blocks=blocks,
+            metadata=meta,
+        )
     return {
         **outcome,
         "thread_id": internal_tid,
@@ -464,9 +497,17 @@ def handle_slack_action(
                     (value,),
                 ).fetchone()
                 if req_row is None:
+                    if channel_id:
+                        tx.post_message(channel=channel_id, thread_ts=message_ts or None, text=f"⚠️ Demande introuvable : `{value}`.")
                     return {"action": "sm_propose_top1", "error": f"Demande introuvable : {value}"}
                 plans = generate_staffing_plans(conn, value).get("plans") or []
                 if not plans:
+                    if channel_id:
+                        tx.post_message(
+                            channel=channel_id,
+                            thread_ts=message_ts or None,
+                            text="⚠️ Aucun plan disponible à cet instant — ouvrez le Cockpit SM pour arbitrer ou escalader.",
+                        )
                     return {"action": "sm_propose_top1", "error": "Aucun plan disponible — ouvrir le Cockpit SM."}
                 top_plan = plans[0]
                 prop = propose_plan_for_request(conn, request_id=value, plan_dict=top_plan)
@@ -603,6 +644,10 @@ def handle_slash_command(
         return {"route": "help", "slack_message": posted}
 
     if cmd == "/staffing-qa" or clean.lower().startswith("kpi "):
+        if not _is_leadership_channel(channel_id):
+            refusal = "🔒 `/staffing-qa` est réservé au canal `#leadership-staffing` (cloisonnement R9)."
+            posted = tx.post_message(channel=channel_id, text=refusal)
+            return {"route": "leadership_qa_forbidden_channel", "slack_message": posted}
         q = clean[4:].strip() if clean.lower().startswith("kpi ") else clean
         return _run_leadership_qa_to_slack(question=q, channel_id=channel_id, thread_ts=None, transport=tx)
 

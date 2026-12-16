@@ -16,7 +16,7 @@ export function UrgentActionsView({ projects, onOpenRequest }: UrgentActionsView
           Zéro alerte urgente en cours
         </div>
         <p className="mt-1.5 text-[13px] text-[#6C6962]">
-          Tous les déclins, cutovers R7 et collisions R5 sont résolus.
+          Tous les déclins, remplacements en cours de mission et collisions sont résolus.
         </p>
       </div>
     );

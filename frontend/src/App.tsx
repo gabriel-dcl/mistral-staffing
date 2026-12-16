@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api/client";
 import { AccountLeadStudio } from "./components/account-lead/AccountLeadStudio";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -22,6 +22,7 @@ import type {
 
 function initialDeepLink(): {
   role: AccountRole;
+  page: string | null;
   projectId: string | null;
   requestId: string | null;
   threadId: string | null;
@@ -32,8 +33,11 @@ function initialDeepLink(): {
   const raw = qRole || h;
   const role: AccountRole =
     raw === "sm" || raw === "al" || raw === "staff" || raw === "lead" ? raw : "al";
+  const qPage = (params.get("page") || "").toLowerCase();
+  const validPages = new Set(PERSONAS[role].nav.map((n) => n.id));
   return {
     role,
+    page: qPage && validPages.has(qPage) ? qPage : null,
     projectId: params.get("project"),
     requestId: params.get("request"),
     threadId: params.get("thread"),
@@ -43,7 +47,7 @@ function initialDeepLink(): {
 export default function App() {
   const bootLink = useMemo(() => initialDeepLink(), []);
   const [account, setAccount] = useState<AccountRole>(bootLink.role);
-  const [activePage, setActivePage] = useState<string>(() => PERSONAS[bootLink.role].defaultPage);
+  const [activePage, setActivePage] = useState<string>(() => bootLink.page || PERSONAS[bootLink.role].defaultPage);
   const [specialistPerson, setSpecialistPerson] = useState<{ id: string; name: string }>({
     id: "P-ALICE",
     name: "Alice Martin",
@@ -80,7 +84,11 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const refreshSeqRef = useRef(0);
+  const sseDebounceRef = useRef<number | null>(null);
+
   const refreshAll = useCallback(async (): Promise<ProjectQueueItem[]> => {
+    const seq = ++refreshSeqRef.current;
     const needDashboard = account === "lead" || account === "sm";
     const needSpecialistInbox = account === "staff";
     const [hRes, qRes, tRes, dRes, spRes] = await Promise.allSettled([
@@ -90,6 +98,11 @@ export default function App() {
       needDashboard ? api.getDashboard() : Promise.resolve(null),
       needSpecialistInbox ? api.getSpecialistInbox(specialistPerson.id) : Promise.resolve(null),
     ]);
+
+    // Drop stale out-of-order responses if a newer refresh already started
+    if (seq !== refreshSeqRef.current) {
+      return [];
+    }
 
     if (hRes.status === "fulfilled") setHealth(hRes.value);
     let latestProjects: ProjectQueueItem[] = [];
@@ -116,7 +129,13 @@ export default function App() {
     return latestProjects;
   }, [account, specialistPerson.id]);
 
-  // Load canonical skills taxonomy once
+  // Keep latest refreshAll in a ref so EventSource only reconnects when R9 `account` changes
+  const refreshAllRef = useRef(refreshAll);
+  useEffect(() => {
+    refreshAllRef.current = refreshAll;
+  }, [refreshAll]);
+
+  // Load canonical skills taxonomy once for form dropdowns
   useEffect(() => {
     api
       .getTaxonomySkills()
@@ -124,10 +143,14 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // Initial load + SSE live stream
+  // Trigger refresh when account or selected specialist changes
   useEffect(() => {
     refreshAll();
-    const es = new EventSource("/api/events/stream");
+  }, [refreshAll]);
+
+  // Role-scoped SSE live stream with 200ms burst debouncing
+  useEffect(() => {
+    const es = new EventSource(`/api/events/stream?role=${account}`);
     es.onopen = () => setSseConnected(true);
     es.onerror = () => setSseConnected(false);
     es.onmessage = (ev) => {
@@ -141,16 +164,28 @@ export default function App() {
             const team = Array.isArray(d.person_names) ? ` (${d.person_names.join(", ")})` : "";
             showToast(`🎉 Staffing confirmé : ${d.customer_name}${team} !`);
           } else if (parsed.type === "briefs_generated") {
-            showToast("✨ Briefs cloisonnés R9 (Client + Mission) prêts !");
+            showToast("✨ Briefs cloisonnés (Client + Mission) prêts !");
           }
-          refreshAll();
+          if (sseDebounceRef.current !== null) {
+            window.clearTimeout(sseDebounceRef.current);
+          }
+          sseDebounceRef.current = window.setTimeout(() => {
+            sseDebounceRef.current = null;
+            refreshAllRef.current();
+          }, 200);
         }
       } catch {
         /* ignore keepalive */
       }
     };
-    return () => es.close();
-  }, [refreshAll, showToast]);
+    return () => {
+      if (sseDebounceRef.current !== null) {
+        window.clearTimeout(sseDebounceRef.current);
+        sseDebounceRef.current = null;
+      }
+      es.close();
+    };
+  }, [account, showToast]);
 
   // Global ⌘K / Ctrl+K shortcut
   useEffect(() => {

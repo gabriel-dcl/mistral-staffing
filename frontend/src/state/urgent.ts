@@ -26,7 +26,7 @@ export function extractUrgentItems(projects: ProjectQueueItem[]): UrgentItem[] {
           badge: "DÉCLIN SPÉCIALISTE",
           title: `${p.customer_name} — ${d.person_name} a décliné`,
           detail: d.staff_feedback
-            ? `Contrainte interne (confidentielle R9) : « ${d.staff_feedback} ». Remplaçants recalculés.`
+            ? `Contrainte interne (confidentielle) : « ${d.staff_feedback} ». Remplaçants recalculés.`
             : "Soft-hold libéré · remplaçants prêts dans le tiroir Matching (profil exclu automatiquement).",
           cta: "Remplacer maintenant →",
           projectId: p.id,
@@ -39,11 +39,11 @@ export function extractUrgentItems(projects: ProjectQueueItem[]): UrgentItem[] {
         out.push({
           key: `partial-${r.id}`,
           severity: "amber",
-          badge: `MID-FLIGHT R7 · SLOT #${pc?.slot_index ?? "?"}`,
+          badge: `REMPLACEMENT EN COURS · SLOT #${pc?.slot_index ?? "?"}`,
           title: `${p.customer_name} — Remplacement requis dès le ${pc?.cutover_date ?? "?"}`,
           detail: pc?.outgoing_person_name
             ? `Passé de ${pc.outgoing_person_name} figé en completed. Assignation 1-clic disponible.`
-            : "Slot ouvert suite à un cutover R7 / extension headcount.",
+            : "Slot ouvert suite à un changement en cours de mission / extension d'équipe.",
           cta: "Voir remplaçants →",
           projectId: p.id,
           requestId: r.id,

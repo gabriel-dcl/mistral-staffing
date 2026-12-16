@@ -43,7 +43,7 @@ export const PERSONAS: Record<AccountRole, PersonaConfig> = {
     sectionLabel: "Mes Comptes",
     defaultPage: "threads",
     nav: [
-      { id: "threads", label: "Threads Intake", icon: "threads" },
+      { id: "threads", label: "Nouvelles demandes", icon: "threads" },
       { id: "approvals", label: "Plans à valider", icon: "approvals" },
       { id: "briefs", label: "Projets & Briefs Client", icon: "briefs" },
     ],
@@ -75,7 +75,7 @@ export const PERSONAS: Record<AccountRole, PersonaConfig> = {
     defaultPage: "inbox",
     nav: [
       { id: "inbox", label: "Boîte de réception", icon: "inbox" },
-      { id: "schedule", label: "Mon Planning & R7", icon: "schedule" },
+      { id: "schedule", label: "Mon Planning", icon: "schedule" },
       { id: "mybriefs", label: "Mes Briefs Mission", icon: "mybriefs" },
       { id: "profile", label: "Profil & Compétences", icon: "profile" },
     ],
@@ -86,13 +86,13 @@ export const PERSONAS: Record<AccountRole, PersonaConfig> = {
     title: "VP Delivery · Leadership",
     initials: "CD",
     avatarBg: "bg-[#141413]",
-    sidebarContext: "Gouvernance R8 / R9",
+    sidebarContext: "Direction Delivery",
     sectionLabel: "Pilotage Exécutif",
     defaultPage: "kpis",
     nav: [
-      { id: "kpis", label: "Vue Exécutive (KPIs R8)", icon: "kpis" },
-      { id: "alerts", label: "Pénuries & Alertes R9", icon: "alerts" },
-      { id: "qa", label: "Copilote Q&A (T5)", icon: "qa" },
+      { id: "kpis", label: "Vue Exécutive (KPIs)", icon: "kpis" },
+      { id: "alerts", label: "Pénuries & Alertes", icon: "alerts" },
+      { id: "qa", label: "Copilote Q&A", icon: "qa" },
     ],
   },
 };
@@ -106,20 +106,20 @@ export const QUICK_SPECIALISTS = [
 ];
 
 export const PAGE_TITLES: Record<string, [string, string]> = {
-  threads: ["Threads Intake (T1 / T1b)", "Converse avec Mistral Staffing AI — le formulaire se remplit en live à droite"],
-  approvals: ["Plans à valider", "Propositions du Staffing Manager en attente de ton Go / No-Go"],
-  briefs: ["Projets & Briefs Client", "Brouillons externes cloisonnés R9 (external_safe) prêts à relire et envoyer"],
-  triage: ["Demandes & Triage", "Clique une demande pour ouvrir le tiroir Matching, PATCH, T2 ou Briefs"],
-  actions: ["Actions Urgentes", "Déclins spécialistes, remplacements mid-flight R7, rejets AL et collisions R5"],
+  threads: ["Nouvelles demandes", "Décris ton besoin en langage naturel — la fiche projet se remplit en direct à droite"],
+  approvals: ["Plans à valider", "Propositions du Staffing Manager en attente de ton accord"],
+  briefs: ["Projets & Briefs Client", "Brouillons externes cloisonnés prêts à relire et partager au client"],
+  triage: ["Demandes & Triage", "Clique une demande pour ouvrir le matching, les plans alternatifs ou les briefs"],
+  actions: ["Actions Urgentes", "Déclins spécialistes, remplacements en cours de mission, rejets AL et collisions"],
   gantt: ["Planning & Capacité Équipe", "Vue calendrier des engagements confirmés, relais et propositions actives"],
   talent: ["Vivier 420+ Talents", "Annuaire filtrable par région et mots-clés · clique un profil pour l'incarner"],
-  inbox: ["Boîte de réception", "Options proposées en attente de ton accord (Check-in) et exports calendrier"],
-  schedule: ["Mon Planning & Indisponibilité R7", "Tes missions confirmées et déclaration d'imprévu R7 sans casser le passé"],
-  mybriefs: ["Mes Briefs Mission & Handover", "Briefs opérationnels cloisonnés R9 (zéro donnée financière ou RH interne)"],
+  inbox: ["Boîte de réception", "Options proposées en attente de ton accord et exports calendrier"],
+  schedule: ["Mon Planning & Imprévus", "Tes missions confirmées et déclaration d'indisponibilité sans altérer le passé"],
+  mybriefs: ["Mes Briefs Mission & Passation", "Briefs opérationnels dédiés à tes missions actives"],
   profile: ["Mon Profil & Compétences", "Compétences vérifiées, disponibilité du mois et préférence workshops ad-hoc"],
-  kpis: ["Vue Exécutive — Contrats Clients (R8)", "Métriques agrégées déterministes · zéro suivi individuel (R9)"],
+  kpis: ["Vue Exécutive — Contrats Clients", "Indicateurs agrégés déterministes · gouvernance sans suivi individuel"],
   alerts: ["Pénuries & Alertes Leadership", "Demande non pourvue par région et compétence avec directives actionnables"],
-  qa: ["Copilote Leadership Q&A (T5)", "Réponses exécutives ancrées sur nos 4 outils SQL + garde-fou anti-flicage R9"],
+  qa: ["Copilote Leadership Q&A", "Réponses exécutives ancrées sur nos indicateurs SQL avec garde-fou anti-flicage"],
 };
 
 export function initialsFromName(fullName: string): string {

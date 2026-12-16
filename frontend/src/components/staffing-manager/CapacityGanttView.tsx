@@ -25,12 +25,31 @@ interface PersonRow {
   name: string;
   roleTitle: string;
   location: string;
-  bars: GanttBar[];
+  lanes: GanttBar[][];
+}
+
+function packIntoLanes(bars: GanttBar[]): GanttBar[][] {
+  const sorted = [...bars].sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const lanes: GanttBar[][] = [];
+  for (const bar of sorted) {
+    const bStart = Date.parse(bar.start);
+    let placed = false;
+    for (const lane of lanes) {
+      const last = lane[lane.length - 1];
+      if (Date.parse(last.end) < bStart) {
+        lane.push(bar);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) lanes.push([bar]);
+  }
+  return lanes;
 }
 
 export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttViewProps) {
   const { rows, minTs, maxTs, ticks } = useMemo(() => {
-    const map = new Map<string, PersonRow>();
+    const rawMap = new Map<string, Omit<PersonRow, "lanes"> & { bars: GanttBar[] }>();
     let min = Infinity;
     let max = -Infinity;
 
@@ -44,7 +63,7 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
           if (Number.isNaN(s) || Number.isNaN(e)) continue;
           if (s < min) min = s;
           if (e > max) max = e;
-          const existing = map.get(a.person_id) ?? {
+          const existing = rawMap.get(a.person_id) ?? {
             personId: a.person_id,
             name: a.person_name || a.person_id,
             roleTitle: a.role_title || "Specialist",
@@ -64,13 +83,19 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
             status: a.status,
             roleInSlot: a.role_in_slot,
           });
-          map.set(a.person_id, existing);
+          rawMap.set(a.person_id, existing);
         }
       }
     }
 
-    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
+    if (!Number.isFinite(min) || !Number.isFinite(max)) {
       return { rows: [], minTs: 0, maxTs: 1, ticks: [] as string[] };
+    }
+
+    // Pad single-day workshops so timeline renders cleanly instead of collapsing!
+    if (max <= min) {
+      min -= 2 * 86_400_000;
+      max += 2 * 86_400_000;
     }
 
     const span = max - min;
@@ -80,8 +105,18 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
       tickLabels.push(d.toISOString().slice(0, 10));
     }
 
+    const packedRows: PersonRow[] = Array.from(rawMap.values())
+      .map((entry) => ({
+        personId: entry.personId,
+        name: entry.name,
+        roleTitle: entry.roleTitle,
+        location: entry.location,
+        lanes: packIntoLanes(entry.bars),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
     return {
-      rows: Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      rows: packedRows,
       minTs: min,
       maxTs: max + 86_400_000,
       ticks: tickLabels,
@@ -160,33 +195,42 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
                   </div>
                 </td>
                 <td className="px-4 py-3 align-middle">
-                  <div className="relative h-8 rounded-lg border border-dashed border-[#E6E2D8] bg-[#FAF9F5]">
-                    {row.bars.map((bar) => {
-                      const s = Date.parse(bar.start);
-                      const e = Date.parse(bar.end) + 86_400_000;
-                      const left = Math.max(0, ((s - minTs) / totalSpan) * 100);
-                      const width = Math.min(100 - left, Math.max(8, ((e - s) / totalSpan) * 100));
-                      const loadLabel =
-                        bar.kind === "workshop" && bar.fte === 0
-                          ? `WS ${bar.adhocHours || 1}h`
-                          : `${Math.round(bar.fte * 100)}%`;
-                      return (
-                        <button
-                          key={bar.id}
-                          type="button"
-                          onClick={() => onOpenRequest(bar.projectId, bar.requestId)}
-                          title={`${bar.customer} (${bar.start} → ${bar.end} · ${loadLabel})`}
-                          className={`absolute top-1 flex h-6 items-center overflow-hidden rounded-md px-2 text-[11px] font-semibold text-white shadow-xs transition hover:brightness-110 ${barBg(
-                            bar
-                          )}`}
-                          style={{ left: `${left}%`, width: `${width}%` }}
-                        >
-                          <span className="truncate">
-                            {bar.customer} · {loadLabel}
-                          </span>
-                        </button>
-                      );
-                    })}
+                  <div
+                    className="relative rounded-lg border border-dashed border-[#E6E2D8] bg-[#FAF9F5]"
+                    style={{ height: `${Math.max(1, row.lanes.length) * 30 + 6}px` }}
+                  >
+                    {row.lanes.map((lane, laneIdx) =>
+                      lane.map((bar) => {
+                        const s = Date.parse(bar.start);
+                        const e = Date.parse(bar.end) + 86_400_000;
+                        const left = Math.max(0, ((s - minTs) / totalSpan) * 100);
+                        const width = Math.min(100 - left, Math.max(8, ((e - s) / totalSpan) * 100));
+                        const loadLabel =
+                          bar.kind === "workshop" && bar.fte === 0
+                            ? `WS ${bar.adhocHours || 1}h`
+                            : `${Math.round(bar.fte * 100)}%`;
+                        return (
+                          <button
+                            key={bar.id}
+                            type="button"
+                            onClick={() => onOpenRequest(bar.projectId, bar.requestId)}
+                            title={`${bar.customer} (${bar.start} → ${bar.end} · ${loadLabel})`}
+                            className={`absolute flex h-6 items-center overflow-hidden rounded-md px-2 text-[11px] font-semibold text-white shadow-xs transition hover:brightness-110 ${barBg(
+                              bar
+                            )}`}
+                            style={{
+                              top: `${laneIdx * 30 + 4}px`,
+                              left: `${left}%`,
+                              width: `${width}%`,
+                            }}
+                          >
+                            <span className="truncate">
+                              {bar.customer} · {loadLabel}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
                 </td>
               </tr>

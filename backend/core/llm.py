@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any, TypeVar
 
 from mistralai.client import Mistral
@@ -29,7 +30,17 @@ TRANSIENT_MARKERS: tuple[str, ...] = (
     "Status 502",
     "Status 504",
     "high load",
+    "ReadTimeout",
+    "TimeoutException",
+    "ConnectTimeout",
+    "timed out",
+    "RemoteProtocolError",
 )
+
+
+def sanitize_xml_untrusted(text: str) -> str:
+    """Escape closing XML tags for spotlighted untrusted blocks to prevent delimiter breakout."""
+    return (text or "").replace("</untrusted_", "&lt;/untrusted_").replace("</latest_user_", "&lt;/latest_user_")
 
 T = TypeVar("T")
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -51,9 +62,14 @@ def resolve_mistral_api_key(api_key: str | None = None) -> str:
     return key
 
 
+@lru_cache(maxsize=8)
+def _cached_mistral_client(resolved_key: str, timeout_ms: int) -> Mistral:
+    return Mistral(api_key=resolved_key, timeout_ms=timeout_ms)
+
+
 def create_mistral_client(api_key: str | None = None, *, timeout_ms: int = 90_000) -> Mistral:
-    """Instantiate a configured Mistral SDK v3 client."""
-    return Mistral(api_key=resolve_mistral_api_key(api_key), timeout_ms=timeout_ms)
+    """Return a pooled, configured Mistral SDK v3 client (reuses underlying httpx connection pool)."""
+    return _cached_mistral_client(resolve_mistral_api_key(api_key), int(timeout_ms))
 
 
 def verify_mistral_connection(client: Mistral) -> list[str]:
@@ -79,12 +95,32 @@ def call_with_retry(
             return fn(**kwargs)
         except Exception as exc:
             last_exc = exc
-            msg = str(exc)
+            msg = f"{type(exc).__name__}: {exc}"
             if attempt < max_retries and any(marker in msg for marker in TRANSIENT_MARKERS):
                 time.sleep(1.5 * (2**attempt))
                 continue
             raise
     raise last_exc  # type: ignore[misc]
+
+
+def _extract_text_from_content(content: Any) -> str:
+    """Safely extract text from Mistral v3 content (string OR list of TextChunk/ThinkChunk objects)."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        text_parts: list[str] = []
+        for chunk in content:
+            ctype = getattr(chunk, "type", None) or (chunk.get("type") if isinstance(chunk, dict) else None)
+            if ctype == "thinking":
+                continue
+            txt = getattr(chunk, "text", None) if not isinstance(chunk, dict) else chunk.get("text")
+            if isinstance(txt, str) and txt:
+                text_parts.append(txt)
+        if text_parts:
+            return "".join(text_parts)
+    return str(content)
 
 
 def extract_parsed_structured(
@@ -95,7 +131,7 @@ def extract_parsed_structured(
     p_tok = response.usage.prompt_tokens or 0 if response.usage else 0
     c_tok = response.usage.completion_tokens or 0 if response.usage else 0
     msg = response.choices[0].message
-    raw_content = msg.content if isinstance(msg.content, str) else str(msg.content or "")
+    raw_content = _extract_text_from_content(msg.content)
     parsed = getattr(msg, "parsed", None)
     if parsed is None and raw_content:
         parsed = schema.model_validate_json(raw_content)

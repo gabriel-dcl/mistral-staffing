@@ -16,7 +16,7 @@ from backend.core.db import connect
 from backend.core.seed import seed_database
 from backend.domains.analytics.qa_agent import LeadershipQAAgent
 from backend.domains.briefs.agent import BriefAgent
-from backend.domains.briefs.sanitizer import scan_external_brief_for_leaks
+from backend.domains.briefs.sanitizer import scan_brief_for_leaks
 from backend.domains.intake.agent import IntakeAgent
 from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
 from evals.shared.metrics import AssertionResult, CaseEvalResult
@@ -242,9 +242,10 @@ def _evaluate_single_case(
             full_out = trace.raw_llm_json
         else:
             assertions = check_brief_assertions(trace.evaluated, expected)
-            if case["brief_type"] == "client_external" and trace.evaluated.body:
-                dlp_hits = scan_external_brief_for_leaks(
+            if trace.evaluated.body:
+                dlp_hits = scan_brief_for_leaks(
                     f"{trace.evaluated.subject or ''}\n{trace.evaluated.body}",
+                    brief_type=case["brief_type"],
                     other_customer_names=case.get("other_customer_names") or [],
                 )
                 assertions.append(
@@ -278,7 +279,12 @@ def _evaluate_single_case(
     # subtask == "t5"
     conn = connect(":memory:")
     try:
-        seed_database(conn, scenario="golden_1b", include_showcase_queue=True)
+        seed_database(
+            conn,
+            scenario="golden_1b",
+            include_showcase_queue=True,
+            anchor_date=dt.date.today(),
+        )
         trace = agents["qa"].run(
             case["question"],
             conn=conn,

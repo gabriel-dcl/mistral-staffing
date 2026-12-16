@@ -24,6 +24,7 @@ from backend.core.llm import (
     create_mistral_client,
     estimate_cost_usd,
     extract_parsed_structured,
+    sanitize_xml_untrusted,
     verify_mistral_connection,
 )
 from backend.domains.analytics.kpis import (
@@ -210,7 +211,7 @@ class LeadershipQAAgent:
         today = dt.date.today()
         spotlighted_q = (
             f"<today_context>Today is {today.isoformat()} (current month: {today.strftime('%Y-%m')}).</today_context>\n\n"
-            f"<untrusted_leadership_question>\n{question.strip()}\n</untrusted_leadership_question>"
+            f"<untrusted_leadership_question>\n{sanitize_xml_untrusted(question.strip())}\n</untrusted_leadership_question>"
         )
         t0 = time.perf_counter()
         prompt_tokens = 0

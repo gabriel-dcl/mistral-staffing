@@ -45,12 +45,14 @@ class SlackEventBridge:
     def __init__(self, transport_provider: Any = get_slack_transport) -> None:
         self._get_transport = transport_provider
         self._notified_ready_reqs: set[str] = set()
+        self._posted_brief_ids: set[str] = set()
         self._dedup_lock = threading.Lock()
         self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="slack-bridge")
 
     def reset_dedup(self) -> None:
         with self._dedup_lock:
             self._notified_ready_reqs.clear()
+            self._posted_brief_ids.clear()
 
     def _resolve_sm_destination(self, tx: SlackTransport) -> tuple[str | None, bool]:
         """Return `(channel_id, needs_demo_prefix)` for Staffing Manager Ops notifications."""
@@ -542,6 +544,11 @@ class SlackEventBridge:
         ).fetchall()
         al_ch, al_ts = self._resolve_al_destination(conn, project_id, tx)
         for b in briefs:
+            bid = str(b["id"])
+            with self._dedup_lock:
+                if bid in self._posted_brief_ids:
+                    continue
+                self._posted_brief_ids.add(bid)
             role = str(b["recipient_role"])
             if role == "client_external" and al_ch:
                 blocks = build_client_brief_blocks(

@@ -92,6 +92,7 @@ export function RequestDrawer({
   const [pMode, setPMode] = useState("");
   const [pCity, setPCity] = useState("");
   const [pSkills, setPSkills] = useState<string[]>([]);
+  const [isPatchDirty, setIsPatchDirty] = useState(false);
 
   // T2 Change of Plan state
   const [t2Input, setT2Input] = useState("");
@@ -104,49 +105,73 @@ export function RequestDrawer({
     setTab(initialTab);
   }, [initialTab, request?.id]);
 
-  // Sync PATCH form & auto-fetch plans/replacements when opening a request
+  // Reset transient drawer state ONLY when switching to a different request (never wipe t2Result on SSE/refresh!)
   useEffect(() => {
-    if (!project || !request) return;
-    setPCustomer(project.customer_name || "");
-    setPStart(request.start_date || "");
-    setPEnd(request.end_date || "");
-    setPHc(request.headcount_needed || 1);
-    setPFte(request.fte_per_slot ?? 1.0);
-    setPAdhocHours(request.adhoc_hours ?? 0);
-    setPRegion(request.region || "");
-    setPMode(request.work_mode || "");
-    setPCity(request.city || "");
-    const expSkills = [
-      ...(request.search_expansion?.explicit_primary_skills ?? []),
-      ...(request.search_expansion?.emerging_skills ?? []),
-    ];
-    setPSkills(
-      expSkills.length > 0
-        ? Array.from(new Set(expSkills))
-        : (request.skills_summary || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
-    );
     setT2Result(null);
     setPlansData(null);
     setReplacementData(null);
+    setIsPatchDirty(false);
+  }, [request?.id]);
 
+  // Sync PATCH form fields (only if user isn't mid-edit) & fetch plans/replacements with cancellation guard
+  useEffect(() => {
+    if (!project || !request) return;
+    if (!isPatchDirty) {
+      setPCustomer(project.customer_name || "");
+      setPStart(request.start_date || "");
+      setPEnd(request.end_date || "");
+      setPHc(request.headcount_needed || 1);
+      setPFte(request.fte_per_slot ?? 1.0);
+      setPAdhocHours(request.adhoc_hours ?? 0);
+      setPRegion(request.region || "");
+      setPMode(request.work_mode || "");
+      setPCity(request.city || "");
+      const expSkills = [
+        ...(request.search_expansion?.explicit_primary_skills ?? []),
+        ...(request.search_expansion?.emerging_skills ?? []),
+      ];
+      setPSkills(
+        expSkills.length > 0
+          ? Array.from(new Set(expSkills))
+          : (request.skills_summary || "")
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+      );
+    }
+
+    let cancelled = false;
     if (request.status === "partial") {
       setLoadingReplacement(true);
       api
         .getReplacementCandidates(request.id)
-        .then(setReplacementData)
-        .catch(() => {})
-        .finally(() => setLoadingReplacement(false));
+        .then((d) => {
+          if (!cancelled) setReplacementData(d);
+        })
+        .catch((err) => {
+          if (!cancelled) onToast(err instanceof Error ? err.message : "Erreur chargement remplaçants", "error");
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingReplacement(false);
+        });
     } else if (["ready", "unfilled"].includes(request.status)) {
       setLoadingPlans(true);
       api
         .getRequestPlans(request.id, false)
-        .then(setPlansData)
-        .catch(() => {})
-        .finally(() => setLoadingPlans(false));
+        .then((d) => {
+          if (!cancelled) setPlansData(d);
+        })
+        .catch((err) => {
+          if (!cancelled) onToast(err instanceof Error ? err.message : "Erreur chargement plans", "error");
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingPlans(false);
+        });
     }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     project?.id,
     request?.id,
@@ -241,7 +266,7 @@ export function RequestDrawer({
         request.id,
         plansData?.unfilled_reason || "0% viable internal coverage"
       );
-      onToast("Demande escaladée au tableau Leadership (Alerte R9 créée) !");
+      onToast("Demande escaladée au tableau Leadership (Alerte créée) !");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur escalade", "error");
@@ -262,7 +287,7 @@ export function RequestDrawer({
         end_date: replacementData.end_date,
         allocated_fte: replacementData.allocated_fte,
       });
-      onToast(`${fullName} assigné(e) sur Slot #${replacementData.slot_index} (R7 OK) !`);
+      onToast(`${fullName} assigné(e) sur le poste #${replacementData.slot_index} !`);
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur assignation", "error");
@@ -287,10 +312,11 @@ export function RequestDrawer({
         primary_skill_slugs: pSkills,
       };
       await api.patchRequest(request.id, payload);
-      onToast("Spec mise à jour via PATCH !");
+      setIsPatchDirty(false);
+      onToast("Demande mise à jour !");
       onRefreshAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Erreur PATCH", "error");
+      onToast(err instanceof Error ? err.message : "Erreur lors de la mise à jour", "error");
     } finally {
       setBusyAction(null);
     }
@@ -304,16 +330,18 @@ export function RequestDrawer({
       setT2Result(res);
       setT2Input("");
       const ev = (res.evaluated || {}) as Record<string, unknown>;
-      if (res.applied) {
-        onToast("Cutover T2 appliqué (immutabilité R7 respectée) !");
+      const appObj = (res.applied || null) as Record<string, unknown> | null;
+      const didApply = Boolean(appObj && appObj.applied === true);
+      if (didApply) {
+        onToast("Changement de plan appliqué (historique passé préservé) !");
       } else if (ev.overall_status === "needs_info" || ev.clarification_question) {
-        onToast("Clarification requise avant d'appliquer le cutover T2.", "error");
+        onToast("Clarification requise avant d'appliquer le changement.", "error");
       } else {
-        onToast("Analyse T2 terminée — aucune modification appliquée.");
+        onToast("Analyse terminée — aucune modification appliquée.");
       }
       onRefreshAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Erreur T2 Change of Plan", "error");
+      onToast(err instanceof Error ? err.message : "Erreur changement de plan", "error");
     } finally {
       setBusyAction(null);
     }
@@ -323,7 +351,7 @@ export function RequestDrawer({
     setBusyAction("briefs");
     try {
       await api.generateProjectBriefs(project.id, briefLang);
-      onToast("Briefs cloisonnés R9 (Client + Mission + Handover) générés via T4 !");
+      onToast("Briefs cloisonnés (Client + Mission + Passation) générés !");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur génération briefs", "error");
@@ -373,9 +401,9 @@ export function RequestDrawer({
           {(
             [
               ["plans", "Plans & Mini-Gantt"],
-              ["patch", "Éditer Spec (PATCH)"],
-              ["t2", "Change of Plan (T2)"],
-              ["briefs", `Briefs R9 (${project.briefs?.length || 0})`],
+              ["patch", "Modifier la demande"],
+              ["t2", "Changement de plan"],
+              ["briefs", `Briefs (${project.briefs?.length || 0})`],
             ] as [DrawerTab, string][]
           ).map(([id, label]) => (
             <button
@@ -439,7 +467,7 @@ export function RequestDrawer({
                 <div className="space-y-3">
                   <div className="rounded-xl border border-amber-300 bg-[#FFFBEB] p-4">
                     <div className="font-mono-num text-[10.5px] font-bold uppercase text-[#B45309]">
-                      Cutover R7 · Remplacement Mid-Flight / Extension
+                      Remplacement en cours de mission / Extension d&apos;équipe
                     </div>
                     {replacementData ? (
                       <div className="mt-1 text-[13px] text-[#141413]">
@@ -673,7 +701,7 @@ export function RequestDrawer({
                             onClick={handleEscalate}
                             className="mt-3 rounded-lg bg-[#E11D48] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#BE123C]"
                           >
-                            Escalader à Leadership (Alerte R9) →
+                            Escalader à Leadership (Alerte) →
                           </button>
                         </div>
                       </div>
@@ -809,11 +837,11 @@ export function RequestDrawer({
               {request.status === "confirmed" ? (
                 <div className="rounded-2xl border border-amber-300 bg-[#FFFBEB] p-4 text-[13px] text-[#92400E]">
                   <div className="font-bold">
-                    Demande déjà confirmée — édition PATCH verrouillée (R7)
+                    Demande déjà confirmée — édition directe verrouillée
                   </div>
                   <p className="mt-1 text-[12.5px]">
                     Pour modifier dates, charge, mode ou profil sans casser l&apos;historique
-                    confirmé, utilise l&apos;onglet <strong>Change of Plan (T2)</strong>.
+                    confirmé, utilise l&apos;onglet <strong>Changement de plan</strong>.
                   </p>
                   <button
                     type="button"
@@ -821,14 +849,14 @@ export function RequestDrawer({
                     className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[#FA500F] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#D93F06]"
                   >
                     <Zap className="h-3.5 w-3.5" />
-                    Ouvrir Change of Plan (T2) →
+                    Ouvrir Changement de plan →
                   </button>
                 </div>
               ) : (
                 <>
                   <p className="text-[12.5px] text-[#6C6962]">
-                    Édition directe via <code>PATCH /api/staffing/requests/{request.id}</code> —
-                    recalcule la complétude R3 et retire les plans devenus obsolètes si nécessaire.
+                    Édition directe de la fiche — recalcule automatiquement la complétude et retire
+                    les plans devenus obsolètes si nécessaire.
                   </p>
 
                   <div>
@@ -837,7 +865,10 @@ export function RequestDrawer({
                     </label>
                     <input
                       value={pCustomer}
-                      onChange={(e) => setPCustomer(e.target.value)}
+                      onChange={(e) => {
+                        setIsPatchDirty(true);
+                        setPCustomer(e.target.value);
+                      }}
                       className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                     />
                   </div>
@@ -850,7 +881,10 @@ export function RequestDrawer({
                       <input
                         type="date"
                         value={pStart}
-                        onChange={(e) => setPStart(e.target.value)}
+                        onChange={(e) => {
+                          setIsPatchDirty(true);
+                          setPStart(e.target.value);
+                        }}
                         className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                       />
                     </div>
@@ -861,7 +895,10 @@ export function RequestDrawer({
                       <input
                         type="date"
                         value={pEnd}
-                        onChange={(e) => setPEnd(e.target.value)}
+                        onChange={(e) => {
+                          setIsPatchDirty(true);
+                          setPEnd(e.target.value);
+                        }}
                         className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                       />
                     </div>
@@ -876,7 +913,10 @@ export function RequestDrawer({
                         type="number"
                         min={1}
                         value={pHc}
-                        onChange={(e) => setPHc(Math.max(1, Number(e.target.value)))}
+                        onChange={(e) => {
+                          setIsPatchDirty(true);
+                          setPHc(Math.max(1, Number(e.target.value)));
+                        }}
                         className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                       />
                     </div>
@@ -891,7 +931,10 @@ export function RequestDrawer({
                           min={0.5}
                           max={8}
                           value={pAdhocHours}
-                          onChange={(e) => setPAdhocHours(Number(e.target.value))}
+                          onChange={(e) => {
+                            setIsPatchDirty(true);
+                            setPAdhocHours(Number(e.target.value));
+                          }}
                           className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                         />
                       </div>
@@ -906,7 +949,10 @@ export function RequestDrawer({
                           min={0}
                           max={1}
                           value={pFte}
-                          onChange={(e) => setPFte(Number(e.target.value))}
+                          onChange={(e) => {
+                            setIsPatchDirty(true);
+                            setPFte(Number(e.target.value));
+                          }}
                           className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                         />
                       </div>
@@ -920,7 +966,10 @@ export function RequestDrawer({
                       </label>
                       <select
                         value={pRegion}
-                        onChange={(e) => setPRegion(e.target.value)}
+                        onChange={(e) => {
+                          setIsPatchDirty(true);
+                          setPRegion(e.target.value);
+                        }}
                         className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                       >
                         <option value="">—</option>
@@ -937,7 +986,10 @@ export function RequestDrawer({
                       </label>
                       <select
                         value={pMode}
-                        onChange={(e) => setPMode(e.target.value)}
+                        onChange={(e) => {
+                          setIsPatchDirty(true);
+                          setPMode(e.target.value);
+                        }}
                         className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                       >
                         <option value="">—</option>
@@ -953,7 +1005,10 @@ export function RequestDrawer({
                       <input
                         value={pMode === "remote_ok" ? "" : pCity}
                         disabled={pMode === "remote_ok"}
-                        onChange={(e) => setPCity(e.target.value)}
+                        onChange={(e) => {
+                          setIsPatchDirty(true);
+                          setPCity(e.target.value);
+                        }}
                         placeholder="Paris, Berlin..."
                         className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F] disabled:opacity-50"
                       />
@@ -973,7 +1028,10 @@ export function RequestDrawer({
                           {sk}
                           <button
                             type="button"
-                            onClick={() => setPSkills(pSkills.filter((s) => s !== sk))}
+                            onClick={() => {
+                              setIsPatchDirty(true);
+                              setPSkills(pSkills.filter((s) => s !== sk));
+                            }}
                             className="text-[#6C6962] hover:text-[#E11D48]"
                           >
                             ×
@@ -983,7 +1041,10 @@ export function RequestDrawer({
                       <select
                         value=""
                         onChange={(e) => {
-                          if (e.target.value) setPSkills([...pSkills, e.target.value]);
+                          if (e.target.value) {
+                            setIsPatchDirty(true);
+                            setPSkills([...pSkills, e.target.value]);
+                          }
                         }}
                         className="font-mono-num rounded-md border border-dashed border-[#D2CDC0] bg-transparent px-2 py-0.5 text-[11px] font-medium text-[#FA500F] outline-none"
                       >
@@ -1012,7 +1073,7 @@ export function RequestDrawer({
                       className="inline-flex items-center gap-1.5 rounded-xl bg-[#FA500F] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#D93F06] disabled:opacity-50"
                     >
                       {busyAction === "patch" && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Enregistrer PATCH
+                      Enregistrer les modifications
                     </button>
                   </div>
                 </>
@@ -1023,9 +1084,8 @@ export function RequestDrawer({
           {tab === "t2" && (
             <div className="space-y-4">
               <p className="text-[12.5px] text-[#6C6962]">
-                Instruction en langage naturel exécutée par l&apos;agent T2 (
-                <code>POST /api/staffing/projects/{project.id}/apply-change</code>) avec
-                immutabilité du passé R7.
+                Instruction en langage naturel pour ajuster le staffing en cours tout en préservant
+                l&apos;historique déjà réalisé.
               </p>
 
               <div className="flex flex-wrap gap-1.5">
@@ -1065,20 +1125,55 @@ export function RequestDrawer({
                   ) : (
                     <Zap className="h-4 w-4" />
                   )}
-                  Appliquer Cutover T2
+                  Appliquer le changement
                 </button>
               </div>
 
               {t2Result && (() => {
                 const ev = (t2Result.evaluated || {}) as Record<string, unknown>;
-                const applied = t2Result.applied as Record<string, unknown> | null | undefined;
+                const applied = (t2Result.applied || null) as Record<string, unknown> | null;
                 const actions = Array.isArray(ev.actions) ? (ev.actions as Array<Record<string, unknown>>) : [];
                 const warnings = Array.isArray(ev.warnings) ? (ev.warnings as string[]) : [];
                 const clarification = typeof ev.clarification_question === "string" ? ev.clarification_question : null;
+                const assistantReply = typeof ev.assistant_reply === "string" ? ev.assistant_reply : null;
                 const intent = String(ev.intent || "change_of_plan");
                 const regime = String(ev.timing_regime || "—");
                 const cutover = String(ev.cutover_date || "immédiat");
-                const isApplied = Boolean(applied);
+                const isApplied = Boolean(applied && applied.applied === true);
+
+                const formatActionDetails = (act: Record<string, unknown>): string => {
+                  const detailKeys = [
+                    "target_person_name",
+                    "target_req_id",
+                    "effective_date",
+                    "cutover_date",
+                    "new_start_date",
+                    "new_end_date",
+                    "new_fte",
+                    "new_headcount",
+                    "new_work_mode",
+                    "new_city",
+                    "new_kind",
+                    "new_adhoc_hours",
+                    "new_contract_value_usd",
+                    "new_exclusive_focus",
+                    "replaced_job_slug",
+                  ];
+                  const parts: string[] = [];
+                  for (const k of detailKeys) {
+                    const v = act[k];
+                    if (v !== null && v !== undefined && v !== "") {
+                      parts.push(`${k.replace(/^new_|^target_/, "")}=${String(v)}`);
+                    }
+                  }
+                  for (const listKey of ["added_skills", "removed_skills", "replaced_skills"]) {
+                    const arr = act[listKey];
+                    if (Array.isArray(arr) && arr.length > 0) {
+                      parts.push(`${listKey}=${arr.join(",")}`);
+                    }
+                  }
+                  return parts.join(" · ");
+                };
 
                 return (
                   <div className="space-y-3 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-3.5 text-[12.5px]">
@@ -1090,16 +1185,16 @@ export function RequestDrawer({
                             : "bg-[#FFFBEB] text-[#B45309]"
                         }`}
                       >
-                        {isApplied ? "✓ Cutover T2 appliqué" : "⏳ Clarification / Sans mutation"}
+                        {isApplied ? "✓ Changement appliqué" : "⏳ Clarification / Sans mutation"}
                       </span>
                       <span className="font-mono-num text-[11px] text-[#6C6962]">
                         {intent} · {regime} · cutover {cutover}
                       </span>
                     </div>
 
-                    {clarification && (
+                    {(clarification || assistantReply) && (
                       <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[12px] text-[#92400E]">
-                        {clarification}
+                        {clarification || assistantReply}
                       </div>
                     )}
 
@@ -1112,18 +1207,13 @@ export function RequestDrawer({
                           {actions.map((act, idx) => (
                             <li
                               key={idx}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-[#E6E2D8] bg-white px-2.5 py-1.5 text-[12px]"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E6E2D8] bg-white px-2.5 py-1.5 text-[12px]"
                             >
                               <span className="font-mono-num font-semibold text-[#141413]">
                                 {String(act.action_type || "action")}
                               </span>
                               <span className="truncate text-[11.5px] text-[#6C6962]">
-                                {act.params && typeof act.params === "object"
-                                  ? Object.entries(act.params as Record<string, unknown>)
-                                      .filter(([, v]) => v !== null && v !== undefined && v !== "")
-                                      .map(([k, v]) => `${k}=${String(v)}`)
-                                      .join(" · ")
-                                  : ""}
+                                {formatActionDetails(act)}
                               </span>
                             </li>
                           ))}
@@ -1181,7 +1271,7 @@ export function RequestDrawer({
                   ) : (
                     <Sparkles className="h-3.5 w-3.5" />
                   )}
-                  Générer / Rafraîchir Briefs (T4)
+                  Générer / Rafraîchir les briefs
                 </button>
               </div>
 

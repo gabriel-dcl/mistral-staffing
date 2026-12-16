@@ -285,7 +285,12 @@ def generate_and_persist_project_briefs(
         )
 
     def _run_job(j: dict[str, Any]) -> Any:
-        return brief_agent.run(brief_type=j["brief_type"], context=j["context"], output_language=output_language)
+        return brief_agent.run(
+            brief_type=j["brief_type"],
+            context=j["context"],
+            output_language=output_language,
+            other_customer_names=other_customers if j["brief_type"] == "client_external" else None,
+        )
 
     if len(jobs) > 1:
         with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
@@ -337,8 +342,19 @@ def generate_and_persist_project_briefs(
                 skipped_or_rejected, brief_type=btype, recipient_name=j["recipient_name"], trace=tr
             )
 
-    # Step 3: Short transactional write session — supersede stale briefs for regenerated roles/recipients!
+    # Step 3: Short transactional write session — supersede stale briefs including departed specialists!
+    active_mission_pids = {
+        str(row_vals[3])
+        for row_vals in pending_inserts
+        if row_vals[4] == "staff_mission" and row_vals[3] is not None
+    }
     with db_session() as conn:
+        if active_mission_pids:
+            placeholders = ",".join("?" for _ in active_mission_pids)
+            conn.execute(
+                f"DELETE FROM briefs WHERE project_id = ? AND recipient_role = 'staff_mission' AND recipient_person_id NOT IN ({placeholders})",
+                (project_id, *active_mission_pids),
+            )
         for row_vals in pending_inserts:
             _, p_id, r_id, rec_pid, rec_role, _, _ = row_vals
             if rec_pid is None:

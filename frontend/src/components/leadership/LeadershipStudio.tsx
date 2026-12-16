@@ -12,10 +12,16 @@ interface LeadershipStudioProps {
 }
 
 const QA_PRESETS = [
-  "Quelle région a le plus de demande non pourvue ce mois-ci ?",
+  "Quelle région a le plus de demande non pourvue le mois prochain ?",
   "Quel est notre Contract Value par FTE (ACV) et taux d'utilisation en EMEA ?",
   "Classe les Staffing Managers du plus rapide au plus lent",
 ];
+
+function offsetMonthIso(deltaMonths: number): string {
+  const d = new Date();
+  const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + deltaMonths, 1));
+  return target.toISOString().slice(0, 7);
+}
 
 function fmtUsd(val: number): string {
   if (val >= 1_000_000) return `$${(val / 1_000_000).toFixed(2)}M`;
@@ -29,7 +35,10 @@ export function LeadershipStudio({
   onRefreshAll,
   onToast,
 }: LeadershipStudioProps) {
-  const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const currentMonth = offsetMonthIso(0);
+  const nextMonth = offsetMonthIso(1);
+  // Default to next month (M+1) so upcoming unfilled demand (e.g. NipponRetail $480k) aligns with open alerts!
+  const [month, setMonth] = useState(() => offsetMonthIso(1));
   const [region, setRegion] = useState("ALL");
   const [dash, setDash] = useState<LeadershipDashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -75,7 +84,7 @@ export function LeadershipStudio({
       const res = await api.askLeadershipQA(q);
       setQaHistory((prev) => [...prev, { q, res }]);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Erreur T5 Q&A", "error");
+      onToast(err instanceof Error ? err.message : "Erreur du copilote analytique", "error");
     } finally {
       setAsking(false);
     }
@@ -88,16 +97,16 @@ export function LeadershipStudio({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-[15.5px] font-bold text-[#141413]">
-                Copilote Analytique Leadership (T5)
+                Copilote Analytique Leadership
               </h3>
               <p className="text-[12px] text-[#6C6962]">
-                Function calling strict sur 4 outils SQL déterministes · refus automatique R9
-                anti-flicage individuel.
+                Interrogation sécurisée de nos indicateurs SQL déterministes · refus automatique du
+                suivi individuel.
               </p>
             </div>
             <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-semibold text-[#047857]">
               <ShieldCheck className="h-3.5 w-3.5" />
-              Gouvernance R9 Active
+              Anti-flicage actif
             </span>
           </div>
 
@@ -114,7 +123,7 @@ export function LeadershipStudio({
                     : "border-[#E6E2D8] bg-[#FAF9F5] text-[#383733] hover:border-[#FA500F]"
                 }`}
               >
-                {idx === 2 ? "🛡 Test R9 : " : "✦ "}
+                {idx === 2 ? "🛡 Garde-fou : " : "✦ "}
                 {p}
               </button>
             ))}
@@ -140,7 +149,7 @@ export function LeadershipStudio({
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#141413] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-[#FA500F] disabled:opacity-50"
             >
               {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              Interroger T5
+              Interroger le Copilote
             </button>
           </form>
         </div>
@@ -196,7 +205,7 @@ export function LeadershipStudio({
     return (
       <div className="flex items-center gap-2 rounded-2xl border border-[#E6E2D8] bg-white p-6 text-[13px] text-[#6C6962]">
         <Loader2 className="h-4 w-4 animate-spin text-[#FA500F]" />
-        Chargement des KPIs R8...
+        Chargement des indicateurs capacitaires...
       </div>
     );
   }
@@ -224,7 +233,11 @@ export function LeadershipStudio({
               al.skill_slug || (typeof snap.skill === "string" ? snap.skill : null);
             const revAtRisk =
               al.revenue_at_risk_usd ??
-              (typeof snap.revenue_at_risk_usd === "number" ? snap.revenue_at_risk_usd : null);
+              (typeof snap.revenue_at_risk_usd === "number"
+                ? snap.revenue_at_risk_usd
+                : typeof snap.contract_value_usd === "number"
+                  ? snap.contract_value_usd
+                  : null);
             return (
               <article
                 key={al.id}
@@ -300,7 +313,24 @@ export function LeadershipStudio({
     <div className="space-y-5">
       {/* Month & Region Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl border border-[#E6E2D8] bg-[#F3F1EA] p-0.5">
+            {[
+              { label: "Ce mois", val: currentMonth },
+              { label: "Mois prochain", val: nextMonth },
+            ].map((opt) => (
+              <button
+                key={opt.val}
+                type="button"
+                onClick={() => setMonth(opt.val)}
+                className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold ${
+                  month === opt.val ? "bg-white text-[#141413] shadow-xs" : "text-[#6C6962]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <input
             type="month"
             value={month}
@@ -328,7 +358,7 @@ export function LeadershipStudio({
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-[#E6E2D8] bg-white p-4">
-          <div className="text-[12px] text-[#6C6962]">FTE Contrats Clients (R8)</div>
+          <div className="text-[12px] text-[#6C6962]">FTE Contrats Clients</div>
           <div className="font-display font-mono-num mt-1 text-[28px] font-bold text-[#141413]">
             {kpi.staffed_fte_on_contracts}
           </div>
@@ -358,7 +388,7 @@ export function LeadershipStudio({
         </div>
 
         <div className="rounded-2xl border border-[#E6E2D8] bg-white p-4">
-          <div className="text-[12px] text-[#6C6962]">Latence Systémique (R9)</div>
+          <div className="text-[12px] text-[#6C6962]">Latence Systémique Moy.</div>
           <div className="font-display font-mono-num mt-1 text-[28px] font-bold text-[#141413]">
             {lat.avg_hours_ready_to_proposed}h
           </div>

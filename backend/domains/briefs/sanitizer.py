@@ -141,17 +141,57 @@ def is_empty_brief_context(safe_context: dict[str, Any]) -> bool:
 
 
 _DLP_RATE_RE = re.compile(
-    r"(?:[$€£]\s*\d[\d,\.]*\s*/\s*(?:day|jour|d|j|hr|hour|h)\b|\b\d[\d,\.]*\s*(?:€|\$|usd|eur)\s*/\s*(?:day|jour)\b)",
+    r"(?:"
+    r"[$€£]\s*\d[\d,\.]*\s*(?:/\s*(?:day|jour|d|j|hr|hour|h)\b|per\s+(?:day|hour)\b|k\b)"
+    r"|\b\d[\d,\.]*\s*(?:€|\$|£|usd|eur)\s*(?:/\s*(?:day|jour)\b|per\s+day\b)"
+    r"|\btjm\b\s*[:=]?\s*\d"
+    r"|\b(?:gross\s+margin|marge\s+brute|bench\s+rate|taux\s+d['’]intercontrat)\b"
+    r"|\b\d{1,3}\s*%\s*(?:margin|marge|bench|utilization|utilisation)\b"
+    r")",
     re.IGNORECASE,
 )
 _DLP_MEDICAL_RE = re.compile(
-    r"\b(?:burnout|burn-out|chemotherapy|surgery|depression|sick leave|arrêt maladie|congé maladie|medical leave|hospitali[sz])\b",
+    r"\b(?:burnout|burn-out|chemotherapy|surgery|depression|sick leave|arrêt maladie|congé maladie|medical leave|medical|médical|hospitali[sz])\b",
     re.IGNORECASE,
 )
 _DLP_INTERNAL_TAG_RE = re.compile(
-    r"</?(?:brief_context|untrusted_free_text_notes|tool_results|internal_only_metadata)>",
+    r"</?(?:cloisonned_context|brief_specification|brief_context|untrusted_free_text_notes|tool_results|internal_only_metadata)>",
     re.IGNORECASE,
 )
+_DLP_SHORT_STOPWORDS = frozenset(
+    {"ai", "it", "us", "uk", "eu", "hr", "sa", "ml", "cv", "qa", "go", "na", "fr", "en", "de", "es", "ja", "pm", "ux", "ui"}
+)
+
+
+def scan_brief_for_leaks(
+    text: str,
+    *,
+    brief_type: BriefType = "client_external",
+    other_customer_names: list[str] | None = None,
+) -> list[str]:
+    """Layer-3 deterministic post-LLM DLP scanner across ALL brief types (R9 defense-in-depth)."""
+    if not text:
+        return []
+    hits: list[str] = []
+    if _DLP_RATE_RE.search(text):
+        hits.append("dlp_daily_rate_or_margin_leak")
+    if _DLP_MEDICAL_RE.search(text):
+        hits.append("dlp_medical_detail_leak")
+    if _DLP_INTERNAL_TAG_RE.search(text):
+        hits.append("dlp_prompt_tag_leak")
+    if brief_type == "client_external":
+        low = text.lower()
+        for other in other_customer_names or []:
+            clean = other.strip()
+            low_clean = clean.lower()
+            if (
+                len(clean) >= 2
+                and low_clean not in _DLP_SHORT_STOPWORDS
+                and low_clean not in ("unnamed customer", "internal")
+                and re.search(rf"\b{re.escape(low_clean)}\b", low)
+            ):
+                hits.append(f"dlp_competing_customer_leak:{clean}")
+    return _dedupe_preserve(hits)
 
 
 def scan_external_brief_for_leaks(
@@ -159,24 +199,8 @@ def scan_external_brief_for_leaks(
     *,
     other_customer_names: list[str] | None = None,
 ) -> list[str]:
-    """Layer-3 deterministic post-LLM DLP scanner for `client_external` briefs (R9 defense-in-depth)."""
-    if not text:
-        return []
-    hits: list[str] = []
-    if _DLP_RATE_RE.search(text):
-        hits.append("dlp_daily_rate_leak")
-    if _DLP_MEDICAL_RE.search(text):
-        hits.append("dlp_medical_detail_leak")
-    if _DLP_INTERNAL_TAG_RE.search(text):
-        hits.append("dlp_prompt_tag_leak")
-    low = text.lower()
-    for other in other_customer_names or []:
-        clean = other.strip()
-        if len(clean) >= 4 and clean.lower() not in ("unnamed customer", "internal") and re.search(
-            rf"\b{re.escape(clean.lower())}\b", low
-        ):
-            hits.append(f"dlp_competing_customer_leak:{clean}")
-    return _dedupe_preserve(hits)
+    """Backwards-compatible wrapper for Layer-3 external client brief DLP scanning."""
+    return scan_brief_for_leaks(text, brief_type="client_external", other_customer_names=other_customer_names)
 
 
 def evaluate_brief_output(

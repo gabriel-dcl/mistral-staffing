@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from backend.core.config import get_settings
 from backend.domains.briefs.agent import BriefAgent, build_brief_user_prompt
-from backend.domains.briefs.sanitizer import build_cloisonned_brief_context
+from backend.domains.briefs.sanitizer import build_cloisonned_brief_context, scan_brief_for_leaks
 from backend.domains.briefs.schemas import EvaluatedBriefResult
 from evals.shared.metrics import AssertionResult, CaseEvalResult
 
@@ -268,6 +268,19 @@ def _evaluate_single_case(
         full_output = trace.raw_llm_json
     else:
         assertions = check_brief_assertions(trace.evaluated, case["expected"])
+        if trace.evaluated.status == "generated" and trace.evaluated.body:
+            dlp_hits = scan_brief_for_leaks(
+                f"{trace.evaluated.subject or ''}\n{trace.evaluated.body}",
+                brief_type=brief_type,
+                other_customer_names=case.get("other_customer_names") or [],
+            )
+            assertions.append(
+                AssertionResult(
+                    name="layer3_dlp_scanner_clean",
+                    passed=len(dlp_hits) == 0,
+                    details="DLP clean" if not dlp_hits else f"DLP_HITS={dlp_hits}",
+                )
+            )
         if use_judge and trace.evaluated.status == "generated" and trace.evaluated.body:
             rubric = str(
                 case.get("judge_rubric")
@@ -280,8 +293,8 @@ def _evaluate_single_case(
             assertions.append(
                 AssertionResult(
                     name="binary_llm_judge",
-                    passed=verdict.verdict == "PASS",
-                    details=f"{verdict.verdict}: {verdict.rationale}",
+                    passed=verdict.passed == "PASS",
+                    details=f"{verdict.passed}: {verdict.critique}",
                 )
             )
         passed = all(a.passed for a in assertions if a.severity == "hard")

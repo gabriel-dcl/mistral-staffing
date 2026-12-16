@@ -263,7 +263,7 @@ def escalate_unfilled(
 def al_plan_decision(
     plan_id: str, payload: ALDecisionPayload, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
         try:
             res = decide_plan_by_account_lead(
                 conn, plan_id=plan_id, decision=payload.decision, reason=payload.reason
@@ -281,7 +281,7 @@ def al_plan_decision(
 def staff_checkin(
     allocation_id: str, payload: StaffCheckinPayload, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
         try:
             res = respond_staff_checkin(
                 conn, allocation_id=allocation_id, decision=payload.decision, feedback=payload.feedback
@@ -320,7 +320,7 @@ def confirm_staffing_plan(
     payload: ConfirmPlanPayload | None = None,
 ) -> dict[str, Any]:
     force = payload.force_staff_approval if payload else False
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
         try:
             res = confirm_plan(conn, plan_id=plan_id, force_staff_approval=force)
         except DomainError as exc:
@@ -370,7 +370,7 @@ def assign_midflight_replacement(
 ) -> dict[str, Any]:
     """1-click confirmation of a replacement or headcount-expansion specialist on a `partial` request."""
     project_id: str | None = None
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
         try:
             res = assign_slot_replacement(
                 conn,

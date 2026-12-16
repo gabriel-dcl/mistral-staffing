@@ -214,15 +214,20 @@ def build_staffing_queue(
                 ]
             else:
                 # Strict R9 isolation: Account Lead queue NEVER receives internal specialist feedback,
-                # competing client collision notices, or internal SM draft/superseded plan rationales.
+                # competing client collision notices, or internal SM draft/superseded plan rationales/candidates.
                 rd["declined_allocations"] = []
                 rd["plans"] = [
                     {**p, "rationale_md": ""}
                     for p in rd["plans"]
                     if p.get("al_approval_status") in ("sent_to_al", "approved")
                 ]
-                for a in rd["allocations"]:
-                    a["staff_feedback"] = None
+                visible_plan_ids = {str(p["id"]) for p in rd["plans"]}
+                rd["allocations"] = [
+                    {**a, "staff_feedback": None}
+                    for a in rd["allocations"]
+                    if a.get("status") in ("confirmed", "completed")
+                    or (a.get("status") == "proposed" and str(a.get("plan_id") or "") in visible_plan_ids)
+                ]
             latest_plan = rd["plans"][0] if rd["plans"] else None
             rd["latest_rejected_plan"] = (
                 {

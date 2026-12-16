@@ -21,12 +21,14 @@ from backend.core.llm import (
     create_mistral_client,
     estimate_cost_usd,
     extract_parsed_structured,
+    sanitize_xml_untrusted,
     verify_mistral_connection,
 )
 from backend.domains.briefs.sanitizer import (
     build_cloisonned_brief_context,
     evaluate_brief_output,
     is_empty_brief_context,
+    scan_brief_for_leaks,
 )
 from backend.domains.briefs.schemas import (
     BriefLanguage,
@@ -106,7 +108,7 @@ def build_brief_user_prompt(
     ]
     if free_text_notes:
         sections.append(
-            f"<untrusted_free_text_notes>\n{free_text_notes}\n</untrusted_free_text_notes>"
+            f"<untrusted_free_text_notes>\n{sanitize_xml_untrusted(free_text_notes)}\n</untrusted_free_text_notes>"
         )
     return "\n\n".join(sections)
 
@@ -141,6 +143,7 @@ class BriefAgent:
         brief_type: BriefType,
         context: dict[str, Any],
         output_language: BriefLanguage = "en",
+        other_customer_names: list[str] | None = None,
         model: str | None = None,
         prompt_version: str | None = None,
         reasoning_effort: str | None = None,
@@ -240,6 +243,27 @@ class BriefAgent:
                 output_language=output_language,
                 stripped_internal_fields=stripped_fields,
             )
+            # Layer-3 deterministic post-LLM DLP gate enforced directly inside BriefAgent.run()
+            # so NO caller (including POST /api/briefs/generate) can bypass R9 leak prevention!
+            if evaluated.status == "generated" and evaluated.body:
+                dlp_hits = scan_brief_for_leaks(
+                    f"{evaluated.subject or ''}\n{evaluated.body}",
+                    brief_type=brief_type,
+                    other_customer_names=other_customer_names,
+                )
+                if dlp_hits:
+                    evaluated = EvaluatedBriefResult(
+                        brief_type=brief_type,
+                        output_language=output_language,
+                        status="rejected",
+                        subject=None,
+                        body=None,
+                        is_draft_only=True,
+                        stripped_internal_fields=stripped_fields,
+                        policy_flags=list(dict.fromkeys([*evaluated.policy_flags, *dlp_hits])),
+                        word_count=0,
+                        refusal_or_notice=f"Blocked by deterministic R9 DLP scanner: {', '.join(dlp_hits)}",
+                    )
             return BriefRunTrace(
                 model=active_model,
                 prompt_version=active_ver,

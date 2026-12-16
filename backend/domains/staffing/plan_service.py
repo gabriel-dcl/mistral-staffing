@@ -341,6 +341,17 @@ def propose_plan_for_request(
             "collisions": collisions_detected,
         },
     )
+    if send_to_al:
+        proj_id = str(req["project_id"])
+        event_bus.publish(
+            "plan_ready_for_al",
+            {
+                "plan_id": plan_id,
+                "request_id": request_id,
+                "project_id": proj_id,
+                "customer_name": str(dict(req).get("customer_name") or "") or None,
+            },
+        )
     return {
         "plan_id": plan_id,
         "request_id": request_id,
@@ -897,6 +908,14 @@ def confirm_plan(
             f"Cannot confirm plan {plan_id}: specialist(s) already declined this request ({', '.join(reproposed_declined)})."
         )
 
+    if not force_staff_approval:
+        pending_staff = [str(a["person_id"]) for a in allocs if str(a["staff_approval_status"]) != "approved"]
+        if pending_staff:
+            raise ConflictError(
+                f"Cannot confirm plan {plan_id}: specialist check-in still pending for {len(pending_staff)} slot(s). "
+                "Wait for specialist confirmation or set force_staff_approval=true."
+            )
+
     is_remote_ws = req["kind"] == "workshop" and req["work_mode"] == "remote_ok"
     _validate_plan_allocations_capacity(
         conn,
@@ -1133,7 +1152,15 @@ def mark_request_unfilled_and_alert(conn: sqlite3.Connection, request_id: str, r
             alert_id,
             req["region"],
             f"{req['region']} shortage on {req['customer_name']} ({open_fte} FTE, {req['skills_summary']}): {reason}",
-            json.dumps({"request_id": request_id, "open_fte": open_fte, "contract_value_usd": req["contract_value_usd"]}),
+            json.dumps(
+                {
+                    "request_id": request_id,
+                    "open_fte": open_fte,
+                    "contract_value_usd": req["contract_value_usd"],
+                    "revenue_at_risk_usd": req["contract_value_usd"],
+                    "skill": req["skills_summary"],
+                }
+            ),
         ),
     )
     log_activity(conn, entity_type="alert", entity_id=alert_id, event_type="UNFILLED_ESCALATED", actor_role="system", payload={"request_id": request_id})

@@ -50,10 +50,19 @@ def generate_brief(payload: BriefGenerateRequest) -> BriefGenerateResponse:
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    with db_session() as conn:
+        cur_cust = str(payload.context.get("customer_name") or "").strip().lower()
+        other_customers = [
+            str(r["customer_name"])
+            for r in conn.execute("SELECT DISTINCT customer_name FROM projects").fetchall()
+            if r["customer_name"] and str(r["customer_name"]).strip().lower() != cur_cust
+        ]
+
     trace = agent.run(
         brief_type=payload.brief_type,
         context=payload.context,
         output_language=payload.output_language,
+        other_customer_names=other_customers if payload.brief_type == "client_external" else None,
         model=payload.model,
         prompt_version=payload.prompt_version,
     )
@@ -72,7 +81,14 @@ def generate_brief(payload: BriefGenerateRequest) -> BriefGenerateResponse:
 
 
 @router.post("/projects/{project_id}/generate-all")
-def generate_project_briefs(project_id: str, payload: ProjectBriefsRequest | None = None) -> dict[str, Any]:
+def generate_project_briefs(
+    project_id: str,
+    payload: ProjectBriefsRequest | None = None,
+    include_internal: bool = Query(
+        default=True,
+        description="Set false for Account Lead / external-safe response filtering (R9).",
+    ),
+) -> dict[str, Any]:
     """Generate and persist cloisonned Client External + Staff Mission (+ Handover if relay) briefs via T4!"""
     lang: BriefLanguage = payload.output_language if payload else "en"
     notes = payload.free_text_notes if payload else ""
@@ -83,12 +99,18 @@ def generate_project_briefs(project_id: str, payload: ProjectBriefsRequest | Non
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     try:
-        return generate_and_persist_project_briefs(
+        res = generate_and_persist_project_briefs(
             project_id,
             output_language=lang,
             free_text_notes=notes,
             agent=agent,
         )
+        if not include_internal:
+            res = {
+                **res,
+                "briefs": [b for b in res.get("briefs", []) if b.get("audience_visibility") == "external_safe"],
+            }
+        return res
     except DomainError as exc:
         raise_http_for_domain_error(exc)
 

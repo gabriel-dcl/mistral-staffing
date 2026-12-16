@@ -346,7 +346,7 @@ def build_al_approval_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Plan `{plan_id}` · Validation auto-confirme le staffing et génère le brief client · <{app_url.rstrip('/')}/?role=al|Ouvrir le Cockpit>",
+                    "text": f"Plan `{plan_id}` · Validation auto-confirme le staffing et génère le brief client · <{app_url.rstrip('/')}/?role=al&page=approvals|Ouvrir le Cockpit>",
                 }
             ],
         },
@@ -413,7 +413,7 @@ def build_plan_confirmed_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Demande `{request_id}` · <{app_url.rstrip('/')}/?role=al|Ouvrir les Briefs & Calendrier .ics>",
+                    "text": f"Demande `{request_id}` · <{app_url.rstrip('/')}/?role=al&page=briefs|Ouvrir les Briefs & Calendrier .ics>",
                 }
             ],
         },
@@ -442,7 +442,7 @@ def build_client_brief_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"🔒 External-safe (R9 vérifié) · Projet `{project_id}` · Relire avant envoi client · <{app_url.rstrip('/')}/?role=al|Copier depuis le Cockpit>",
+                    "text": f"🔒 External-safe (R9 vérifié) · Projet `{project_id}` · Relire avant envoi client · <{app_url.rstrip('/')}/?role=al&page=briefs|Copier depuis le Cockpit>",
                 }
             ],
         },

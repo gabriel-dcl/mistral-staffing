@@ -18,9 +18,9 @@ interface IntakeThreadWorkspaceProps {
 }
 
 const STARTER_PROMPTS = [
-  "Pour Customer X (EMEA remote), besoin de 2 Applied AI Engineers spécialisés Time Series full-time pendant 6 semaines dès lundi prochain + un workshop exécutif d'1h vendredi",
-  "J'ai besoin d'un Data Analyst en urgence pour NordGrid dès lundi pour 3 semaines à Londres en hybride",
-  "Il me faut pour KestrelPay à Berlin en hybride du 1er janv au 30 avril 2027 un Applied AI Engineer full-time et un Data Engineer part-time",
+  "Pour Customer X (EMEA remote), besoin de 2 Applied AI Engineers spécialisés Time Series full-time sur tout le mois prochain et le suivant + un workshop exécutif d'1h vendredi prochain",
+  "J'ai besoin d'un Data Analyst en urgence pour NordGrid dès lundi prochain pour 3 semaines à Londres en hybride",
+  "Il me faut pour KestrelPay à Berlin en hybride du 1er au 30 du mois prochain un Applied AI Engineer full-time et un Data Engineer part-time",
   "Besoin d'un Solutions Architect en EMEA remote pour un workshop de 2h jeudi pour Aurelia Media",
 ];
 
@@ -254,7 +254,7 @@ export function IntakeThreadWorkspace({
                 : "Mistral Staffing AI — Chat Intake"}
             </h2>
             <p className="text-[11px] text-[#6C6962]">
-              Router Small 4 · Extraction Large 4 → met à jour la fiche à droite
+              Assistant Staffing IA → met à jour la fiche projet en direct à droite
             </p>
           </div>
           {activeThread && (
@@ -347,21 +347,29 @@ export function IntakeThreadWorkspace({
                 );
               })}
 
-              {optimisticUserMsg && (
-                <>
-                  <div className="flex justify-end">
-                    <div className="max-w-[90%] rounded-2xl rounded-br-sm bg-[#141413] px-3.5 py-2.5 text-[13px] text-white">
-                      {optimisticUserMsg}
+              {optimisticUserMsg && (() => {
+                const lastMsg = activeThread.messages[activeThread.messages.length - 1];
+                const alreadyPersisted =
+                  lastMsg?.sender_role === "account_lead" &&
+                  lastMsg.content.trim() === optimisticUserMsg.trim();
+                return (
+                  <>
+                    {!alreadyPersisted && (
+                      <div className="flex justify-end">
+                        <div className="max-w-[90%] rounded-2xl rounded-br-sm bg-[#141413] px-3.5 py-2.5 text-[13px] text-white">
+                          {optimisticUserMsg}
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex justify-start">
+                      <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-[#F3D4C5] bg-[#FFF7F3] px-3.5 py-2.5 text-[12.5px] text-[#C23B07]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Mistral Staffing AI analyse la demande et met à jour la fiche...
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex justify-start">
-                    <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm border border-[#F3D4C5] bg-[#FFF7F3] px-3.5 py-2.5 text-[12.5px] text-[#C23B07]">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Mistral Staffing AI met à jour la fiche...
-                    </div>
-                  </div>
-                </>
-              )}
+                  </>
+                );
+              })()}
               <div ref={msgsEndRef} />
             </>
           )}

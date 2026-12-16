@@ -39,7 +39,7 @@ export function ApprovalsView({ projects, onRefreshAll, onToast }: ApprovalsView
       setOpenRejectId(null);
       if (decision === "approved") {
         if (res.auto_confirmed) {
-          onToast("🎉 Staffing confirmé ! Équipe verrouillée et briefs T4 en cours de génération.");
+          onToast("🎉 Staffing confirmé ! Équipe verrouillée et briefs en cours de génération.");
         } else if (res.auto_confirm_error) {
           onToast(`Approuvé par AL, mais confirmation bloquée : ${res.auto_confirm_error}`, "error");
         } else {
@@ -96,7 +96,10 @@ export function ApprovalsView({ projects, onRefreshAll, onToast }: ApprovalsView
             <h3 className="font-display mt-2.5 text-[17px] font-bold text-[#141413]">
               {project.customer_name} — {plan.title}
             </h3>
-            <p className="mt-1 text-[13px] leading-relaxed text-[#383733]">{plan.rationale_md}</p>
+            <p className="mt-1 text-[13px] leading-relaxed text-[#383733]">
+              {plan.rationale_md ||
+                `Équipe confirmée disponible pour ${project.customer_name} (${planAllocs.length} intervenant${planAllocs.length > 1 ? "s" : ""} sur la période demandée).`}
+            </p>
 
             {planAllocs.length > 0 && (
               <div className="mt-3.5 grid gap-2 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-3">

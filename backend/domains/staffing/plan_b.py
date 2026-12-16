@@ -141,15 +141,25 @@ def _find_best_relay_pair(
             avail_ov_days = iter_working_days(ov_start, ov_end_possible)
             if len(avail_ov_days) < min_overlap_wd:
                 continue
-            # Cap overlap cleanly to target_overlap_wd (e.g. 5 working days = Mon-Fri handover week!)
-            chosen_ov_days = avail_ov_days[:target_overlap_wd]
+            # Slide the handover overlap window across `avail_ov_days` so valid relays aren't dropped
+            # whenever `inc_seg` starts before day `min_segment_wd`!
+            chosen_ov_days: list[dt.date] | None = None
+            max_ov_len = min(target_overlap_wd, len(avail_ov_days))
+            for ov_len in range(max_ov_len, min_overlap_wd - 1, -1):
+                for start_idx in range(len(avail_ov_days) - ov_len + 1):
+                    cand_ov = avail_ov_days[start_idx : start_idx + ov_len]
+                    if (
+                        working_days_between(first_wd, cand_ov[-1]) >= min_segment_wd
+                        and working_days_between(cand_ov[0], last_wd) >= min_segment_wd
+                    ):
+                        chosen_ov_days = cand_ov
+                        break
+                if chosen_ov_days is not None:
+                    break
+            if chosen_ov_days is None:
+                continue
             out_end_final = chosen_ov_days[-1]
             inc_start_final = chosen_ov_days[0]
-            # Verify both segments still >= min_segment_wd
-            if working_days_between(first_wd, out_end_final) < min_segment_wd:
-                continue
-            if working_days_between(inc_start_final, last_wd) < min_segment_wd:
-                continue
             pair_score = (out_c.fit_score + inc_c.fit_score) / 2.0 + (5.0 if inc_c.continuity_from_preceding else 0.0)
             if best is None or pair_score > best[0]:
                 best = (pair_score, out_c, req_start, out_end_final, inc_c, inc_start_final, req_end, len(chosen_ov_days))
@@ -477,7 +487,7 @@ def generate_staffing_plans(
 
         # 4. PLAN B3 — Date Shift (+1w, +2w, +3w) to unlock continuous zero-relay high-fit pair
         duration_days = (req_end - req_start).days
-        for shift_weeks in (2, 1, 3):
+        for shift_weeks in (1, 2, 3):
             shifted_start = req_start + dt.timedelta(days=7 * shift_weeks)
             # Snap shifted start to Monday if weekend
             if shifted_start.weekday() >= 5:

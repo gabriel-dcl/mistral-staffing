@@ -113,9 +113,11 @@ def reset_demo_database(
 
 
 @router.get("/api/events/stream")
-async def sse_events_stream() -> StreamingResponse:
+async def sse_events_stream(
+    role: Literal["al", "sm", "staff", "lead"] = Query(default="al"),
+) -> StreamingResponse:
     return StreamingResponse(
-        event_bus.subscribe(),
+        event_bus.subscribe(role=role),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
     )

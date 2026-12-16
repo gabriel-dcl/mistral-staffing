@@ -112,11 +112,11 @@ def process_intake_thread_message(
             r5_fte_blocks = [
                 rid for rid, opt in replan_opts.items() if isinstance(opt, dict) and opt.get("fte_raise_blocked_r5")
             ]
-            ex_conflicts = [
-                opt["exclusive_focus_conflicts"]
+            ex_conflict_count = sum(
+                len(opt["exclusive_focus_conflicts"])
                 for opt in replan_opts.values()
-                if isinstance(opt, dict) and opt.get("exclusive_focus_conflicts")
-            ]
+                if isinstance(opt, dict) and isinstance(opt.get("exclusive_focus_conflicts"), list)
+            )
             reply_text, responder_ms = reply_composer(
                 latest_user_message=message,
                 recent_thread_messages=recent_for_llm,
@@ -129,8 +129,9 @@ def process_intake_thread_message(
                     "upgrade_opportunity_check": ev.upgrade_opportunity_check,
                     "requires_handover_brief": ev.requires_handover_brief,
                     "warnings": ev.warnings,
+                    "policy_or_contradiction_flags": ev.policy_or_contradiction_flags,
                     "fte_raise_blocked_r5": r5_fte_blocks,
-                    "exclusive_focus_conflicts": ex_conflicts,
+                    "exclusive_focus_conflicts_count": ex_conflict_count,
                 },
                 fallback_text=" ".join(fallback_parts),
             )
@@ -150,6 +151,13 @@ def process_intake_thread_message(
         else:
             reply_text = ev.assistant_reply or "No change applied to the active plan."
 
+        # Strict R9 sanitization: NEVER store internal `replan_options` (competing clients /
+        # collision values / declined specialist names) in the Account Lead's thread message payload!
+        safe_applied_for_thread = (
+            {k: v for k, v in applied.items() if k != "replan_options"}
+            if isinstance(applied, dict)
+            else applied
+        )
         total_ms = round(trace.latency_ms + responder_ms, 1)
         with db_session() as conn:
             bot_msg = post_thread_message(
@@ -165,7 +173,7 @@ def process_intake_thread_message(
                     "intent": ev.intent,
                     "overall_status": ev.overall_status,
                     "cutover_date": ev.cutover_date,
-                    "applied": applied,
+                    "applied": safe_applied_for_thread,
                 },
             )
         return {

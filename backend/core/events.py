@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
@@ -19,11 +20,43 @@ _tx_event_buffer: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextV
 )
 
 
+_AL_REDACTED_KEYS = frozenset(
+    {
+        "feedback",
+        "staff_feedback",
+        "collisions",
+        "other_customer",
+        "other_contract_value_usd",
+        "winner_customer",
+        "replan_options",
+        "exclusive_focus_conflicts",
+    }
+)
+
+
+def _sanitize_sse_payload_for_role(event_type: str, payload: dict[str, Any], role: str) -> dict[str, Any]:
+    """Enforce R9 audience isolation on real-time SSE streams (Account Leads NEVER see internal feedback/collisions)."""
+    if role in ("sm", "lead"):
+        return payload
+    if event_type == "collision_superseded":
+        return {"request_id": payload.get("request_id"), "plan_id": payload.get("plan_id"), "status": "superseded"}
+    clean: dict[str, Any] = {}
+    for k, v in payload.items():
+        if k in _AL_REDACTED_KEYS:
+            continue
+        if k == "structured_payload" and isinstance(v, dict):
+            clean[k] = {sk: sv for sk, sv in v.items() if sk not in _AL_REDACTED_KEYS}
+        else:
+            clean[k] = v
+    return clean
+
+
 class EventBus:
-    """Thread-safe lightweight fan-out pub/sub for FastAPI Server-Sent Events (SSE)."""
+    """Thread-safe role-aware fan-out pub/sub for FastAPI Server-Sent Events (SSE)."""
 
     def __init__(self) -> None:
-        self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
+        self._lock = threading.Lock()
+        self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]], str]] = set()
         self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
 
     def add_listener(self, listener: Callable[[str, dict[str, Any]], None]) -> None:
@@ -57,18 +90,22 @@ class EventBus:
             self.publish_immediate(event_type, payload)
 
     def publish_immediate(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
-        """Broadcast an SSE event immediately to all active subscriber queues."""
-        event = {
-            "type": event_type,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "payload": payload or {},
-        }
-        dead: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = []
-        for sub in list(self._subscribers):
-            loop, q = sub
+        """Broadcast an SSE event immediately with per-subscriber R9 role filtering."""
+        raw_payload = payload or {}
+        ts = datetime.now(UTC).isoformat()
+        with self._lock:
+            subs = list(self._subscribers)
+        dead: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]], str]] = []
+        for sub in subs:
+            loop, q, role = sub
             if loop.is_closed():
                 dead.append(sub)
                 continue
+            event = {
+                "type": event_type,
+                "timestamp": ts,
+                "payload": _sanitize_sse_payload_for_role(event_type, raw_payload, role),
+            }
 
             def _enqueue(queue: asyncio.Queue[dict[str, Any]] = q, item: dict[str, Any] = event) -> None:
                 try:
@@ -80,11 +117,13 @@ class EventBus:
                 loop.call_soon_threadsafe(_enqueue)
             except RuntimeError:
                 dead.append(sub)
-        for sub in dead:
-            self._subscribers.discard(sub)
+        if dead:
+            with self._lock:
+                for sub in dead:
+                    self._subscribers.discard(sub)
         for listener in list(self._listeners):
             try:
-                listener(event_type, payload or {})
+                listener(event_type, raw_payload)
             except Exception:
                 logger.exception("EventBus listener failed for event=%s", event_type)
 
@@ -96,13 +135,14 @@ class EventBus:
             return
         self.publish_immediate(event_type, payload)
 
-    async def subscribe(self) -> AsyncIterator[str]:
+    async def subscribe(self, *, role: str = "al") -> AsyncIterator[str]:
         loop = asyncio.get_running_loop()
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=100)
-        sub = (loop, q)
-        self._subscribers.add(sub)
+        sub = (loop, q, role)
+        with self._lock:
+            self._subscribers.add(sub)
         try:
-            yield f"data: {json.dumps({'type': 'connected', 'timestamp': datetime.now(UTC).isoformat()})}\n\n"
+            yield f"data: {json.dumps({'type': 'connected', 'role': role, 'timestamp': datetime.now(UTC).isoformat()})}\n\n"
             while True:
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=20.0)
@@ -110,7 +150,8 @@ class EventBus:
                 except TimeoutError:
                     yield ": keep-alive\n\n"
         finally:
-            self._subscribers.discard(sub)
+            with self._lock:
+                self._subscribers.discard(sub)
 
 
 event_bus = EventBus()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,6 +15,8 @@ from backend.core.config import get_settings
 from backend.core.events import event_bus
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
+_WAL_LOCK = threading.Lock()
+_WAL_INITIALIZED_PATHS: set[str] = set()
 
 
 def resolve_db_path(db_path: str | Path | None = None) -> Path:
@@ -32,25 +35,44 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     else:
         resolved = resolve_db_path(db_path)
         resolved.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(resolved), check_same_thread=False, timeout=5.0)
-        conn.execute("PRAGMA journal_mode = WAL;")
+        resolved_str = str(resolved)
+        conn = sqlite3.connect(resolved_str, check_same_thread=False, timeout=5.0)
         conn.execute("PRAGMA busy_timeout = 5000;")
+        with _WAL_LOCK:
+            if resolved_str not in _WAL_INITIALIZED_PATHS:
+                conn.execute("PRAGMA journal_mode = WAL;")
+                _WAL_INITIALIZED_PATHS.add(resolved_str)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
 @contextmanager
-def db_session(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
+def db_session(
+    db_path: str | Path | None = None,
+    *,
+    immediate: bool = False,
+) -> Iterator[sqlite3.Connection]:
     conn = connect(db_path)
     tx_buf, tx_token = event_bus.begin_tx_buffer()
     committed = False
     try:
+        if immediate:
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE;")
         yield conn
-        conn.commit()
+        if immediate:
+            if conn.in_transaction:
+                conn.execute("COMMIT;")
+        else:
+            conn.commit()
         committed = True
     except Exception:
-        conn.rollback()
+        if immediate:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK;")
+        else:
+            conn.rollback()
         raise
     finally:
         conn.close()

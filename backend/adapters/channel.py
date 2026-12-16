@@ -127,11 +127,12 @@ def get_thread_messages(conn: sqlite3.Connection, thread_id: str, limit: int = 3
         SELECT id, thread_id, sender_role, sender_name, content, structured_payload, created_at
         FROM thread_messages
         WHERE thread_id = ?
-        ORDER BY rowid ASC
+        ORDER BY rowid DESC
         LIMIT ?
         """,
         (thread_id, limit),
     ).fetchall()
+    rows = list(reversed(rows))
     out: list[dict[str, Any]] = []
     for r in rows:
         item = dict(r)

@@ -85,10 +85,10 @@ export function SpecialistStudio({
     setBusyId("r7");
     try {
       await api.reportUnavailability(personId, unavailProjectId, unavailDate, unavailReason);
-      onToast("Cutover R7 déclenché : le passé est figé en completed et un remplacement est ouvert !");
+      onToast("Relais déclenché : le passé est figé en completed et un remplacement est ouvert !");
       onRefreshAll();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Erreur cutover R7", "error");
+      onToast(err instanceof Error ? err.message : "Erreur lors du signalement d'indisponibilité", "error");
     } finally {
       setBusyId(null);
     }
@@ -177,7 +177,7 @@ export function SpecialistStudio({
           <div className="flex items-center gap-2 text-[#B45309]">
             <ShieldAlert className="h-4 w-4" />
             <h3 className="font-display text-[15px] font-bold text-[#141413]">
-              Signaler une indisponibilité imprévue (R7)
+              Signaler une indisponibilité imprévue
             </h3>
           </div>
           <p className="mt-1.5 text-[12.5px] text-[#6C6962]">
@@ -239,7 +239,7 @@ export function SpecialistStudio({
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#141413] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-[#FA500F] disabled:opacity-45"
             >
               {busyId === "r7" && <Loader2 className="h-4 w-4 animate-spin" />}
-              Déclencher Cutover R7
+              Déclencher le relais de mission
             </button>
           </form>
         </section>
@@ -262,7 +262,7 @@ export function SpecialistStudio({
                   {b.customer_name || b.project_id} — {b.recipient_role}
                 </h3>
                 <span className="font-mono-num rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#047857]">
-                  {b.recipient_role} · R9
+                  {b.recipient_role} · Cloisonné
                 </span>
               </div>
               <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#383733]">
@@ -392,7 +392,7 @@ export function SpecialistStudio({
                   <input
                     value={declineNote}
                     onChange={(e) => setDeclineNote(e.target.value)}
-                    placeholder="Contrainte confidentielle (visible SM uniquement, jamais client R9)..."
+                    placeholder="Contrainte confidentielle (visible Staffing Manager uniquement, jamais le client)..."
                     className="flex-1 rounded-lg border border-[#E6E2D8] px-3 py-1.5 text-[12.5px] outline-none focus:border-[#FA500F]"
                   />
                   <button

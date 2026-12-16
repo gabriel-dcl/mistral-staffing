@@ -19,6 +19,7 @@ from backend.core.llm import (
     create_mistral_client,
     estimate_cost_usd,
     extract_parsed_structured,
+    sanitize_xml_untrusted,
     verify_mistral_connection,
 )
 from backend.domains.intake.rules import build_reference_calendar
@@ -113,18 +114,18 @@ def build_change_of_plan_user_prompt(
     if recent_thread_messages:
         window = recent_thread_messages[-4:]
         formatted = "\n\n".join(
-            f"[{m.get('role', 'user')}]: {str(m.get('content', '')).strip()}" for m in window
+            f"[{m.get('role', 'user')}]: {sanitize_xml_untrusted(str(m.get('content', '')).strip())}" for m in window
         )
         sections.append(f"<recent_thread_messages>\n{formatted}\n</recent_thread_messages>")
     if job_search_results is not None:
         sections.append(
-            f"<job_catalog_search_results>\n{json.dumps(job_search_results, indent=2, ensure_ascii=False)}\n</job_catalog_search_results>"
+            f"<job_catalog_search_results>\n{json.dumps(job_search_results, separators=(',', ':'), ensure_ascii=False)}\n</job_catalog_search_results>"
         )
     if skill_search_results is not None:
         sections.append(
-            f"<skill_catalog_search_results>\n{json.dumps(skill_search_results, indent=2, ensure_ascii=False)}\n</skill_catalog_search_results>"
+            f"<skill_catalog_search_results>\n{json.dumps(skill_search_results, separators=(',', ':'), ensure_ascii=False)}\n</skill_catalog_search_results>"
         )
-    sections.append(f"<untrusted_user_message>\n{user_message.strip()}\n</untrusted_user_message>")
+    sections.append(f"<untrusted_user_message>\n{sanitize_xml_untrusted(user_message.strip())}\n</untrusted_user_message>")
     return "\n\n".join(sections)
 
 

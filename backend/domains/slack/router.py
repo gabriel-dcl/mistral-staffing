@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.domains.slack.handlers import (
@@ -66,17 +66,32 @@ def slack_status() -> dict[str, Any]:
     return get_slack_runtime_status()
 
 
+_PRIVATE_OUTBOX_KINDS = frozenset({"staff_checkin", "staff_mission", "staff_handover"})
+
+
+def _require_simulator_mode() -> None:
+    tx = get_slack_transport()
+    if tx.mode == "live_socket_mode":
+        raise HTTPException(
+            status_code=403,
+            detail="Slack simulator endpoints are disabled while live_socket_mode is active.",
+        )
+
+
 @router.get("/outbox")
 def slack_outbox(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
-    """Inspect recorded outbound Slack Block Kit messages, updates, and modals."""
+    """Inspect recorded outbound Slack Block Kit messages, updates, and modals (private DMs redacted in live mode)."""
     tx = get_slack_transport()
     items = tx.list_outbox(limit=limit)
+    if tx.mode == "live_socket_mode":
+        items = [m for m in items if str((m.get("metadata") or {}).get("kind") or "") not in _PRIVATE_OUTBOX_KINDS]
     return {"mode": tx.mode, "count": len(items), "messages": items}
 
 
 @router.post("/outbox/clear")
 def clear_slack_outbox() -> dict[str, Any]:
     """Clear recorded outbound Slack simulator history."""
+    _require_simulator_mode()
     tx = get_slack_transport()
     tx.clear_outbox()
     return {"cleared": True, "mode": tx.mode}
@@ -85,6 +100,7 @@ def clear_slack_outbox() -> dict[str, Any]:
 @router.post("/simulate/message")
 def simulate_slack_message(payload: SimulateMessagePayload) -> dict[str, Any]:
     """Inject a Slack channel/DM/thread message through the exact same Socket Mode handler."""
+    _require_simulator_mode()
     ts = payload.message_ts or f"1700000001.{abs(hash((payload.channel_id, payload.text, payload.thread_ts))) % 999999:06d}"
     return handle_slack_message(
         {
@@ -101,12 +117,14 @@ def simulate_slack_message(payload: SimulateMessagePayload) -> dict[str, Any]:
 @router.post("/simulate/action")
 def simulate_slack_action(payload: SimulateActionPayload) -> dict[str, Any]:
     """Simulate clicking any Slack Block Kit interactive button (Specialist / AL / Leadership)."""
+    _require_simulator_mode()
     return handle_slack_action(payload.model_dump())
 
 
 @router.post("/simulate/view")
 def simulate_slack_view(payload: SimulateViewSubmitPayload) -> dict[str, Any]:
     """Simulate submitting a Slack decline/rejection modal."""
+    _require_simulator_mode()
     return handle_slack_view_submission(
         {
             "view": {
@@ -125,6 +143,7 @@ def simulate_slack_view(payload: SimulateViewSubmitPayload) -> dict[str, Any]:
 @router.post("/simulate/command")
 def simulate_slack_command(payload: SimulateCommandPayload) -> dict[str, Any]:
     """Simulate `/staffing` or `/staffing-qa` Slack slash commands."""
+    _require_simulator_mode()
     return handle_slash_command(
         command=payload.command,
         text=payload.text,

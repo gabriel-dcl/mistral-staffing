@@ -145,11 +145,19 @@ export const api = {
     }),
 
   // Briefs (T4)
-  generateProjectBriefs: (projectId: string, outputLanguage: "fr" | "en" = "fr", freeTextNotes = "") =>
-    apiJson<Record<string, unknown>>(`/api/briefs/projects/${encodeURIComponent(projectId)}/generate-all`, {
-      method: "POST",
-      body: JSON.stringify({ output_language: outputLanguage, free_text_notes: freeTextNotes }),
-    }),
+  generateProjectBriefs: (
+    projectId: string,
+    outputLanguage: "fr" | "en" = "fr",
+    freeTextNotes = "",
+    includeInternal = true
+  ) =>
+    apiJson<Record<string, unknown>>(
+      `/api/briefs/projects/${encodeURIComponent(projectId)}/generate-all${includeInternal ? "" : "?include_internal=false"}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ output_language: outputLanguage, free_text_notes: freeTextNotes }),
+      }
+    ),
 
   // Talent & Specialist
   listPeople: (params?: { region?: string; search?: string; limit?: number }) => {

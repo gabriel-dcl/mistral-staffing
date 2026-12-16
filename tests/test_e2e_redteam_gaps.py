@@ -170,7 +170,7 @@ def _create_and_confirm_delivery(
                         work_mode=work_mode,  # type: ignore[arg-type]
                         city=city,
                         primary_skill_slugs=skills or ["rag", "python"],
-                        requested_job_slugs=jobs or [],
+                        matched_job_slugs=jobs or [],
                     )
                 ],
             )
@@ -981,7 +981,7 @@ def test_e2e_patch_hardening_and_language_aliases(
                         region="EMEA",
                         city="Paris",
                         work_mode="hard_onsite",
-                        requested_job_slugs=["fde"],
+                        matched_job_slugs=["fde"],
                     )
                 ],
             ),
@@ -1093,7 +1093,6 @@ def test_e2e_variant_1e_handover_brief_dedup_and_r8_partial_relay_unfilled(
                     status="generated",
                     subject="Subj",
                     body=body,
-                    passed_safety_gate=True,
                 ),
                 input_prompt="",
                 raw_llm_json="{}",
@@ -1280,27 +1279,58 @@ def test_r9_queue_redaction_dlp_scanner_and_slack_dm_isolation(
     assert len(sm_item["declined_allocations"]) == 1
     assert "Medical sick leave" in str(sm_item["declined_allocations"][0]["staff_feedback"])
 
-    # AL / external-safe view (include_internal_briefs=false) MUST strip ALL internal R9 fields!
+    # Propose a 2nd plan (draft awaiting specialist check-in) and verify AL queue hides BOTH
+    # the draft plan AND its proposed allocations, while force_staff_approval=False blocks confirmation!
+    plans2 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": plans2[0]}).json()
+    assert client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": False}).status_code == 409
+
+    # AL / external-safe view (include_internal_briefs=false) MUST strip ALL internal R9 fields & draft candidates!
     al_projects = client.get("/api/staffing/queue?include_internal_briefs=false").json()["projects"]
     al_item = next(req for p in al_projects for req in p["requests"] if req["id"] == rid)
     assert al_item["declined_allocations"] == []
     assert al_item["latest_rejected_plan"] is None
     assert al_item["collision_superseded_notice"] is None
-    assert all(a["staff_feedback"] is None for a in al_item["allocations"])
-    assert all(p["status"] in ("sent_to_al", "approved") and p["rationale_md"] == "" for p in al_item["plans"])
+    assert al_item["plans"] == []
+    assert al_item["allocations"] == []
 
-    # 2. Layer-3 deterministic DLP scanner catches daily rates, medical terms, XML tags & competing customers
+    # After specialist accepts -> promoted to sent_to_al -> AL now sees the plan (with rationale_md redacted) & allocation!
+    client.post(f"/api/staffing/allocations/{p2['allocation_ids'][0]}/staff-checkin", json={"decision": "approved"}).raise_for_status()
+    al_projects_ready = client.get("/api/staffing/queue?include_internal_briefs=false").json()["projects"]
+    al_item_ready = next(req for p in al_projects_ready for req in p["requests"] if req["id"] == rid)
+    assert len(al_item_ready["plans"]) == 1
+    assert al_item_ready["plans"][0]["al_approval_status"] == "sent_to_al"
+    assert al_item_ready["plans"][0]["rationale_md"] == ""
+    assert len(al_item_ready["allocations"]) == 1
+    assert al_item_ready["allocations"][0]["staff_feedback"] is None
+
+    # 2. Layer-3 deterministic DLP scanner catches 3-letter clients (EDF/BNP), rates/margins, bare "medical", & real XML tags
+    from backend.domains.briefs.sanitizer import scan_brief_for_leaks
+
     leaks = scan_external_brief_for_leaks(
-        "The team ($950/day) had a sick leave delay from <brief_context> and OmegaBank.",
-        other_customer_names=["OmegaBank", "Acme"],
+        "The team ($950/day, 68% margin) had no medical details shared from <cloisonned_context> and EDF / BNP.",
+        other_customer_names=["EDF", "BNP", "OmegaBank"],
     )
-    assert any("dlp_daily_rate" in x for x in leaks)
+    assert any("dlp_daily_rate_or_margin" in x for x in leaks)
     assert any("dlp_medical" in x for x in leaks)
     assert any("dlp_prompt_tag" in x for x in leaks)
-    assert any("dlp_competing_customer_leak:OmegaBank" in x for x in leaks)
-    assert scan_external_brief_for_leaks("Bonjour, votre équipe Applied AI démarre le 6 avril.", other_customer_names=["OmegaBank"]) == []
+    assert any("dlp_competing_customer_leak:EDF" in x for x in leaks)
+    assert any("dlp_competing_customer_leak:BNP" in x for x in leaks)
+    assert any("dlp_medical" in x for x in scan_brief_for_leaks("Note: No medical details shared.", brief_type="staff_handover"))
+    assert scan_external_brief_for_leaks("Bonjour, votre équipe Applied AI démarre le 6 avril.", other_customer_names=["EDF", "BNP"]) == []
 
-    # 3. SlackEventBridge._resolve_specialist_destination NEVER falls back to #staffing-requests in live mode
+    # 3. get_thread_messages(limit=5) returns the LATEST 5 messages (not the oldest 5!)
+    from backend.adapters.channel import get_thread_messages, post_thread_message
+
+    conn = connect(_db_file)
+    for idx in range(12):
+        post_thread_message(conn, thread_id=tid, sender_role="account_lead", sender_name="AL", content=f"msg-{idx}")
+    conn.commit()
+    tail5 = [m["content"] for m in get_thread_messages(conn, tid, limit=5)]
+    conn.close()
+    assert tail5 == ["msg-7", "msg-8", "msg-9", "msg-10", "msg-11"]
+
+    # 4. SlackEventBridge._resolve_specialist_destination NEVER falls back to #staffing-requests in live mode
     class _FakeLiveTx(RecordingDryRunTransport):
         mode = "live_socket_mode"
 

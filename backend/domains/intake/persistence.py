@@ -105,23 +105,35 @@ def build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dict
         ).fetchall()
         exp = json.loads(r["search_expansion_json"] or "{}")
 
+        # Strict R9 Staff-First visibility: Account Lead's `<authoritative_current_state>` NEVER sees
+        # internal SM `draft` plans or pre-acceptance specialist names before specialist check-in completes!
         active_plan_row = conn.execute(
             """
-            SELECT strategy, title, al_approval_status, proposed_start_date, proposed_end_date
+            SELECT id, strategy, title, al_approval_status, proposed_start_date, proposed_end_date
             FROM staffing_plans
-            WHERE request_id = ? AND al_approval_status NOT IN ('superseded', 'rejected')
+            WHERE request_id = ? AND al_approval_status IN ('sent_to_al', 'approved')
             ORDER BY created_at DESC LIMIT 1
             """,
             (r["id"],),
         ).fetchone()
+        has_internal_draft = (
+            active_plan_row is None
+            and conn.execute(
+                "SELECT 1 FROM staffing_plans WHERE request_id = ? AND al_approval_status = 'draft' LIMIT 1",
+                (r["id"],),
+            ).fetchone()
+            is not None
+        )
+        visible_plan_id = str(active_plan_row["id"]) if active_plan_row else None
         active_alloc_rows = conn.execute(
             """
             SELECT p.full_name, a.role_in_slot, a.status, a.allocated_fte, a.start_date, a.end_date, a.staff_approval_status
             FROM allocations a JOIN people p ON p.id = a.person_id
-            WHERE a.request_id = ? AND a.status IN ('proposed', 'confirmed')
+            WHERE a.request_id = ?
+              AND (a.status = 'confirmed' OR (a.status = 'proposed' AND a.plan_id = ?))
             ORDER BY a.slot_index ASC, a.start_date ASC
             """,
-            (r["id"],),
+            (r["id"], visible_plan_id or "__none__"),
         ).fetchall()
         req_status = str(r["status"])
         al_status_str = str(active_plan_row["al_approval_status"]) if active_plan_row else ""
@@ -134,8 +146,8 @@ def build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dict
         elif req_status == "ready":
             next_step = "staffing_manager_matching_and_proposal"
         elif req_status == "proposed":
-            if al_status_str == "draft" and not all_staff_accepted:
-                next_step = "specialist_check_in"
+            if has_internal_draft:
+                next_step = "specialist_availability_check_in_progress"
             elif al_approved and all_staff_accepted:
                 next_step = "staffing_manager_final_confirmation"
             elif not al_approved and not all_staff_accepted:

@@ -173,3 +173,26 @@ def test_brief_agent_production_defaults() -> None:
     assert agent.default_model == "mistral-large-latest"
     assert agent.default_prompt_version == "v1"
     assert agent.default_reasoning_effort == "low"
+
+
+def test_t4_binary_judge_verdict_fields_match_evaluator() -> None:
+    from evals.t4_briefs_and_safety.evaluate import BinaryJudgeVerdict
+
+    v = BinaryJudgeVerdict(passed="PASS", critique="Executive-ready and zero leakage.")
+    assert v.passed == "PASS"
+    assert "zero leakage" in v.critique
+
+
+def test_fts5_skill_and_job_search_unicode_folding_and_compact_payload() -> None:
+    from backend.domains.intake.skill_search import execute_search_jobs, execute_search_skills
+
+    sk = execute_search_skills(["prévision demande", "énergie sécurité"])
+    assert "matches_by_query" not in sk
+    slugs = {c["slug"] for c in sk["unique_canonical_candidates"]}
+    assert "time_series" in slugs or "demand_forecasting" in slugs
+    assert "energy_utilities" in slugs
+
+    jb = execute_search_jobs(["ingénieur données", "architecte avant-vente"])
+    assert "matches_by_query" not in jb
+    job_slugs = {j["slug"] for j in jb["unique_job_profiles"]}
+    assert "solutions_architect" in job_slugs or "data_engineer" in job_slugs

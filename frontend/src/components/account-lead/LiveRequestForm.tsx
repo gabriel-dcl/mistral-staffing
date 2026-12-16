@@ -170,7 +170,8 @@ export function LiveRequestForm({
   }, [syncKey]);
 
   const isWorkshop = activeReq?.kind === "workshop";
-  const isCancelled = activeReq?.status === "cancelled";
+  const isConfirmed = activeReq?.status === "confirmed";
+  const isCancelled = activeReq?.status === "cancelled" || isConfirmed;
 
   // Completeness calculation
   const missingSet = useMemo(() => {
@@ -211,6 +212,7 @@ export function LiveRequestForm({
   const pendingAlPlan = activeReq?.plans?.find((p) => p.al_approval_status === "sent_to_al");
 
   const updateField = <K extends keyof FormDraft>(key: K, val: FormDraft[K]) => {
+    if (isCancelled) return;
     setDraft((prev) => ({ ...prev, [key]: val }));
     setManualFields((prev) => (prev.includes(String(key)) ? prev : [...prev, String(key)]));
   };
@@ -275,10 +277,10 @@ export function LiveRequestForm({
 
       await api.patchRequest(activeReq.id, payload);
       setManualFields([]);
-      onToast("Fiche mise à jour (PATCH) et synchronisée avec le cockpit SM !");
+      onToast("Fiche mise à jour et synchronisée avec le cockpit Staffing !");
       onPatched();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Erreur lors du PATCH", "error");
+      onToast(err instanceof Error ? err.message : "Erreur lors de la mise à jour", "error");
     } finally {
       setSaving(false);
     }
@@ -289,7 +291,7 @@ export function LiveRequestForm({
       const res = await api.decidePlanByAL(planId, "approved");
       onToast(
         res.auto_confirmed
-          ? "🎉 Staffing confirmé ! Équipe verrouillée et briefs T4 en cours de génération."
+          ? "🎉 Staffing confirmé ! Équipe verrouillée et briefs cloisonnés en cours de génération."
           : "Plan approuvé — confirmera dès l'accord des spécialistes !"
       );
       onPatched();
@@ -354,7 +356,9 @@ export function LiveRequestForm({
             )}
           </div>
           <p className="text-[11px] text-[#6C6962]">
-            Se remplit au fil du chat · modifiable au clavier (PATCH direct)
+            {isConfirmed
+              ? "Mission confirmée — utilise le chat à gauche pour tout changement de plan"
+              : "Se remplit au fil du chat · modifiable directement au clavier"}
           </p>
         </div>
         {activeReq ? (
@@ -366,10 +370,10 @@ export function LiveRequestForm({
         )}
       </div>
 
-      {/* R3 Completeness Bar */}
+      {/* Completeness Bar */}
       <div className="border-b border-[#E6E2D8] bg-[#FAF9F5]/60 px-4 py-2.5">
         <div className="flex items-center justify-between text-[11px] text-[#6C6962]">
-          <span>Complétude R3 avant matching Staffing</span>
+          <span>Complétude avant matching Staffing</span>
           <span
             className={`font-mono-num font-semibold ${
               isReadyOrBeyond ? "text-[#059669]" : "text-[#D97706]"
@@ -435,7 +439,7 @@ export function LiveRequestForm({
 
         {activeReq?.status === "proposed" && isDirty && (
           <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11.5px] text-[#92400E]">
-            Attention : ce besoin a déjà un plan proposé. Enregistrer un PATCH sur les critères
+            Attention : ce besoin a déjà un plan proposé. Modifier les critères ci-dessous
             retirera la proposition active pour relancer le matching proprement.
           </div>
         )}
@@ -764,10 +768,10 @@ export function LiveRequestForm({
           <div className="flex items-center justify-between rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] px-3 py-2">
             <div>
               <div className="text-[12px] font-semibold text-[#141413]">
-                Focus exclusif client (R5)
+                Focus exclusif client (War Room)
               </div>
               <div className="text-[11px] text-[#6C6962]">
-                Empêche le cumul d&apos;autres missions même si FTE &lt; 100 %
+                Empêche le cumul d&apos;autres missions ou workshops externes
               </div>
             </div>
             <input
@@ -844,7 +848,7 @@ export function LiveRequestForm({
                 className="inline-flex items-center gap-1.5 rounded-lg bg-[#FA500F] px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#D93F06] disabled:opacity-60"
               >
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Enregistrer PATCH
+                Enregistrer les modifications
               </button>
             </div>
           </>

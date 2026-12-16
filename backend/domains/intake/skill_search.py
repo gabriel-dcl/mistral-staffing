@@ -11,10 +11,16 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+import unicodedata
 from functools import lru_cache
 from typing import Any
 
 from backend.core.taxonomy import CANONICAL_JOBS, CANONICAL_SKILLS
+
+
+def _strip_accents(text: str) -> str:
+    """Fold Unicode diacritics to ASCII so accented FR/DE queries match ASCII FTS5 aliases."""
+    return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 # Rich search aliases per canonical slug (simulates a real enterprise skill graph / synonym table).
 SKILL_ALIASES: dict[str, str] = {
@@ -141,7 +147,9 @@ class SkillCatalogIndex:
     )
 
     def search_one(self, query: str, top_k: int = 6) -> list[dict[str, str]]:
-        raw_tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", query.lower()) if len(t) >= 2]
+        raw_tokens = [
+            t for t in re.findall(r"[a-zA-Z0-9]+", _strip_accents(query).lower()) if len(t) >= 2
+        ]
         if not raw_tokens:
             return []
 
@@ -175,17 +183,13 @@ class SkillCatalogIndex:
 
     def search_batch(self, queries: list[str], top_k_per_query: int = 6) -> dict[str, Any]:
         top_k = max(1, min(12, int(top_k_per_query)))
-        results_by_query: dict[str, list[dict[str, str]]] = {}
         unique_candidates: dict[str, dict[str, str]] = {}
 
         for q in queries[:12]:
-            hits = self.search_one(q, top_k=top_k)
-            results_by_query[q] = hits
-            for h in hits:
-                unique_candidates[h["slug"]] = h
+            for h in self.search_one(q, top_k=top_k):
+                unique_candidates.setdefault(h["slug"], h)
 
         return {
-            "matches_by_query": results_by_query,
             "unique_canonical_candidates": list(unique_candidates.values()),
             "note": (
                 "Select exact slugs from `unique_canonical_candidates` for primary_skill_slugs and "
@@ -257,7 +261,9 @@ class JobCatalogIndex:
         self._conn.commit()
 
     def search_one(self, query: str, top_k: int = 3) -> list[dict[str, Any]]:
-        raw_tokens = [t for t in re.findall(r"[a-zA-Z0-9]+", query.lower()) if len(t) >= 2]
+        raw_tokens = [
+            t for t in re.findall(r"[a-zA-Z0-9]+", _strip_accents(query).lower()) if len(t) >= 2
+        ]
         if not raw_tokens:
             return []
         filtered = [t for t in raw_tokens if t not in self._GENERIC_JOB_NOISE]
@@ -290,15 +296,11 @@ class JobCatalogIndex:
 
     def search_batch(self, queries: list[str], top_k_per_query: int = 3) -> dict[str, Any]:
         top_k = max(1, min(6, int(top_k_per_query)))
-        results_by_query: dict[str, list[dict[str, Any]]] = {}
         unique_jobs: dict[str, dict[str, Any]] = {}
         for q in queries[:8]:
-            hits = self.search_one(q, top_k=top_k)
-            results_by_query[q] = hits
-            for h in hits:
-                unique_jobs[h["slug"]] = h
+            for h in self.search_one(q, top_k=top_k):
+                unique_jobs.setdefault(h["slug"], h)
         return {
-            "matches_by_query": results_by_query,
             "unique_job_profiles": list(unique_jobs.values()),
             "note": (
                 "If the user explicitly asked for a matching Job (e.g. FDE, SA, MLOps Engineer), put its exact "

@@ -45,17 +45,17 @@ export function CommandPalette({
         action: () => onSwitchAccount("sm", "gantt"),
       },
       {
-        label: "Sarah Vance — Actions Urgentes (Déclins / R7 / Collisions)",
+        label: "Sarah Vance — Actions Urgentes (Déclins / Remplacements / Collisions)",
         tag: "URGENT",
         action: () => onSwitchAccount("sm", "actions"),
       },
       {
-        label: "Compte Specialist — Boîte de réception & Indisponibilité R7",
+        label: "Compte Specialist — Boîte de réception & Indisponibilité imprévue",
         tag: "STAFF",
         action: () => onSwitchAccount("staff", "inbox"),
       },
       {
-        label: "Compte Claire Delacroix — Leadership KPIs (R8/R9) & Copilote T5",
+        label: "Compte Claire Delacroix — Leadership KPIs & Copilote Exécutif",
         tag: "VP",
         action: () => onSwitchAccount("lead", "kpis"),
       },

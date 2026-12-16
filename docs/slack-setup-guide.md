@@ -25,8 +25,9 @@ Aucune configuration n'est requise. Le backend expose directement les endpoints 
 2. Choisir ton workspace de test et coller intégralement [`docs/slack-app-manifest.yaml`](./slack-app-manifest.yaml).
 3. **App-Level Token (`xapp-...`)** : dans *Basic Information → App-Level Tokens → Generate Token and Scopes*, ajouter le scope `connections:write` → copier `SLACK_APP_TOKEN`.
 4. **Bot Token (`xoxb-...`)** : dans *Install App → Install to Workspace* → copier `SLACK_BOT_TOKEN`.
-5. Créer (ou réutiliser) 2 ou 3 channels dans ton workspace et inviter `@Mistral Staffing AI` dedans (`/invite @Mistral Staffing AI`) :
+5. Créer (ou réutiliser) 4 channels dans ton workspace et inviter `@Mistral Staffing AI` dedans (`/invite @Mistral Staffing AI`) :
    - `#staffing-requests` (demandes Account Lead + validations AL + briefs clients)
+   - `#staffing-ops` (tri Staffing Manager : nouvelles demandes prêtes, bouton 1-clic **Proposer Top #1**, deep-links cockpit Web, alertes déclins / cutovers)
    - `#leadership-staffing` (alertes proactives + Q&A KPI T5)
    - `#demo-specialist-dms` *(recommandé en démo solo)* : permet de recevoir tous les DMs Check-in Spécialistes (boutons **Confirmer / Décliner**) dans un seul channel sans créer 5 comptes Slack fictifs !
 6. Ajouter ces variables dans `.env` (ne jamais commiter `.env`) :
@@ -35,6 +36,7 @@ Aucune configuration n'est requise. Le backend expose directement les endpoints 
 SLACK_BOT_TOKEN=xoxb-...
 SLACK_APP_TOKEN=xapp-...
 SLACK_REQUESTS_CHANNEL=C0123456789
+SLACK_SM_CHANNEL=C0223344556
 SLACK_LEADERSHIP_CHANNEL=C0987654321
 SLACK_DEMO_MIRROR_CHANNEL=C0112233445
 APP_PUBLIC_URL=http://127.0.0.1:5173
