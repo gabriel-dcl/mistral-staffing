@@ -33,9 +33,13 @@ from backend.domains.intake.schemas import (
     LLMIntakeExtraction,
     PatchOperation,
 )
-from backend.domains.staffing.change_agent import ChangeOfPlanRunTrace
-from backend.domains.staffing.cutover import evaluate_change_of_plan
-from backend.domains.staffing.schemas import ActionParam, LLMChangeAction, LLMChangeOfPlanExtraction
+from backend.domains.staffing.cutover.agent import ChangeOfPlanRunTrace
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
+    ActionParam,
+    LLMChangeAction,
+    LLMChangeOfPlanExtraction,
+)
 from backend.main import app
 
 
@@ -136,7 +140,7 @@ def _install_scripted_change_of_plan(
             cost_usd=0.0,
         )
 
-    monkeypatch.setattr("backend.domains.staffing.change_agent.ChangeOfPlanAgent.run", _fake_run)
+    monkeypatch.setattr("backend.domains.staffing.cutover.agent.ChangeOfPlanAgent.run", _fake_run)
 
 
 # =============================================================================
@@ -1041,7 +1045,7 @@ def test_e2e_proposed_state_zero_mutation_guards_preserve_plan_and_holds(
     p_st = conn.execute("SELECT al_approval_status FROM staffing_plans WHERE id = ?", (prop["plan_id"],)).fetchone()[0]
     a_st = conn.execute("SELECT status FROM allocations WHERE id = ?", (prop["allocation_ids"][0],)).fetchone()[0]
     conn.close()
-    assert p_st == "sent_to_al"
+    assert p_st == "draft"
     assert a_st == "proposed"
 
 
@@ -3129,18 +3133,18 @@ def test_t2_date_shift_flags_dates_out_of_sync_and_reconfirm_releases_old_alloca
     client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
 
     # Apply a deterministic pre-kickoff T2 date shift on REQ-CUST-Y (Mar 2-Apr 30 -> Mar 16-May 15)
-    from backend.domains.staffing.cutover import evaluate_change_of_plan
-    from backend.domains.staffing.schemas import (
+    from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+    from backend.domains.staffing.cutover.schemas import (
         ActionParam,
         LLMChangeAction,
         LLMChangeOfPlanExtraction,
     )
-    from backend.domains.staffing.service import apply_cutover_change
-    from backend.domains.talent.router import _build_active_plan_dict
+    from backend.domains.staffing.cutover.service import apply_cutover_change
+    from backend.domains.staffing.read_models import build_active_plan_dict
 
     conn = connect(db_file)
     proj_id = str(conn.execute("SELECT project_id FROM staffing_requests WHERE id = 'REQ-CUST-Y'").fetchone()["project_id"])
-    active = _build_active_plan_dict(conn, proj_id)
+    active = build_active_plan_dict(conn, proj_id)
     raw = LLMChangeOfPlanExtraction(
         intent="change_of_plan",
         actions=[
@@ -3398,14 +3402,16 @@ def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
     proj_id = r1["persisted"]["project_id"]
     rid0, rid1 = r1["persisted"]["request_ids"]
 
-    # Role 0: propose + AL approve + Staff accept -> awaiting_next_step == staffing_manager_final_confirmation!
+    # Role 0: propose + AL approve + Staff accept -> auto-confirms cleanly into confirmed_staffed!
     pl0 = client.get(f"/api/staffing/requests/{rid0}/plans").json()["plans"][0]
-    p0 = client.post(f"/api/staffing/requests/{rid0}/propose", json={"plan": pl0}).json()
+    p0 = client.post(f"/api/staffing/requests/{rid0}/propose", json={"plan": pl0, "send_to_al": True}).json()
     client.post(f"/api/staffing/plans/{p0['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
-    client.post(
+    checkin0 = client.post(
         f"/api/staffing/allocations/{p0['allocation_ids'][0]}/staff-checkin",
         json={"decision": "approved"},
-    ).raise_for_status()
+    )
+    checkin0.raise_for_status()
+    assert checkin0.json()["auto_confirmed"] is True
 
     # Role 1: propose + Specialist declines with private HR/medical reason -> MUST NOT leak into prior_state (R9)!
     pl1 = client.get(f"/api/staffing/requests/{rid1}/plans").json()["plans"][0]
@@ -3422,8 +3428,8 @@ def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
     st0 = prior["requests"][0]["live_staffing_status"]
     st1 = prior["requests"][1]["live_staffing_status"]
 
-    assert st0["request_status"] == "proposed"
-    assert st0["awaiting_next_step"] == "staffing_manager_final_confirmation"
+    assert st0["request_status"] == "confirmed"
+    assert st0["awaiting_next_step"] == "confirmed_staffed"
     assert st0["assigned_people"][0]["full_name"] == pl0["slots"][0]["person_name"]
     assert st0["assigned_people"][0]["specialist_accepted"] is True
 
@@ -3432,6 +3438,90 @@ def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
     assert st1["assigned_people"] == []
     assert "medical" not in str(prior).lower()
     assert "surgery" not in str(prior).lower()
+
+
+def test_e2e_sequential_staff_first_then_al_auto_confirm_workflow(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify sequential Staff-First -> AL Auto-Confirm lifecycle:
+    1. SM proposes (default send_to_al=False) -> al_approval_status='draft' (AL is NOT bothered yet!).
+    2. First specialist declines -> plan superseded cleanly behind the scenes.
+    3. SM proposes replacement -> Specialist accepts -> auto-promoted to 'sent_to_al' + AL thread update.
+    4. AL approves -> auto-confirmed immediately (no 2nd SM click!) + confirmation message in AL thread.
+    """
+    client, db_file = e2e_env
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="SeqFlowCorp",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    )
+                ],
+            )
+        ],
+    )
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r1 = client.post(f"/api/intake/threads/{tid}/message", json={"message": "1 Applied AI for SeqFlowCorp"}).json()
+    rid = r1["persisted"]["request_ids"][0]
+
+    # Step 1: SM proposes with default send_to_al=False -> draft (NOT sent_to_al!)
+    pl1 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"][0]
+    p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pl1}).json()
+    assert p1["al_approval_status"] == "draft"
+
+    # Step 2: Specialist declines -> superseded silently without ever bothering AL
+    dec = client.post(
+        f"/api/staffing/allocations/{p1['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Family trip"},
+    )
+    dec.raise_for_status()
+    assert dec.json()["plan_superseded"] is True
+
+    # Step 3: SM proposes replacement -> Specialist accepts -> auto-promotes to AL + thread update!
+    pl2 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"][0]
+    p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pl2}).json()
+    assert p2["al_approval_status"] == "draft"
+
+    acc = client.post(
+        f"/api/staffing/allocations/{p2['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "approved", "feedback": "Count me in"},
+    )
+    acc.raise_for_status()
+    assert acc.json()["promoted_to_al"] is True
+    assert acc.json()["auto_confirmed"] is False
+
+    conn = connect(db_file)
+    assert conn.execute("SELECT al_approval_status FROM staffing_plans WHERE id = ?", (p2["plan_id"],)).fetchone()[0] == "sent_to_al"
+    conn.close()
+
+    # Step 4: AL approves -> AUTO-CONFIRMS immediately without a 2nd SM click!
+    al_ok = client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"})
+    al_ok.raise_for_status()
+    body = al_ok.json()
+    assert body["auto_confirmed"] is True
+    assert body["confirmation"]["status"] == "confirmed"
+
+    conn = connect(db_file)
+    assert conn.execute("SELECT status FROM staffing_requests WHERE id = ?", (rid,)).fetchone()[0] == "confirmed"
+    assert conn.execute("SELECT status FROM allocations WHERE id = ?", (p2["allocation_ids"][0],)).fetchone()[0] == "confirmed"
+    conn.close()
+
+    # Verify automatic lifecycle updates were posted to the AL intake thread
+    th = client.get(f"/api/intake/threads/{tid}").json()
+    contents = [m["content"] for m in th["messages"]]
+    assert any("confirmé sa disponibilité" in c for c in contents)
+    assert any("Staffing confirmé pour SeqFlowCorp" in c for c in contents)
 
 
 # =============================================================================
@@ -3623,7 +3713,7 @@ def test_headcount_expansion_slot_gets_primary_role_and_unavailability_persists_
     client.post(f"/api/staffing/plans/{prop['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
 
     # Expand headcount 1 -> 2 via T2 cutover -> status becomes 'partial' with reason='headcount_expansion'
-    from backend.domains.staffing.cutover_service import apply_cutover_change
+    from backend.domains.staffing.cutover.service import apply_cutover_change
     from backend.domains.staffing.read_models import build_active_plan_dict
 
     conn = connect(db_file)

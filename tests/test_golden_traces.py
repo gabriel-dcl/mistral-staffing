@@ -14,22 +14,26 @@ from backend.core.db import connect
 from backend.core.seed import seed_database
 from backend.domains.analytics.kpis import get_contract_staffing_kpis, get_unfilled_demand
 from backend.domains.briefs.ics import build_google_calendar_url, build_ics_event
+from backend.domains.intake.persistence import persist_intake_result
 from backend.domains.intake.rules import evaluate_intake
 from backend.domains.intake.schemas import (
     LanguageRequirement,
     LLMExtractedRequest,
     LLMIntakeExtraction,
 )
-from backend.domains.staffing.cutover import evaluate_change_of_plan
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
+    ActionParam,
+    LLMChangeAction,
+    LLMChangeOfPlanExtraction,
+)
+from backend.domains.staffing.cutover.service import apply_cutover_change
 from backend.domains.staffing.matcher import match_candidates_for_request
 from backend.domains.staffing.plan_b import generate_staffing_plans
-from backend.domains.staffing.schemas import ActionParam, LLMChangeAction, LLMChangeOfPlanExtraction
-from backend.domains.staffing.service import (
-    apply_cutover_change,
+from backend.domains.staffing.plan_service import (
     confirm_plan,
     decide_plan_by_account_lead,
     mark_request_unfilled_and_alert,
-    persist_intake_result,
     propose_plan_for_request,
     respond_staff_checkin,
 )

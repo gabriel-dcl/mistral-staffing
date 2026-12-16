@@ -7,13 +7,13 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.domains.staffing.change_agent import (
+from backend.domains.staffing.cutover.agent import (
     ChangeOfPlanAgent,
     ChangeOfPlanRunTrace,
     build_change_of_plan_user_prompt,
 )
-from backend.domains.staffing.cutover import evaluate_change_of_plan
-from backend.domains.staffing.schemas import (
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
     ActionParam,
     LLMChangeAction,
     LLMChangeOfPlanExtraction,

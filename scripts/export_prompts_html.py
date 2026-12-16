@@ -29,7 +29,7 @@ from backend.domains.intake.prompts import (
 )
 from backend.domains.intake.responder import RESPONDER_SYSTEM_PROMPT
 from backend.domains.intake.thread_router import RouterDecision
-from backend.domains.staffing.change_agent import CHANGE_OF_PLAN_PROMPT_V1
+from backend.domains.staffing.cutover.agent import CHANGE_OF_PLAN_PROMPT_V1
 
 PROMPTS: list[dict[str, str]] = [
     {
@@ -81,7 +81,7 @@ PROMPTS: list[dict[str, str]] = [
         "group": "T2 — Change of Plan & R7 Cutover",
         "title": "T2 — Post-Staffing Change of Plan & Plan Q&A",
         "const_name": "CHANGE_OF_PLAN_PROMPT_V1",
-        "source": "backend/domains/staffing/change_agent.py",
+        "source": "backend/domains/staffing/cutover/agent.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LLMChangeOfPlanExtraction (14 atomic actions)",
         "eval_score": "31/31 (100%)",

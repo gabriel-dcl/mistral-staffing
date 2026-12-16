@@ -71,7 +71,19 @@ def generate_and_persist_project_briefs(
             JOIN people p ON p.id = a.person_id
             JOIN staffing_requests sr ON sr.id = a.request_id
             WHERE sr.project_id = ? AND sr.status != 'cancelled' AND a.status IN ('proposed', 'confirmed')
-            ORDER BY a.slot_index ASC, a.start_date ASC
+            ORDER BY CASE sr.kind WHEN 'delivery' THEN 0 WHEN 'scoping' THEN 1 ELSE 2 END,
+                     a.slot_index ASC, a.start_date ASC
+            """,
+            (project_id,),
+        ).fetchall()
+        historical_outgoing_rows = conn.execute(
+            """
+            SELECT a.*, p.full_name, p.role_title, sr.kind
+            FROM allocations a
+            JOIN people p ON p.id = a.person_id
+            JOIN staffing_requests sr ON sr.id = a.request_id
+            WHERE sr.project_id = ? AND sr.status != 'cancelled' AND a.status IN ('completed', 'released')
+            ORDER BY a.end_date DESC
             """,
             (project_id,),
         ).fetchall()
@@ -81,10 +93,19 @@ def generate_and_persist_project_briefs(
         proj = dict(proj_row)
         reqs = [dict(r) for r in req_rows]
         allocs = [dict(a) for a in alloc_rows]
+        historical_outgoing = [dict(a) for a in historical_outgoing_rows]
 
     # Step 2: Run Mistral BriefAgent OUTSIDE any SQLite transaction!
     main_req = next((r for r in reqs if r["kind"] == "delivery"), reqs[0])
-    skills = [s.strip() for s in str(main_req["skills_summary"] or "").split(",") if s.strip()]
+    all_skills = list(
+        dict.fromkeys(
+            s.strip()
+            for r in reqs
+            for s in str(r["skills_summary"] or "").split(",")
+            if s.strip()
+        )
+    )
+    skills = all_skills or [s.strip() for s in str(main_req["skills_summary"] or "").split(",") if s.strip()]
     client_ctx = {
         "customer_name": proj["customer_name"],
         "project_title": proj["title"],
@@ -95,13 +116,29 @@ def generate_and_persist_project_briefs(
         "work_mode": main_req["work_mode"],
         "city": main_req["city"],
         "skills": skills,
+        "roles": [
+            {
+                "kind": r["kind"],
+                "headcount": r["headcount_needed"],
+                "fte_per_slot": float(r["fte_per_slot"]),
+                "adhoc_hours": float(r["adhoc_hours"] or 0.0),
+                "start_date": r["start_date"],
+                "end_date": r["end_date"],
+                "city": r["city"],
+                "work_mode": r["work_mode"],
+                "skills": r["skills_summary"],
+            }
+            for r in reqs
+        ],
         "allocations": [
             {
                 "person_name": a["full_name"],
                 "role": a["role_title"],
+                "kind": a["kind"],
                 "start_date": a["start_date"],
                 "end_date": a["end_date"],
                 "allocated_fte": float(a["allocated_fte"]),
+                "adhoc_hours": float(a["adhoc_hours"] or 0.0),
                 "status": str(a["status"]).upper(),
                 "is_handover": bool(a["is_handover_overlap"]),
             }
@@ -139,13 +176,14 @@ def generate_and_persist_project_briefs(
             skipped_or_rejected, brief_type="client_external", recipient_name=None, trace=tr_client
         )
 
-    # 2b. Staff Mission Briefs (one per distinct assigned specialist)
-    seen_people: set[str] = set()
+    # 2b. Staff Mission Briefs (prioritize delivery over scoping/workshop; one per (person, request))
+    seen_person_reqs: set[tuple[str, str]] = set()
     for a in allocs:
         pid = str(a["person_id"])
-        if pid in seen_people:
+        rid_a = str(a["request_id"])
+        if (pid, rid_a) in seen_person_reqs:
             continue
-        seen_people.add(pid)
+        seen_person_reqs.add((pid, rid_a))
         teammates = [str(x["full_name"]) for x in allocs if str(x["person_id"]) != pid]
         alloc_skills = [s.strip() for s in str(a["skills_summary"] or "").split(",") if s.strip()] or skills
         m_ctx = {
@@ -184,33 +222,53 @@ def generate_and_persist_project_briefs(
                 skipped_or_rejected, brief_type="staff_mission", recipient_name=str(a["full_name"]), trace=tr_m
             )
 
-    # 2c. Handover Brief when relay outgoing + incoming exist on the SAME (request_id, slot_index)
-    outgoing = None
-    incoming = None
-    for out_cand in allocs:
-        if out_cand["role_in_slot"] != "relay_outgoing":
+    # 2c. Handover Briefs for Plan B1 relays AND Variant 1E mid-flight replacements (all relayed slots!)
+    handover_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    seen_ho_keys: set[tuple[str, int, str]] = set()
+    for inc in allocs:
+        if inc["role_in_slot"] != "relay_incoming":
             continue
-        inc_match = next(
+        ho_key = (str(inc["request_id"]), int(inc["slot_index"]), str(inc["person_id"]))
+        if ho_key in seen_ho_keys:
+            continue
+        out_match = next(
             (
-                a
-                for a in allocs
-                if a["role_in_slot"] == "relay_incoming"
-                and a["request_id"] == out_cand["request_id"]
-                and a["slot_index"] == out_cand["slot_index"]
+                o
+                for o in allocs
+                if o["role_in_slot"] == "relay_outgoing"
+                and o["request_id"] == inc["request_id"]
+                and o["slot_index"] == inc["slot_index"]
+                and str(o["person_id"]) != str(inc["person_id"])
             ),
             None,
         )
-        if inc_match is not None:
-            outgoing = out_cand
-            incoming = inc_match
-            break
+        if out_match is None:
+            # Variant 1E mid-flight replacement: outgoing specialist's segment is `completed` or `released`!
+            out_match = next(
+                (
+                    o
+                    for o in historical_outgoing
+                    if o["request_id"] == inc["request_id"]
+                    and o["slot_index"] == inc["slot_index"]
+                    and str(o["person_id"]) != str(inc["person_id"])
+                ),
+                None,
+            )
+        if out_match is not None:
+            seen_ho_keys.add(ho_key)
+            handover_pairs.append((out_match, inc))
 
-    if outgoing and incoming:
+    for outgoing, incoming in handover_pairs:
         continuing = [
             str(a["full_name"])
             for a in allocs
             if str(a["person_id"]) not in (str(outgoing["person_id"]), str(incoming["person_id"]))
         ]
+        overlap_txt = (
+            f"{incoming['start_date']} to {outgoing['end_date']}"
+            if str(outgoing["end_date"]) >= str(incoming["start_date"])
+            else f"Cutover on {incoming['start_date']} (handover from {outgoing['full_name']})"
+        )
         ho_ctx = {
             "customer_name": proj["customer_name"],
             "project_title": proj["title"],
@@ -218,10 +276,10 @@ def generate_and_persist_project_briefs(
             "outgoing_dates": f"{outgoing['start_date']} to {outgoing['end_date']}",
             "incoming_person": incoming["full_name"],
             "incoming_dates": f"{incoming['start_date']} to {incoming['end_date']}",
-            "overlap_window": f"{incoming['start_date']} to {outgoing['end_date']}",
+            "overlap_window": overlap_txt,
             "continuing_teammates": continuing,
             "skills": skills,
-            "free_text_notes": free_text_notes or "Transfer code repository, feature pipelines, and stakeholder notes during overlap.",
+            "free_text_notes": free_text_notes or "Transfer code repository, feature pipelines, and stakeholder notes during handover.",
         }
         tr_ho = brief_agent.run(brief_type="staff_handover", context=ho_ctx, output_language=output_language)
         if tr_ho.schema_valid and tr_ho.evaluated and tr_ho.evaluated.body:
@@ -247,9 +305,20 @@ def generate_and_persist_project_briefs(
                 trace=tr_ho,
             )
 
-    # Step 3: Short transactional write session (post-commit SSE fires automatically!)
+    # Step 3: Short transactional write session — supersede stale briefs for regenerated roles/recipients!
     with db_session() as conn:
         for row_vals in pending_inserts:
+            _, p_id, r_id, rec_pid, rec_role, _, _ = row_vals
+            if rec_pid is None:
+                conn.execute(
+                    "DELETE FROM briefs WHERE project_id = ? AND recipient_role = ? AND recipient_person_id IS NULL",
+                    (p_id, rec_role),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM briefs WHERE project_id = ? AND request_id = ? AND recipient_role = ? AND recipient_person_id = ?",
+                    (p_id, r_id, rec_role, rec_pid),
+                )
             conn.execute(
                 """
                 INSERT INTO briefs (id, project_id, request_id, recipient_person_id, recipient_role, audience_visibility, content_md)
@@ -312,12 +381,19 @@ def build_allocation_ics_payload(conn: sqlite3.Connection, allocation_id: str) -
     start_iso = row["workshop_datetime_utc"] or row["start_date"]
     end_iso = None if row["workshop_datetime_utc"] else row["end_date"]
     loc = row["city"] or ("Remote" if row["work_mode"] == "remote_ok" else row["region"] or "Remote")
+    fte_val = float(row["allocated_fte"] or 0.0)
+    hrs_val = float(row["adhoc_hours"] or 1.0)
+    load_lbl = (
+        f"Workshop {int(hrs_val) if hrs_val.is_integer() else hrs_val:g}h ad-hoc"
+        if str(row["kind"]) == "workshop" and fte_val <= 0.0
+        else f"{round(fte_val * 100)}% FTE"
+    )
     return build_ics_event(
         uid=allocation_id,
         title=f"{row['customer_name']} — {row['title']} ({row['kind']})",
-        description=f"Assigned: {row['full_name']} | {int(float(row['allocated_fte']) * 100)}% FTE | Skills: {row['skills_summary']}",
+        description=f"Assigned: {row['full_name']} | {load_lbl} | Skills: {row['skills_summary']}",
         start_iso=str(start_iso),
         end_iso=str(end_iso) if end_iso else None,
-        duration_hours=float(row["adhoc_hours"] or 1.0),
+        duration_hours=hrs_val,
         location=str(loc),
     )

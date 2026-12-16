@@ -7,7 +7,7 @@ import sqlite3
 from typing import Any
 
 from backend.core.exceptions import NotFoundError
-from backend.domains.staffing.cutover_service import describe_partial_cutover
+from backend.domains.staffing.cutover.service import describe_partial_cutover
 
 _SEED_GOLDEN_PROJECT_IDS = ("PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA")
 
@@ -61,6 +61,7 @@ def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[st
             "SELECT language_code, min_level FROM request_languages WHERE request_id = ?",
             (r["id"],),
         ).fetchall()
+        exp = json.loads(r["search_expansion_json"] or "{}")
         req_dicts.append(
             {
                 "req_id": str(r["id"]),
@@ -76,7 +77,10 @@ def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[st
                 "region": r["region"],
                 "work_mode": r["work_mode"],
                 "city": r["city"],
+                "min_seniority": r["min_seniority"],
                 "primary_skill_slugs": [str(s["slug"]) for s in sk_rows],
+                "emerging_skills": list(exp.get("emerging_skills") or []),
+                "expanded_from_jobs": list(exp.get("expanded_from_jobs") or []),
                 "required_languages": [
                     {"language_code": str(lg["language_code"]), "min_level": str(lg["min_level"])}
                     for lg in lg_rows
@@ -84,12 +88,29 @@ def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[st
             }
         )
 
+    plan_summary_row = conn.execute(
+        """
+        SELECT sp.title, sp.rationale_md
+        FROM staffing_plans sp
+        JOIN staffing_requests sr ON sr.id = sp.request_id
+        WHERE sr.project_id = ? AND sp.al_approval_status IN ('approved', 'sent_to_al')
+        ORDER BY sp.created_at DESC LIMIT 1
+        """,
+        (project_id,),
+    ).fetchone()
+    plan_summary = (
+        f"{plan_summary_row['title']}: {plan_summary_row['rationale_md']}"
+        if plan_summary_row
+        else None
+    )
+
     return {
         "project_id": str(proj["id"]),
         "customer_name": str(proj["customer_name"]),
         "contract_value_usd": proj["contract_value_usd"],
         "exclusive_focus": bool(proj["exclusive_focus"]),
         "is_plan_b": is_plan_b,
+        "plan_summary": plan_summary,
         "requests": req_dicts,
         "allocations": [
             {

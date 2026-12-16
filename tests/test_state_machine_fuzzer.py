@@ -26,9 +26,13 @@ from backend.domains.intake.schemas import (
     LLMIntakeExtraction,
     PatchOperation,
 )
-from backend.domains.staffing.cutover import evaluate_change_of_plan
-from backend.domains.staffing.schemas import ActionParam, LLMChangeAction, LLMChangeOfPlanExtraction
-from backend.domains.staffing.service import apply_cutover_change
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
+    ActionParam,
+    LLMChangeAction,
+    LLMChangeOfPlanExtraction,
+)
+from backend.domains.staffing.cutover.service import apply_cutover_change
 from backend.domains.talent.capacity import (
     compute_person_window_availability,
     iter_working_days,

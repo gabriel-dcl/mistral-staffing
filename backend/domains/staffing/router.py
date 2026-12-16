@@ -3,16 +3,33 @@
 from __future__ import annotations
 
 import datetime as dt
+import logging
+import os
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.db import db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
+from backend.core.llm import is_mistral_configured
+from backend.domains.briefs.service import generate_and_persist_project_briefs
 from backend.domains.intake.schemas import LanguageRequirement, RegionCode, SeniorityLevel, WorkMode
-from backend.domains.staffing.change_agent import ChangeOfPlanAgent
-from backend.domains.staffing.cutover_service import (
+
+logger = logging.getLogger(__name__)
+
+
+def _maybe_generate_briefs_bg(project_id: str | None) -> None:
+    """Auto-generate cloisonned T4 briefs in background upon plan confirmation (never blocks confirmation)."""
+    if not project_id or not is_mistral_configured() or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        generate_and_persist_project_briefs(project_id, output_language="fr")
+    except Exception:
+        logger.warning("Background T4 brief generation skipped/failed for %s", project_id, exc_info=True)
+from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
+from backend.domains.staffing.cutover.schemas import EvaluatedChangeOfPlanResult
+from backend.domains.staffing.cutover.service import (
     apply_cutover_change,
     assign_slot_replacement,
     get_partial_replacement_candidates,
@@ -22,13 +39,12 @@ from backend.domains.staffing.plan_service import (
     confirm_plan,
     decide_plan_by_account_lead,
     mark_request_unfilled_and_alert,
-    patch_staffing_request,
     propose_plan_for_request,
     respond_staff_checkin,
     withdraw_plan,
 )
 from backend.domains.staffing.read_models import build_active_plan_dict, build_staffing_queue
-from backend.domains.staffing.schemas import EvaluatedChangeOfPlanResult
+from backend.domains.staffing.request_patch_service import patch_staffing_request
 
 router = APIRouter(tags=["staffing"])
 
@@ -54,7 +70,7 @@ class ChangeOfPlanResponse(BaseModel):
 
 class ProposePlanPayload(BaseModel):
     plan: dict[str, Any]
-    send_to_al: bool = True
+    send_to_al: bool = False
     client_brief_draft: str | None = None
 
 
@@ -217,25 +233,39 @@ def escalate_unfilled(
 
 
 @router.post("/api/staffing/plans/{plan_id}/al-decision")
-def al_plan_decision(plan_id: str, payload: ALDecisionPayload) -> dict[str, Any]:
+def al_plan_decision(
+    plan_id: str, payload: ALDecisionPayload, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     with db_session() as conn:
         try:
-            return decide_plan_by_account_lead(
+            res = decide_plan_by_account_lead(
                 conn, plan_id=plan_id, decision=payload.decision, reason=payload.reason
             )
         except DomainError as exc:
             raise_http_for_domain_error(exc)
+    if res.get("auto_confirmed"):
+        conf = res.get("confirmation") or {}
+        if not conf.get("already_confirmed"):
+            background_tasks.add_task(_maybe_generate_briefs_bg, conf.get("project_id"))
+    return res
 
 
 @router.post("/api/staffing/allocations/{allocation_id}/staff-checkin")
-def staff_checkin(allocation_id: str, payload: StaffCheckinPayload) -> dict[str, Any]:
+def staff_checkin(
+    allocation_id: str, payload: StaffCheckinPayload, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     with db_session() as conn:
         try:
-            return respond_staff_checkin(
+            res = respond_staff_checkin(
                 conn, allocation_id=allocation_id, decision=payload.decision, feedback=payload.feedback
             )
         except DomainError as exc:
             raise_http_for_domain_error(exc)
+    if res.get("auto_confirmed"):
+        conf = res.get("confirmation") or {}
+        if not conf.get("already_confirmed"):
+            background_tasks.add_task(_maybe_generate_briefs_bg, conf.get("project_id"))
+    return res
 
 
 @router.post("/api/staffing/plans/{plan_id}/withdraw")
@@ -257,13 +287,20 @@ def get_request_replacement_candidates(request_id: str) -> dict[str, Any]:
 
 
 @router.post("/api/staffing/plans/{plan_id}/confirm")
-def confirm_staffing_plan(plan_id: str, payload: ConfirmPlanPayload | None = None) -> dict[str, Any]:
+def confirm_staffing_plan(
+    plan_id: str,
+    background_tasks: BackgroundTasks,
+    payload: ConfirmPlanPayload | None = None,
+) -> dict[str, Any]:
     force = payload.force_staff_approval if payload else False
     with db_session() as conn:
         try:
-            return confirm_plan(conn, plan_id=plan_id, force_staff_approval=force)
+            res = confirm_plan(conn, plan_id=plan_id, force_staff_approval=force)
         except DomainError as exc:
             raise_http_for_domain_error(exc)
+    if not res.get("already_confirmed"):
+        background_tasks.add_task(_maybe_generate_briefs_bg, res.get("project_id"))
+    return res
 
 
 @router.post("/api/staffing/projects/{project_id}/apply-change")
@@ -301,11 +338,14 @@ def apply_change_on_project(project_id: str, payload: ApplyChangePayload) -> dic
 
 
 @router.post("/api/staffing/assign-replacement")
-def assign_midflight_replacement(payload: AssignReplacementPayload) -> dict[str, Any]:
+def assign_midflight_replacement(
+    payload: AssignReplacementPayload, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     """1-click confirmation of a replacement or headcount-expansion specialist on a `partial` request."""
+    project_id: str | None = None
     with db_session() as conn:
         try:
-            return assign_slot_replacement(
+            res = assign_slot_replacement(
                 conn,
                 request_id=payload.request_id,
                 slot_index=payload.slot_index,
@@ -314,5 +354,12 @@ def assign_midflight_replacement(payload: AssignReplacementPayload) -> dict[str,
                 end_date=payload.end_date.isoformat(),
                 allocated_fte=payload.allocated_fte,
             )
+            prj_row = conn.execute(
+                "SELECT project_id FROM staffing_requests WHERE id = ?", (payload.request_id,)
+            ).fetchone()
+            project_id = str(prj_row["project_id"]) if prj_row else None
         except DomainError as exc:
             raise_http_for_domain_error(exc)
+    if project_id:
+        background_tasks.add_task(_maybe_generate_briefs_bg, project_id)
+    return res

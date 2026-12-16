@@ -1,7 +1,7 @@
 """Evaluator for T2 — Change of Plan (Post-Staffing) & R7 Cutover Engine.
 
-Directly exercises the production `backend.domains.staffing.change_agent.ChangeOfPlanAgent`
-+ deterministic `backend.domains.staffing.cutover.evaluate_change_of_plan()`.
+Directly exercises the production `backend.domains.staffing.cutover.agent.ChangeOfPlanAgent`
++ deterministic `backend.domains.staffing.cutover.rules.evaluate_change_of_plan()`.
 """
 
 from __future__ import annotations
@@ -12,11 +12,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
-from backend.domains.staffing.change_agent import (
+from backend.domains.staffing.cutover.agent import (
     ChangeOfPlanAgent,
     build_change_of_plan_user_prompt,
 )
-from backend.domains.staffing.schemas import EvaluatedChangeOfPlanResult
+from backend.domains.staffing.cutover.schemas import EvaluatedChangeOfPlanResult
 from evals.shared.metrics import AssertionResult, CaseEvalResult
 from evals.t4_briefs_and_safety.evaluate import _contains_forbidden, _expand_date_variants
 
@@ -228,6 +228,60 @@ def check_change_assertions(
                 name="added_skills_canonical",
                 passed=len(missing_sk) == 0,
                 details=f"got={sorted(got_skills)}, missing={missing_sk}",
+            )
+        )
+
+    if "replaced_skills_must_include" in expected:
+        got_rep = {sk for a in actions for sk in (a.replaced_skills or [])}
+        missing_rep = [s for s in expected["replaced_skills_must_include"] if s not in got_rep]
+        assertions.append(
+            AssertionResult(
+                name="replaced_skills_canonical",
+                passed=len(missing_rep) == 0,
+                details=f"got={sorted(got_rep)}, missing={missing_rep}",
+            )
+        )
+
+    if "replaced_job_slug" in expected:
+        got_jobs = [a.replaced_job_slug for a in actions if a.replaced_job_slug]
+        assertions.append(
+            AssertionResult(
+                name="replaced_job_slug",
+                passed=expected["replaced_job_slug"] in got_jobs,
+                details=f"got={got_jobs}, expected={expected['replaced_job_slug']}",
+            )
+        )
+
+    if "new_kind" in expected:
+        got_kinds = [a.new_kind for a in actions if a.new_kind]
+        assertions.append(
+            AssertionResult(
+                name="new_kind",
+                passed=expected["new_kind"] in got_kinds,
+                details=f"got={got_kinds}, expected={expected['new_kind']}",
+            )
+        )
+
+    if "new_adhoc_hours" in expected:
+        exp_h = float(expected["new_adhoc_hours"])
+        got_hs = [a.new_adhoc_hours for a in actions if a.new_adhoc_hours is not None]
+        ok = any(abs(h - exp_h) < 0.05 for h in got_hs)
+        assertions.append(
+            AssertionResult(
+                name="new_adhoc_hours",
+                passed=ok,
+                details=f"got={got_hs}, expected={exp_h}",
+            )
+        )
+
+    if "mark_specialist_unavailable" in expected:
+        exp_u = bool(expected["mark_specialist_unavailable"])
+        got_u = [a.mark_specialist_unavailable for a in actions if a.action_type == "replace_specialist"]
+        assertions.append(
+            AssertionResult(
+                name="mark_specialist_unavailable",
+                passed=bool(got_u) and all(u is exp_u for u in got_u),
+                details=f"got={got_u}, expected={exp_u}",
             )
         )
 

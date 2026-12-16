@@ -19,8 +19,8 @@ from backend.domains.intake.persistence import (
 )
 from backend.domains.intake.responder import compose_natural_thread_reply
 from backend.domains.intake.schemas import EvaluatedIntakeResult, ThreadMessage
-from backend.domains.staffing.change_agent import ChangeOfPlanAgent
-from backend.domains.staffing.cutover_service import apply_cutover_change
+from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
+from backend.domains.staffing.cutover.service import apply_cutover_change
 from backend.domains.staffing.read_models import build_active_plan_dict
 
 # Backwards-compatible aliases for tests referencing internal helper names
@@ -212,6 +212,15 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
                 fallback_parts.append("Pre-kickoff upgrade scan triggered in Staffing Manager cockpit.")
             if ev.requires_handover_brief:
                 fallback_parts.append("Mid-flight replacement ready in cockpit (past work frozen).")
+            replan_opts = (applied or {}).get("replan_options") or {}
+            r5_fte_blocks = [
+                rid for rid, opt in replan_opts.items() if isinstance(opt, dict) and opt.get("fte_raise_blocked_r5")
+            ]
+            ex_conflicts = [
+                opt["exclusive_focus_conflicts"]
+                for opt in replan_opts.values()
+                if isinstance(opt, dict) and opt.get("exclusive_focus_conflicts")
+            ]
             reply_text, responder_ms = compose_natural_thread_reply(
                 latest_user_message=payload.message,
                 recent_thread_messages=recent_for_llm,
@@ -224,6 +233,8 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
                     "upgrade_opportunity_check": ev.upgrade_opportunity_check,
                     "requires_handover_brief": ev.requires_handover_brief,
                     "warnings": ev.warnings,
+                    "fte_raise_blocked_r5": r5_fte_blocks,
+                    "exclusive_focus_conflicts": ex_conflicts,
                 },
                 fallback_text=" ".join(fallback_parts),
             )

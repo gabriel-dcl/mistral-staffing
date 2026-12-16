@@ -21,7 +21,7 @@ from backend.domains.analytics.qa_agent import LEADERSHIP_PROMPTS, LeadershipQAA
 from backend.domains.briefs.agent import BRIEF_PROMPTS, BriefAgent
 from backend.domains.intake.agent import IntakeAgent
 from backend.domains.intake.prompts import INTAKE_PROMPTS
-from backend.domains.staffing.change_agent import CHANGE_OF_PLAN_PROMPTS, ChangeOfPlanAgent
+from backend.domains.staffing.cutover.agent import CHANGE_OF_PLAN_PROMPTS, ChangeOfPlanAgent
 from evals.shared.metrics import CaseEvalResult, RunMatrixRow, summarize_results
 from evals.shared.report import print_matrix_table, save_eval_report
 from evals.t1_intake_search import evaluate as t1_eval

@@ -243,16 +243,29 @@ def get_unfilled_demand(
         if skill_slug and skill_slug.lower() not in [s.lower() for s in slugs]:
             continue
 
-        # Subtract confirmed FTE per slot (MAX per slot so 2 sequential relay segments never sum to 2.0 FTE!)
-        slot_rows = conn.execute(
-            """
-            SELECT slot_index, MAX(allocated_fte) AS slot_fte
-            FROM allocations
-            WHERE request_id = ? AND status = 'confirmed'
-            GROUP BY slot_index
-            """,
-            (rid,),
-        ).fetchall()
+        # Subtract confirmed FTE per slot covering through the request's end_date
+        # (prevents a partial relay whose outgoing segment is still confirmed from hiding an uncovered tail!)
+        req_end = r["end_date"]
+        if req_end:
+            slot_rows = conn.execute(
+                """
+                SELECT slot_index, MAX(allocated_fte) AS slot_fte
+                FROM allocations
+                WHERE request_id = ? AND status = 'confirmed' AND end_date >= ?
+                GROUP BY slot_index
+                """,
+                (rid, req_end),
+            ).fetchall()
+        else:
+            slot_rows = conn.execute(
+                """
+                SELECT slot_index, MAX(allocated_fte) AS slot_fte
+                FROM allocations
+                WHERE request_id = ? AND status = 'confirmed'
+                GROUP BY slot_index
+                """,
+                (rid,),
+            ).fetchall()
         confirmed_fte = sum(float(sr["slot_fte"] or 0.0) for sr in slot_rows)
         requested_fte = float(r["headcount_needed"]) * float(r["fte_per_slot"])
         open_fte = round(max(0.0, requested_fte - confirmed_fte), 2)

@@ -8,12 +8,17 @@ import sqlite3
 from types import SimpleNamespace
 
 from backend.core.seed import seed_database
+from backend.domains.intake.persistence import persist_intake_result
 from backend.domains.intake.schemas import EvaluatedIntakeResult, EvaluatedRequest
 from backend.domains.intake.skill_search import execute_search_skills
 from backend.domains.intake.thread_router import RouterDecision, run_step1_thread_router
-from backend.domains.staffing.cutover import evaluate_change_of_plan
-from backend.domains.staffing.schemas import ActionParam, LLMChangeAction, LLMChangeOfPlanExtraction
-from backend.domains.staffing.service import apply_cutover_change, persist_intake_result
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
+    ActionParam,
+    LLMChangeAction,
+    LLMChangeOfPlanExtraction,
+)
+from backend.domains.staffing.cutover.service import apply_cutover_change
 
 
 def _fake_parse_response(decision: RouterDecision) -> SimpleNamespace:

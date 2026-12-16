@@ -19,7 +19,7 @@ from typing import Any
 from backend.core.db import ensure_skill_id, log_activity
 from backend.core.events import event_bus
 from backend.domains.intake.schemas import EvaluatedIntakeResult
-from backend.domains.staffing.cutover_service import _r7_release_or_split_allocation
+from backend.domains.staffing.cutover.actions import _r7_release_or_split_allocation
 from backend.domains.staffing.plan_service import (
     _close_open_alerts_for_request,
     _supersede_request_active_plans,
@@ -124,7 +124,8 @@ def build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dict
             (r["id"],),
         ).fetchall()
         req_status = str(r["status"])
-        al_approved = bool(active_plan_row and str(active_plan_row["al_approval_status"]) == "approved")
+        al_status_str = str(active_plan_row["al_approval_status"]) if active_plan_row else ""
+        al_approved = al_status_str == "approved"
         all_staff_accepted = bool(active_alloc_rows) and all(
             str(a["staff_approval_status"]) == "approved" for a in active_alloc_rows
         )
@@ -133,7 +134,9 @@ def build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dict
         elif req_status == "ready":
             next_step = "staffing_manager_matching_and_proposal"
         elif req_status == "proposed":
-            if al_approved and all_staff_accepted:
+            if al_status_str == "draft" and not all_staff_accepted:
+                next_step = "specialist_check_in"
+            elif al_approved and all_staff_accepted:
                 next_step = "staffing_manager_final_confirmation"
             elif not al_approved and not all_staff_accepted:
                 next_step = "account_lead_and_specialist_approval"
@@ -233,14 +236,11 @@ def project_has_confirmed_staffing(conn: sqlite3.Connection, project_id: str) ->
     ).fetchall()
     if not rows:
         return False
-    has_confirmed_delivery = any(
-        r["kind"] == "delivery" and (int(r["conf_cnt"] or 0) > 0 or str(r["status"]) == "partial") for r in rows
-    )
-    if has_confirmed_delivery:
-        return True
     has_incomplete_draft = any(r["status"] == "needs_info" for r in rows)
+    if has_incomplete_draft:
+        return False
     has_any_confirmed = any(int(r["conf_cnt"] or 0) > 0 or str(r["status"]) == "partial" for r in rows)
-    return has_any_confirmed and not has_incomplete_draft
+    return has_any_confirmed
 
 
 def persist_intake_result(

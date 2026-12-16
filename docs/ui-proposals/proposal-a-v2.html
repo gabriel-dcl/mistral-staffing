@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mistral Staffing — Proposal A v2 (Persona-Native Studio)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #FAF9F5;
+      --sidebar: #F3F1EA;
+      --surface: #FFFFFF;
+      --soft: #F6F4EE;
+      --ink: #141413;
+      --ink-2: #383733;
+      --muted: #6C6962;
+      --border: #E6E2D8;
+      --border-strong: #D2CDC0;
+      --fire: #FA500F;
+      --fire-dark: #D93F06;
+      --fire-soft: #FFF1EB;
+      --amber: #D97706;
+      --amber-soft: #FEF3C7;
+      --emerald: #059669;
+      --emerald-soft: #ECFDF5;
+      --rose: #E11D48;
+      --rose-soft: #FFF1F2;
+      --blue: #2563EB;
+      --blue-soft: #EFF6FF;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg); color: var(--ink);
+      height: 100vh; overflow: hidden; display: flex;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .h-font { font-family: 'Space Grotesk', 'Inter', sans-serif; letter-spacing: -0.02em; }
+
+    /* LEFT SIDEBAR (Persona-Native Navigation!) */
+    .sidebar {
+      width: 248px; flex-shrink: 0; background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; padding: 16px 12px;
+    }
+    .brand {
+      display: flex; align-items: center; gap: 11px; padding: 4px 10px 16px;
+      border-bottom: 1px solid var(--border); margin-bottom: 14px;
+    }
+    .m-logo {
+      width: 30px; height: 30px; border-radius: 8px; background: var(--ink);
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    .m-bars { display: grid; grid-template-columns: repeat(5, 3px); gap: 1px; }
+    .m-bars span { width: 3px; height: 3px; }
+    .brand-name { font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 15px; }
+    .brand-ctx { font-size: 11px; color: var(--muted); }
+
+    .nav-section {
+      font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+      padding: 8px 10px 6px;
+    }
+    .nav-item {
+      width: 100%; border: none; background: transparent; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 10px; border-radius: 10px; font-size: 13.5px; font-weight: 500;
+      color: var(--ink-2); transition: all 0.13s ease; margin-bottom: 2px; text-align: left;
+    }
+    .nav-item:hover { background: rgba(20,20,19,0.05); color: var(--ink); }
+    .nav-item.active {
+      background: var(--surface); color: var(--ink); font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05), 0 0 0 1px var(--border);
+    }
+    .nav-item .ico { width: 18px; text-align: center; font-size: 13px; opacity: 0.75; }
+    .nav-item.active .ico { opacity: 1; color: var(--fire); }
+    .nav-badge {
+      font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 600;
+      padding: 1px 7px; border-radius: 99px;
+    }
+    .nb-fire { background: var(--fire); color: #FFF; }
+    .nb-soft { background: #E7E3D9; color: var(--ink-2); }
+
+    .sidebar-cta {
+      margin-top: 10px; padding: 0 4px;
+    }
+    .sidebar-foot {
+      margin-top: auto; padding: 12px 8px 2px; border-top: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 11.5px; color: var(--muted);
+    }
+    .pulse {
+      display: inline-block; width: 7px; height: 7px; border-radius: 99px;
+      background: var(--emerald); box-shadow: 0 0 0 3px rgba(5,150,105,0.18); margin-right: 6px;
+    }
+
+    /* MAIN SHELL */
+    .main { flex: 1; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+    .topbar {
+      height: 60px; flex-shrink: 0; padding: 0 26px;
+      border-bottom: 1px solid var(--border); background: rgba(250, 249, 245, 0.9);
+      backdrop-filter: blur(8px);
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      z-index: 15;
+    }
+    .top-left { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+    .top-left h1 { font-family: 'Space Grotesk', sans-serif; font-size: 18px; font-weight: 700; white-space: nowrap; }
+    .top-left .sub { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .top-right { display: flex; align-items: center; gap: 10px; position: relative; }
+
+    .cmd-btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      padding: 6px 11px; border-radius: 9px; font-size: 12px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 8px; transition: all 0.13s;
+    }
+    .cmd-btn:hover { border-color: var(--border-strong); color: var(--ink); }
+    kbd {
+      font-family: 'JetBrains Mono', monospace; font-size: 10.5px;
+      background: var(--soft); border: 1px solid var(--border); padding: 1px 5px; border-radius: 4px;
+    }
+
+    /* TOP-RIGHT ACCOUNT SWITCHER PILL & POPOVER (Hero Pattern!) */
+    .account-btn {
+      display: inline-flex; align-items: center; gap: 9px;
+      padding: 4px 11px 4px 5px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      cursor: pointer; transition: all 0.14s ease;
+    }
+    .account-btn:hover, .account-btn.open {
+      border-color: var(--ink); box-shadow: 0 4px 12px rgba(20,20,19,0.08);
+    }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 99px; font-size: 11px; font-weight: 700;
+      display: grid; place-items: center; color: #FFF; flex-shrink: 0;
+    }
+    .av-sm { background: var(--fire); }
+    .av-al { background: #1E293B; }
+    .av-staff { background: var(--emerald); }
+    .av-lead { background: #7C3AED; }
+    .acc-info { text-align: left; line-height: 1.2; }
+    .acc-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+    .acc-role { font-size: 10.5px; color: var(--muted); }
+    .caret { font-size: 10px; color: var(--muted); margin-left: 2px; }
+
+    .account-menu {
+      position: absolute; top: calc(100% + 8px); right: 0; width: 324px;
+      background: var(--surface); border: 1px solid var(--border-strong);
+      border-radius: 16px; box-shadow: 0 20px 50px rgba(20,20,19,0.16);
+      padding: 8px; display: none; z-index: 40;
+    }
+    .account-menu.open { display: block; }
+    .menu-label {
+      font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+      padding: 8px 10px 6px; display: flex; justify-content: space-between;
+    }
+    .acc-option {
+      width: 100%; border: none; background: transparent; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 9px 10px; border-radius: 11px; text-align: left; transition: background 0.12s;
+    }
+    .acc-option:hover { background: var(--soft); }
+    .acc-option.active { background: var(--fire-soft); box-shadow: inset 0 0 0 1px rgba(250,80,15,0.22); }
+    .acc-opt-left { display: flex; align-items: center; gap: 10px; }
+    .acc-opt-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+    .acc-opt-sub { font-size: 11.5px; color: var(--muted); }
+    .menu-sep { height: 1px; background: var(--border); margin: 8px 4px; }
+    .staff-subpicker {
+      padding: 6px 10px 8px; display: flex; flex-wrap: wrap; gap: 5px;
+    }
+    .mini-person {
+      border: 1px solid var(--border); background: var(--bg); color: var(--ink-2);
+      font-size: 11px; font-weight: 500; padding: 3px 8px; border-radius: 99px; cursor: pointer;
+    }
+    .mini-person.active { background: var(--emerald); color: #FFF; border-color: var(--emerald); }
+    .demo-footer {
+      padding: 8px 10px; background: var(--soft); border-radius: 10px;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+
+    /* COMMON UI */
+    .workspace { flex: 1; overflow-y: auto; padding: 24px 28px 84px; }
+    .btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+      padding: 7px 13px; border-radius: 9px; font-size: 12.5px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.13s;
+    }
+    .btn:hover { border-color: var(--border-strong); background: var(--soft); }
+    .btn-ink { background: var(--ink); color: #FFF; border-color: var(--ink); }
+    .btn-ink:hover { background: var(--fire); border-color: var(--fire); }
+    .btn-fire { background: var(--fire); color: #FFF; border-color: var(--fire); }
+    .btn-fire:hover { background: var(--fire-dark); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+    .pill {
+      font-family: 'JetBrains Mono', monospace; font-size: 10.5px; font-weight: 600;
+      padding: 3px 9px; border-radius: 99px; display: inline-flex; align-items: center; gap: 5px;
+    }
+    .p-fire { background: var(--fire-soft); color: #C23B07; }
+    .p-blue { background: var(--blue-soft); color: #1D4ED8; }
+    .p-emerald { background: var(--emerald-soft); color: #047857; }
+    .p-amber { background: var(--amber-soft); color: #B45309; }
+    .p-rose { background: var(--rose-soft); color: #BE123C; }
+
+    .chip {
+      font-family: 'JetBrains Mono', monospace; font-size: 11px;
+      padding: 3px 8px; border-radius: 6px; background: var(--soft);
+      border: 1px solid var(--border); color: var(--ink-2);
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px 20px;
+    }
+    .card h3 { font-size: 14.5px; font-weight: 700; margin-bottom: 10px; }
+
+    .alert-strip {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px;
+      background: var(--rose-soft); border: 1px solid #FECDD3; border-radius: 13px;
+      padding: 12px 16px; margin-bottom: 18px;
+    }
+
+    /* Triage List */
+    .filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+    .seg { display: inline-flex; background: var(--sidebar); padding: 3px; border-radius: 10px; border: 1px solid var(--border); }
+    .seg button { border: none; background: transparent; padding: 6px 12px; border-radius: 7px; font-size: 12.5px; font-weight: 500; color: var(--muted); cursor: pointer; }
+    .seg button.active { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
+    .input {
+      padding: 8px 12px; border-radius: 9px; border: 1px solid var(--border);
+      background: var(--surface); font-size: 13px; color: var(--ink); outline: none;
+    }
+    .input:focus { border-color: var(--fire); }
+
+    .req-list { display: flex; flex-direction: column; gap: 10px; }
+    .req-row {
+      background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 15px 18px; cursor: pointer; transition: all 0.14s ease;
+      display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.15fr) auto; gap: 14px; align-items: center;
+    }
+    .req-row:hover { border-color: #C7C1B5; box-shadow: 0 6px 16px rgba(20,20,19,0.05); }
+
+    /* Capacity Gantt in Warm Mistral Style */
+    .gantt-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+    .gantt-table { width: 100%; border-collapse: collapse; }
+    .gantt-table th, .gantt-table td { border-bottom: 1px solid var(--border); padding: 12px 14px; text-align: left; }
+    .gantt-table th { background: var(--soft); font-family: 'JetBrains Mono', monospace; font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+    .wk-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; position: relative; height: 28px; align-items: center; min-width: 560px; }
+    .wk-cell { height: 26px; background: #FAF9F5; border: 1px dashed #E6E2D8; border-radius: 5px; }
+    .gbar {
+      position: absolute; top: 2px; height: 24px; border-radius: 6px; font-size: 11px; font-weight: 600;
+      color: #FFF; padding: 0 9px; display: flex; align-items: center; white-space: nowrap; overflow: hidden; cursor: pointer;
+    }
+    .gb-ink { background: var(--ink); }
+    .gb-fire { background: var(--fire); }
+    .gb-emerald { background: var(--emerald); }
+    .gb-blue { background: var(--blue); }
+    .gb-pto {
+      background: repeating-linear-gradient(45deg, #E6E2D8, #E6E2D8 5px, #F3F1EA 5px, #F3F1EA 10px);
+      color: var(--ink-2); border: 1px solid var(--border-strong);
+    }
+
+    /* Slide-Over Drawer */
+    .backdrop { position: absolute; inset: 0; background: rgba(20,20,19,0.16); opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 25; }
+    .backdrop.open { opacity: 1; pointer-events: auto; }
+    .drawer {
+      position: absolute; top: 0; right: 0; bottom: 0; width: min(650px, 92vw);
+      background: var(--surface); border-left: 1px solid var(--border);
+      box-shadow: -16px 0 42px rgba(20,20,19,0.12);
+      transform: translateX(100%); transition: transform 0.24s cubic-bezier(.16,1,.3,1);
+      z-index: 30; display: flex; flex-direction: column;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head { padding: 18px 22px; border-bottom: 1px solid var(--border); background: var(--bg); display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .drawer-tabs { display: flex; gap: 4px; padding: 8px 22px 0; border-bottom: 1px solid var(--border); background: var(--bg); }
+    .dtab { border: none; background: transparent; padding: 8px 11px 10px; font-size: 12.5px; font-weight: 500; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+    .dtab.active { color: var(--ink); font-weight: 600; border-bottom-color: var(--fire); }
+    .drawer-body { flex: 1; overflow-y: auto; padding: 20px 22px; }
+
+    .plan-box { border: 1px solid var(--border); border-radius: 13px; padding: 15px; margin-bottom: 12px; background: var(--surface); }
+    .plan-box.rec { border-color: var(--fire); background: #FFFCFA; }
+
+    /* Account Lead 3-col Thread + Chat + Wide Live-Filling Form */
+    .al-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr) minmax(470px, 1.08fr); gap: 14px; height: calc(100vh - 104px); }
+    @media (max-width: 1260px) { .al-layout { grid-template-columns: 170px minmax(0, 1fr) 430px; } }
+    @media (max-width: 980px) { .al-layout { grid-template-columns: 1fr; height: auto; } }
+    .pane { background: var(--surface); border: 1px solid var(--border); border-radius: 15px; display: flex; flex-direction: column; overflow: hidden; }
+    .pane-h { padding: 12px 15px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .thread-btn {
+      width: 100%; border: none; background: transparent; padding: 10px 11px; border-radius: 10px;
+      text-align: left; cursor: pointer; margin-bottom: 4px; transition: background 0.12s;
+    }
+    .thread-btn:hover { background: var(--soft); }
+    .thread-btn.active { background: var(--fire-soft); box-shadow: inset 0 0 0 1px rgba(250,80,15,0.24); }
+    .chat-msgs { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 11px; }
+    .msg { max-width: 88%; padding: 11px 14px; border-radius: 13px; font-size: 13.5px; line-height: 1.55; }
+    .msg-u { align-self: flex-end; background: var(--ink); color: #FFF; border-bottom-right-radius: 4px; }
+    .msg-a { align-self: flex-start; background: var(--soft); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+    .msg-sys {
+      align-self: center; font-family: 'JetBrains Mono', monospace; font-size: 11px;
+      color: #047857; background: var(--emerald-soft); border: 1px solid #A7F3D0;
+      padding: 4px 10px; border-radius: 99px;
+    }
+    .quick-chips {
+      padding: 8px 12px 2px; display: flex; flex-wrap: wrap; gap: 6px;
+      border-top: 1px solid var(--border); background: #FCFBF8;
+    }
+    .qchip {
+      border: 1px solid #F3D4C5; background: #FFF7F3; color: #B83606;
+      font-size: 11.5px; font-weight: 500; padding: 5px 10px; border-radius: 99px;
+      cursor: pointer; transition: all 0.13s; text-align: left;
+    }
+    .qchip:hover { background: var(--fire); color: #FFF; border-color: var(--fire); }
+
+    /* Live-Filling Editable Form (Account Lead Right Pane) */
+    .lf-progress-wrap { padding: 8px 15px 10px; background: var(--bg); border-bottom: 1px solid var(--border); }
+    .lf-progress-track { height: 5px; background: #EAE6DC; border-radius: 99px; overflow: hidden; margin-top: 6px; }
+    .lf-progress-fill { height: 100%; border-radius: 99px; transition: width 0.35s cubic-bezier(.16,1,.3,1), background 0.3s; }
+    .role-tabs {
+      display: flex; align-items: center; gap: 6px; padding: 8px 14px;
+      border-bottom: 1px solid var(--border); background: var(--surface); overflow-x: auto;
+    }
+    .rtab {
+      border: 1px solid var(--border); background: var(--bg); color: var(--ink-2);
+      padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      cursor: pointer; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 0.13s;
+    }
+    .rtab:hover { border-color: var(--border-strong); }
+    .rtab.active { background: var(--ink); color: #FFF; border-color: var(--ink); }
+    .rtab.flash-tab { animation: tabFlash 1.6s ease; }
+    @keyframes tabFlash {
+      0% { background: var(--fire); color: #FFF; border-color: var(--fire); transform: scale(1.04); }
+      100% { transform: scale(1); }
+    }
+    .lf-body { flex: 1; overflow-y: auto; padding: 14px 15px; display: flex; flex-direction: column; gap: 11px; }
+    .lf-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .lf-field label {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px;
+    }
+    .lf-field input, .lf-field select {
+      width: 100%; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+      font-size: 12.5px; background: var(--surface); color: var(--ink); font-family: inherit;
+      transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+    }
+    .lf-field input:focus, .lf-field select:focus { outline: none; border-color: var(--fire); box-shadow: 0 0 0 3px rgba(250,80,15,0.12); }
+    .lf-field.missing input, .lf-field.missing select {
+      background: #FFFDF5; border: 1.5px dashed #F59E0B; color: #92400E;
+    }
+    .lf-field.ai-flash input, .lf-field.ai-flash select, .lf-field.ai-flash .lf-skills-wrap {
+      animation: aiFlash 1.9s cubic-bezier(.16,1,.3,1);
+    }
+    @keyframes aiFlash {
+      0% { background: #FFE6DA; border-color: var(--fire); box-shadow: 0 0 0 3px rgba(250,80,15,0.28); }
+      55% { background: #FFF5F0; border-color: var(--fire); box-shadow: 0 0 0 2px rgba(250,80,15,0.12); }
+      100% { background: var(--surface); border-color: var(--border); box-shadow: none; }
+    }
+    .ftag {
+      font-family: 'JetBrains Mono', monospace; font-size: 9.5px; font-weight: 600;
+      padding: 1px 6px; border-radius: 99px; letter-spacing: 0.02em;
+    }
+    .ftag-ai { background: var(--fire-soft); color: #C23B07; }
+    .ftag-miss { background: var(--amber-soft); color: #B45309; }
+    .ftag-man { background: var(--blue-soft); color: #1D4ED8; }
+    .lf-seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--soft); padding: 3px; border-radius: 9px; border: 1px solid var(--border); }
+    .lf-seg button {
+      border: none; background: transparent; padding: 6px 8px; border-radius: 6px;
+      font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer;
+    }
+    .lf-seg button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+    .lf-skills-wrap {
+      display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-radius: 9px;
+      border: 1px solid var(--border); background: var(--bg); min-height: 40px; align-items: center;
+    }
+    .lf-skill {
+      font-family: 'JetBrains Mono', monospace; font-size: 11px;
+      padding: 3px 8px; border-radius: 6px; background: var(--surface);
+      border: 1px solid var(--border-strong); color: var(--ink);
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .lf-skill button {
+      border: none; background: transparent; color: var(--muted); cursor: pointer;
+      font-size: 12px; line-height: 1; padding: 0;
+    }
+    .lf-skill button:hover { color: var(--rose); }
+    .lf-skill-add {
+      border: 1px dashed var(--border-strong) !important; background: transparent !important;
+      color: var(--fire) !important; font-size: 11px !important; padding: 3px 6px !important;
+      width: auto !important; cursor: pointer; font-family: 'JetBrains Mono', monospace !important;
+    }
+    .lf-footer {
+      padding: 11px 14px; border-top: 1px solid var(--border); background: var(--bg);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .lf-footer.dirty { background: #FFF7F3; border-top-color: #FBCBB8; }
+
+    /* Grids */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .two-col { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field label { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field select, .field textarea {
+      width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+      font-size: 13px; background: var(--surface); color: var(--ink); font-family: inherit;
+    }
+
+    /* ⌘K Modal */
+    .modal-bg { position: fixed; inset: 0; background: rgba(20,20,19,0.28); backdrop-filter: blur(3px); display: none; align-items: flex-start; justify-content: center; padding-top: 14vh; z-index: 70; }
+    .modal-bg.open { display: flex; }
+    .cmd-modal { width: min(520px, 92vw); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 15px; overflow: hidden; box-shadow: 0 24px 60px rgba(20,20,19,0.18); }
+    .cmd-modal input { width: 100%; padding: 14px 16px; border: none; border-bottom: 1px solid var(--border); font-size: 14px; outline: none; }
+    .cmd-row { padding: 9px 14px; cursor: pointer; display: flex; justify-content: space-between; font-size: 13px; border-radius: 8px; }
+    .cmd-row:hover { background: var(--soft); }
+
+    .toast {
+      position: fixed; bottom: 70px; right: 24px; background: var(--ink); color: #FFF;
+      padding: 10px 16px; border-radius: 10px; font-size: 12.5px; font-weight: 500;
+      box-shadow: 0 10px 24px rgba(0,0,0,0.2); opacity: 0; transform: translateY(8px);
+      transition: all 0.2s; pointer-events: none; z-index: 90;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    .prop-switcher {
+      position: fixed; bottom: 16px; right: 20px; z-index: 50;
+      display: flex; align-items: center; gap: 4px; padding: 5px;
+      background: rgba(20, 20, 19, 0.92); backdrop-filter: blur(8px);
+      border-radius: 999px; box-shadow: 0 10px 30px rgba(0,0,0,0.22);
+    }
+    .prop-switcher a { color: #C7C5BE; text-decoration: none; font-size: 11.5px; font-weight: 600; padding: 5px 11px; border-radius: 999px; }
+    .prop-switcher a:hover { color: #FFF; }
+    .prop-switcher a.current { background: var(--fire); color: #FFF; }
+  </style>
+</head>
+<body>
+  <!-- PERSONA-NATIVE LEFT SIDEBAR (Dynamically rendered per logged-in account!) -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="m-logo">
+        <div class="m-bars">
+          <span style="background:#FFD800"></span><span></span><span></span><span></span><span style="background:#FFD800"></span>
+          <span style="background:#FFAF00"></span><span style="background:#FFAF00"></span><span></span><span style="background:#FFAF00"></span><span style="background:#FFAF00"></span>
+          <span style="background:#FF8205"></span><span></span><span style="background:#FF8205"></span><span></span><span style="background:#FF8205"></span>
+          <span style="background:#FA500F"></span><span></span><span></span><span></span><span style="background:#FA500F"></span>
+        </div>
+      </div>
+      <div>
+        <div class="brand-name">Mistral Staffing</div>
+        <div class="brand-ctx" id="sidebarContext">Staffing Ops · EMEA</div>
+      </div>
+    </div>
+
+    <div id="sidebarNav"></div>
+
+    <div class="sidebar-foot">
+      <span><span class="pulse"></span>SSE Live</span>
+      <span class="mono">420 profils</span>
+    </div>
+  </aside>
+
+  <!-- MAIN SHELL -->
+  <main class="main">
+    <header class="topbar">
+      <div class="top-left">
+        <h1 id="pageTitle">Demandes & Triage</h1>
+        <span class="sub" id="pageSub">File active des besoins · clique une ligne pour ouvrir le tiroir</span>
+      </div>
+
+      <div class="top-right">
+        <button class="cmd-btn" onclick="toggleCmd(true)">
+          <span>Rechercher...</span><kbd>⌘K</kbd>
+        </button>
+
+        <!-- TOP-RIGHT ACCOUNT & DEMO PERSONA SWITCHER -->
+        <button class="account-btn" id="accBtn" onclick="toggleAccMenu()">
+          <span class="avatar av-sm" id="accAvatar">SV</span>
+          <span class="acc-info">
+            <div class="acc-name" id="accName">Sarah Vance</div>
+            <div class="acc-role" id="accRole">Staffing Manager</div>
+          </span>
+          <span class="caret">▾</span>
+        </button>
+
+        <div class="account-menu" id="accMenu">
+          <div class="menu-label"><span>Changer de compte (Démo)</span><span>4 rôles</span></div>
+
+          <button class="acc-option active" data-acc="sm" onclick="switchAccount('sm')">
+            <div class="acc-opt-left">
+              <span class="avatar av-sm">SV</span>
+              <div><div class="acc-opt-title">Sarah Vance</div><div class="acc-opt-sub">Staffing Manager · Ops EMEA</div></div>
+            </div>
+            <span class="nav-badge nb-fire">3</span>
+          </button>
+
+          <button class="acc-option" data-acc="al" onclick="switchAccount('al')">
+            <div class="acc-opt-left">
+              <span class="avatar av-al">GM</span>
+              <div><div class="acc-opt-title">Gabriel Moreau</div><div class="acc-opt-sub">Account Lead · Enterprise</div></div>
+            </div>
+            <span class="nav-badge nb-soft">1</span>
+          </button>
+
+          <button class="acc-option" data-acc="staff" onclick="switchAccount('staff')">
+            <div class="acc-opt-left">
+              <span class="avatar av-staff" id="menuStaffAv">AM</span>
+              <div><div class="acc-opt-title" id="menuStaffName">Alice Martin</div><div class="acc-opt-sub">Specialist · Senior Applied AI</div></div>
+            </div>
+            <span class="nav-badge nb-soft">1</span>
+          </button>
+          <div class="staff-subpicker" title="Simuler un autre consultant du vivier 420+">
+            <button class="mini-person active" onclick="pickSpecialist('Alice Martin','AM','Senior Applied AI · Paris', this)">Alice</button>
+            <button class="mini-person" onclick="pickSpecialist('Bruno Rossi','BR','Senior Data Scientist · Milan', this)">Bruno</button>
+            <button class="mini-person" onclick="pickSpecialist('Claire Chen','CC','Staff ML Engineer · Berlin', this)">Claire</button>
+            <button class="mini-person" onclick="pickSpecialist('Oliver Smith','OS','Applied AI · Paris', this)">Oliver</button>
+            <button class="mini-person" onclick="pickSpecialist('Elena Vance','EV','Applied AI · Paris', this)">Elena</button>
+          </div>
+
+          <button class="acc-option" data-acc="lead" onclick="switchAccount('lead')">
+            <div class="acc-opt-left">
+              <span class="avatar av-lead">CD</span>
+              <div><div class="acc-opt-title">Claire Delacroix</div><div class="acc-opt-sub">VP Delivery · Leadership R8/R9</div></div>
+            </div>
+            <span class="nav-badge nb-fire">1</span>
+          </button>
+
+          <div class="menu-sep"></div>
+          <div class="demo-footer">
+            <div style="font-size:11px; font-weight:600; color:var(--muted)">Environnement Démo (POST /api/demo/reset)</div>
+            <div style="display:flex; gap:6px">
+              <button class="btn btn-sm" style="flex:1; justify-content:center" onclick="showToast('Reset -> golden_1b (Plan B Relais)'); closeAccMenu()">1B Relais</button>
+              <button class="btn btn-sm" style="flex:1; justify-content:center" onclick="showToast('Reset -> golden_1a (Nominal)'); closeAccMenu()">1A Nominal</button>
+              <button class="btn btn-sm" style="flex:1; justify-content:center" onclick="showToast('Reset -> golden_2b (War Room)'); closeAccMenu()">2B War-Room</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="workspace" id="workspace"></div>
+
+    <!-- SLIDE-OVER INSPECTOR DRAWER (Staffing Manager & Account Lead) -->
+    <div class="backdrop" id="backdrop" onclick="closeDrawer()"></div>
+    <aside class="drawer" id="drawer">
+      <div class="drawer-head">
+        <div>
+          <div style="display:flex; align-items:center; gap:8px">
+            <h2 id="dTitle" class="h-font" style="font-size:17px">Customer X — Time Series Forecasting</h2>
+            <span class="pill p-fire" id="dStatus">READY</span>
+          </div>
+          <div class="mono" id="dMeta" style="font-size:12px; color:var(--muted); margin-top:4px">2x @ 100% FTE · 2026-03-01 → 2026-04-30 · EMEA Remote</div>
+        </div>
+        <button class="btn btn-sm" onclick="closeDrawer()">✕</button>
+      </div>
+      <div class="drawer-tabs">
+        <button class="dtab active" onclick="setDrawerTab('plans', this)">Plans & Mini-Gantt</button>
+        <button class="dtab" onclick="setDrawerTab('patch', this)">Éditer Spec (PATCH)</button>
+        <button class="dtab" onclick="setDrawerTab('t2', this)">Change of Plan (T2)</button>
+        <button class="dtab" onclick="setDrawerTab('briefs', this)">Briefs R9</button>
+      </div>
+      <div class="drawer-body">
+        <div id="dt-plans">
+          <div class="plan-box rec">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start">
+              <div>
+                <div style="font-size:11px; font-weight:700; color:var(--fire); text-transform:uppercase">Plan B1 · Relais Contrôlé (Recommandé)</div>
+                <strong style="font-size:14px">Bruno Rossi → Claire Chen (5j overlap) + Elena Vance</strong>
+              </div>
+              <span class="pill p-emerald">91 / 100</span>
+            </div>
+            <div style="margin:12px 0; background:var(--soft); border:1px solid var(--border); border-radius:10px; padding:10px 12px">
+              <div class="mono" style="display:flex; justify-content:space-between; font-size:10px; color:var(--muted); margin-bottom:7px">
+                <span>1 Mar</span><span>16 Mar</span><span style="color:var(--fire); font-weight:600">23–27 Mar (Overlap 5j)</span><span>30 Avr</span>
+              </div>
+              <div style="display:grid; grid-template-columns:105px 1fr; gap:8px; align-items:center; margin-bottom:6px; font-size:12px">
+                <span>Slot 1 · Bruno</span>
+                <div style="height:17px; background:#EAE7DF; border-radius:5px; position:relative">
+                  <div style="position:absolute; left:0; width:48%; top:2px; bottom:2px; background:var(--fire); border-radius:4px; color:#FFF; font-size:10px; padding:0 6px; display:flex; align-items:center">100%</div>
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:105px 1fr; gap:8px; align-items:center; margin-bottom:6px; font-size:12px">
+                <span>Slot 1 · Claire</span>
+                <div style="height:17px; background:#EAE7DF; border-radius:5px; position:relative">
+                  <div style="position:absolute; left:38%; width:62%; top:2px; bottom:2px; background:var(--emerald); border-radius:4px; color:#FFF; font-size:10px; padding:0 6px; display:flex; align-items:center">100%</div>
+                </div>
+              </div>
+              <div style="display:grid; grid-template-columns:105px 1fr; gap:8px; align-items:center; font-size:12px">
+                <span>Slot 2 · Elena</span>
+                <div style="height:17px; background:#EAE7DF; border-radius:5px; position:relative">
+                  <div style="position:absolute; left:0; width:100%; top:2px; bottom:2px; background:var(--ink); border-radius:4px; color:#FFF; font-size:10px; padding:0 6px; display:flex; align-items:center">100% continu</div>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center">
+              <span style="font-size:12px; color:var(--muted)">+0.23 FTE sur mars · 100 % EMEA · Tient la deadline</span>
+              <button class="btn btn-fire btn-sm" onclick="showToast('Plan B1 proposé à l\'AL et aux consultants !'); closeDrawer()">Proposer ce plan</button>
+            </div>
+          </div>
+
+          <div class="plan-box">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start">
+              <div>
+                <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase">Plan B3 · Décalage +2 semaines</div>
+                <strong style="font-size:14px">Alice Martin + Claire Chen (Zéro relais)</strong>
+              </div>
+              <span class="pill p-emerald">96 / 100</span>
+            </div>
+            <p style="font-size:12.5px; color:var(--muted); margin:8px 0 12px">Démarre le 16 mars → 15 mai : zéro passation, binôme senior continu.</p>
+            <button class="btn btn-sm" onclick="showToast('Plan B3 (+2w) proposé !'); closeDrawer()">Proposer décalage +2w</button>
+          </div>
+        </div>
+
+        <div id="dt-patch" style="display:none">
+          <p style="font-size:12.5px; color:var(--muted); margin-bottom:14px">
+            Appelle directement <code>PATCH /api/staffing/requests/{id}</code> — recalcule la complétude R3 et supprime les plans obsolètes si besoin.
+          </p>
+          <div class="form-grid">
+            <div class="field"><label>Date début</label><input type="date" value="2026-03-01" /></div>
+            <div class="field"><label>Date fin</label><input type="date" value="2026-04-30" /></div>
+            <div class="field"><label>Headcount</label><input type="number" min="1" value="2" /></div>
+            <div class="field"><label>FTE par poste</label><input type="number" step="0.1" min="0.1" max="1" value="1.0" /></div>
+            <div class="field"><label>Région</label><select><option>EMEA</option><option>NA</option><option>APAC</option><option>GLOBAL</option></select></div>
+            <div class="field"><label>Mode</label><select><option>remote_ok</option><option>hybrid</option><option>hard_onsite</option></select></div>
+          </div>
+          <div class="field" style="margin-top:12px">
+            <label>Skills canoniques (/api/taxonomy/skills)</label>
+            <div class="chips" style="margin-top:4px">
+              <span class="chip">time_series ×</span><span class="chip">demand_forecasting ×</span><span class="chip">prophet ×</span>
+              <span class="chip" style="border-style:dashed; color:var(--fire); cursor:pointer" onclick="showToast('Catalogue 56 skills canoniques ouvert')">+ Ajouter</span>
+            </div>
+          </div>
+          <div style="margin-top:18px; display:flex; justify-content:flex-end; gap:8px">
+            <button class="btn btn-sm" onclick="closeDrawer()">Annuler</button>
+            <button class="btn btn-fire btn-sm" onclick="showToast('PATCH enregistré avec succès !'); closeDrawer()">Enregistrer</button>
+          </div>
+        </div>
+
+        <div id="dt-t2" style="display:none">
+          <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px">
+            Déclenche un changement de plan post-staffing via l'agent T2 (<code>POST /api/staffing/projects/{id}/apply-change</code>) avec immutabilité R7.
+          </p>
+          <div class="field">
+            <label>Instruction en langage naturel</label>
+            <textarea rows="4" id="t2DrawerText" placeholder="Ex: Finalement le client décale le démarrage au 16 mars (vérifie si un upgrade zéro-relais est dispo) ou Claire passe à 50% FTE à partir du 6 avril..."></textarea>
+          </div>
+          <div style="margin-top:12px; display:flex; justify-content:flex-end">
+            <button class="btn btn-fire btn-sm" onclick="showToast('Cutover T2 appliqué (R7 immutabilité OK) !'); closeDrawer()">⚡ Appliquer Cutover T2</button>
+          </div>
+        </div>
+
+        <div id="dt-briefs" style="display:none">
+          <div class="plan-box">
+            <div style="display:flex; justify-content:space-between; margin-bottom:6px">
+              <strong style="font-size:13px">Brief Client Externe (Draft · R9 Safe)</strong>
+              <span class="pill p-emerald">external_safe</span>
+            </div>
+            <p style="font-size:12.5px; color:var(--ink-2); line-height:1.6">
+              Bonjour, voici notre proposition d'équipe dédiée EMEA du 1er mars au 30 avril : Elena Vance sur toute la mission + transition fluide entre Bruno Rossi et Claire Chen fin mars.
+            </p>
+          </div>
+          <button class="btn btn-ink btn-sm" onclick="showToast('Briefs T4 générés (Client + Mission + Handover)')">✨ Générer / Rafraîchir les briefs (T4)</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ⌘K Quick Jump -->
+  <div class="modal-bg" id="cmdBg" onclick="if(event.target===this) toggleCmd(false)">
+    <div class="cmd-modal">
+      <input id="cmdInput" placeholder="Aller à une vue, changer de compte ou ouvrir un dossier..." oninput="filterCmd(this.value)" />
+      <div style="padding:8px" id="cmdRows">
+        <div class="cmd-row" onclick="switchAccount('sm'); toggleCmd(false)"><span>Passer sur le compte <strong>Sarah Vance</strong> (Staffing Manager)</span><kbd>SM</kbd></div>
+        <div class="cmd-row" onclick="switchAccount('al'); toggleCmd(false)"><span>Passer sur le compte <strong>Gabriel Moreau</strong> (Account Lead)</span><kbd>AL</kbd></div>
+        <div class="cmd-row" onclick="switchAccount('staff'); toggleCmd(false)"><span>Passer sur le compte <strong>Alice Martin</strong> (Specialist)</span><kbd>STAFF</kbd></div>
+        <div class="cmd-row" onclick="switchAccount('lead'); toggleCmd(false)"><span>Passer sur le compte <strong>Claire Delacroix</strong> (Leadership)</span><kbd>VP</kbd></div>
+        <div class="cmd-row" onclick="switchAccount('sm', 'gantt'); toggleCmd(false)"><span>Ouvrir le Planning Capacité (Gantt équipe)</span><kbd>GANTT</kbd></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <nav class="prop-switcher">
+    <a href="index.html">Hub</a>
+    <a href="proposal-a-mistral-studio.html">A v1</a>
+    <a href="proposal-a-v2.html" class="current">A v2 · Account-Native</a>
+    <a href="proposal-b-command-cockpit.html">B</a>
+    <a href="proposal-c-swiss-canvas.html">C</a>
+  </nav>
+
+  <script>
+    const HASH_ACC = location.hash.replace('#', '');
+    let currentAccount = ['sm', 'al', 'staff', 'lead'].includes(HASH_ACC) ? HASH_ACC : 'al';
+    let currentPage = currentAccount === 'al' ? 'threads' : ({ sm: 'triage', staff: 'inbox', lead: 'kpis' }[currentAccount] || 'triage');
+    let currentSpecialist = { name: 'Alice Martin', initials: 'AM', title: 'Senior Applied AI · Paris' };
+
+    const CANONICAL_JOBS = [
+      'Applied AI Engineer', 'Data Analyst', 'Data Engineer',
+      'Data Scientist', 'Full Stack Engineer', 'Solutions Architect', 'Sales / Presales'
+    ];
+    const CANONICAL_SKILLS = [
+      'rag', 'agentic_workflows', 'time_series', 'demand_forecasting', 'prophet',
+      'sql_analytics', 'data_pipelines', 'data_visualization', 'python',
+      'vllm_serving', 'mlops', 'executive_workshops', 'sales_presales', 'react', 'fastapi'
+    ];
+
+    const AL_THREADS = {
+      edf: {
+        id: 'edf',
+        title: 'EDF · Démo Live',
+        subtitle: 'En cours · 3/6 champs',
+        badge: 'LIVE',
+        activeRoleIdx: 0,
+        dirty: false,
+        snapshot: null,
+        lastAiFields: ['client', 'role', 'skills'],
+        manualFields: [],
+        pendingPlan: null,
+        quickPrompts: [
+          'Dès le 1er janv au 30 avril 2027, à Londres en hybride à 50% FTE',
+          'Ajoute aussi un Applied AI Engineer à 100% FTE en parallèle',
+          'Finalement décale le démarrage au 18 janvier et passe en remote'
+        ],
+        messages: [
+          { from: 'u', text: "J'ai besoin d'un Data Analyst en urgence pour EDF" },
+          { from: 'a', meta: 'Mistral Staffing AI · T1 (Large 4)', text: "Top, j'ai pré-rempli la fiche <strong>EDF · Data Analyst</strong> avec <code>sql_analytics</code>, <code>data_pipelines</code> et <code>python</code> ! Il me manque juste les <strong>dates</strong>, la <strong>région</strong> et le <strong>mode de travail</strong> — dis-le moi ici ou complète directement à droite." }
+        ],
+        roles: [
+          {
+            client: 'EDF',
+            role: 'Data Analyst',
+            engagement: 'delivery',
+            start_date: '',
+            end_date: '',
+            workshop_hours: 2,
+            headcount: 1,
+            fte: 1.0,
+            region: '',
+            work_mode: '',
+            city: '',
+            skills: ['sql_analytics', 'data_pipelines', 'python']
+          }
+        ]
+      },
+      bnp: {
+        id: 'bnp',
+        title: 'BNP Paribas',
+        subtitle: '2 postes · Proposés',
+        badge: '2 POSTES',
+        activeRoleIdx: 0,
+        dirty: false,
+        snapshot: null,
+        lastAiFields: [],
+        manualFields: [],
+        pendingPlan: null,
+        quickPrompts: [
+          'Passe le Data Engineer à 80% FTE et ajoute data_visualization',
+          'Décale les dates au 18 janvier 2027'
+        ],
+        messages: [
+          { from: 'u', text: 'Il me faut pour BNP à Berlin en hybride du 1er janv au 30 avril 2027 un Applied AI Engineer full-time et un Data Engineer part-time.' },
+          { from: 'a', meta: 'Mistral Staffing AI · T1', text: "Top, c'est noté pour <strong>BNP Paribas</strong> : 1 Applied AI Engineer à <strong>100 % FTE</strong> et 1 Data Engineer à <strong>50 % FTE</strong> (Berlin hybride, Jan–Avr 2027). Les deux fiches à droite sont synchronisées dans le cockpit Staffing !" },
+          { from: 'u', text: "C'est staffé là ?" },
+          { from: 'a', meta: 'Mistral Staffing AI · T1b Read-Only', text: "Presque ! Tes deux postes ont déjà un plan proposé et approuvé — il ne manque que la <strong>confirmation finale du Staffing Manager</strong>." }
+        ],
+        roles: [
+          {
+            client: 'BNP Paribas', role: 'Applied AI Engineer', engagement: 'delivery',
+            start_date: '2027-01-01', end_date: '2027-04-30', workshop_hours: 2,
+            headcount: 1, fte: 1.0, region: 'EMEA', work_mode: 'hybrid', city: 'Berlin',
+            skills: ['rag', 'agentic_workflows', 'python']
+          },
+          {
+            client: 'BNP Paribas', role: 'Data Engineer', engagement: 'delivery',
+            start_date: '2027-01-01', end_date: '2027-04-30', workshop_hours: 2,
+            headcount: 1, fte: 0.5, region: 'EMEA', work_mode: 'hybrid', city: 'Berlin',
+            skills: ['data_pipelines', 'sql_analytics', 'python']
+          }
+        ]
+      },
+      custx: {
+        id: 'custx',
+        title: 'Customer X',
+        subtitle: 'Plan B1 à valider',
+        badge: 'ACTION AL',
+        activeRoleIdx: 0,
+        dirty: false,
+        snapshot: null,
+        lastAiFields: [],
+        manualFields: [],
+        pendingPlan: 'Plan B1 Relais (Bruno → Claire + Elena · 91/100)',
+        quickPrompts: [
+          'Et si on décalait le démarrage de 2 semaines au 16 mars ?'
+        ],
+        messages: [
+          { from: 'u', text: 'Need 2 senior Time Series / Forecasting specialists in EMEA remote for Customer X from March 1 to April 30.' },
+          { from: 'a', meta: 'Mistral Staffing AI · T1', text: 'Noté pour <strong>Customer X</strong> (2x @ 100% FTE, EMEA remote, 1er mars → 30 avril). Sarah Vance a déjà proposé le <strong>Plan B1 Relais</strong> en attente de ta validation.' }
+        ],
+        roles: [
+          {
+            client: 'Customer X', role: 'Data Scientist', engagement: 'delivery',
+            start_date: '2026-03-01', end_date: '2026-04-30', workshop_hours: 2,
+            headcount: 2, fte: 1.0, region: 'EMEA', work_mode: 'remote_ok', city: '',
+            skills: ['time_series', 'demand_forecasting', 'prophet']
+          }
+        ]
+      }
+    };
+    let activeAlThreadId = 'edf';
+    let newThreadSeq = 1;
+
+    const ACCOUNTS = {
+      sm: {
+        name: 'Sarah Vance', role: 'Staffing Manager', initials: 'SV', avClass: 'av-sm',
+        ctx: 'Staffing Ops · EMEA',
+        nav: [
+          { section: 'Opérations Staffing' },
+          { id: 'triage', ico: '▤', label: 'Demandes & Triage', badge: '4', bCls: 'nb-soft' },
+          { id: 'actions', ico: '⚡', label: 'Actions Urgentes', badge: '3', bCls: 'nb-fire' },
+          { id: 'gantt', ico: '▦', label: 'Planning & Capacité' },
+          { id: 'talent', ico: '◎', label: 'Vivier 420+ Talents' },
+        ]
+      },
+      al: {
+        name: 'Gabriel Moreau', role: 'Account Lead', initials: 'GM', avClass: 'av-al',
+        ctx: 'Enterprise Accounts',
+        nav: [
+          { section: 'Mes Comptes' },
+          { id: 'threads', ico: '💬', label: 'Threads Intake', badge: '3', bCls: 'nb-soft' },
+          { id: 'approvals', ico: '✓', label: 'Plans à valider', badge: '1', bCls: 'nb-fire' },
+          { id: 'briefs', ico: '✉', label: 'Projets & Briefs Client' },
+        ]
+      },
+      staff: {
+        name: 'Alice Martin', role: 'Specialist · Applied AI', initials: 'AM', avClass: 'av-staff',
+        ctx: 'Mon Espace Consultant',
+        nav: [
+          { section: 'Mon Activité' },
+          { id: 'inbox', ico: '📥', label: 'Boîte de réception', badge: '1', bCls: 'nb-fire' },
+          { id: 'schedule', ico: '📅', label: 'Mon Planning & R7' },
+          { id: 'mybriefs', ico: '📄', label: 'Mes Briefs Mission' },
+          { id: 'profile', ico: '★', label: 'Profil & Compétences' },
+        ]
+      },
+      lead: {
+        name: 'Claire Delacroix', role: 'VP Delivery (Leadership)', initials: 'CD', avClass: 'av-lead',
+        ctx: 'Executive Governance R8/R9',
+        nav: [
+          { section: 'Pilotage Exécutif' },
+          { id: 'kpis', ico: '◈', label: 'Vue Exécutive (KPIs R8)' },
+          { id: 'alerts', ico: '⚑', label: 'Pénuries & Alertes R9', badge: '1', bCls: 'nb-fire' },
+          { id: 'qa', ico: '✦', label: 'Copilote Q&A (T5)' },
+        ]
+      }
+    };
+
+    const PAGE_META = {
+      // SM
+      triage: ['Demandes & Triage', 'Clique une demande pour ouvrir le tiroir Matching, PATCH ou T2'],
+      actions: ['Actions Urgentes', 'Déclins spécialistes, remplacements mid-flight R7 et collisions R5'],
+      gantt: ['Planning & Capacité Équipe', 'Vue hebdomadaire des engagements confirmés, relais et PTO'],
+      talent: ['Vivier 420+ Talents', 'Annuaire filtrable par région, compétence et disponibilité du mois'],
+      // AL
+      threads: ['Threads Intake (T1 / T1b)', 'Converse avec Mistral Staffing AI — ton dossier live se met à jour à droite'],
+      approvals: ['Plans à valider', 'Propositions du Staffing Manager en attente de ton Go / No-Go'],
+      briefs: ['Mes Projets & Briefs Client', 'Brouillons client externes cloisonnés R9 prêts à relire et envoyer'],
+      // Staff
+      inbox: ['Boîte de réception', 'Options proposées en attente de ton accord (Check-in)'],
+      schedule: ['Mon Planning & Indisponibilité R7', 'Tes missions confirmées, exports calendrier et déclaration R7'],
+      mybriefs: ['Mes Briefs Mission & Handover', 'Briefs opérationnels cloisonnés R9 (sans données financières/RH)'],
+      profile: ['Mon Profil & Compétences', 'Skills vérifiés, langues et préférence workshops ad-hoc'],
+      // Leadership
+      kpis: ['Vue Exécutive — Contrats Clients (R8)', 'Données agrégées uniquement · zéro flicage individuel (R9)'],
+      alerts: ['Pénuries & Alertes Leadership', 'Demande non pourvue par région et par compétence'],
+      qa: ['Copilote Leadership Q&A (T5)', 'Réponses exécutives ancrées sur les 4 outils SQL déterministes'],
+    };
+
+    function renderSidebar() {
+      const acc = ACCOUNTS[currentAccount];
+      document.getElementById('sidebarContext').textContent = acc.ctx;
+      const html = acc.nav.map(item => {
+        if (item.section) return `<div class="nav-section">${item.section}</div>`;
+        const act = item.id === currentPage ? 'active' : '';
+        const b = item.badge ? `<span class="nav-badge ${item.bCls}">${item.badge}</span>` : '';
+        return `<button class="nav-item ${act}" onclick="navigate('${item.id}')">
+          <span style="display:flex; align-items:center; gap:9px"><span class="ico">${item.ico}</span>${item.label}</span>${b}
+        </button>`;
+      }).join('');
+      const cta = currentAccount === 'al'
+        ? `<div class="sidebar-cta"><button class="btn btn-fire" style="width:100%; justify-content:center" onclick="createNewAlThread()">+ Nouveau besoin</button></div>`
+        : '';
+      document.getElementById('sidebarNav').innerHTML = html + cta;
+    }
+
+    function updateTopAccount() {
+      const acc = ACCOUNTS[currentAccount];
+      const name = currentAccount === 'staff' ? currentSpecialist.name : acc.name;
+      const initials = currentAccount === 'staff' ? currentSpecialist.initials : acc.initials;
+      const role = currentAccount === 'staff' ? 'Specialist' : acc.role;
+      const av = document.getElementById('accAvatar');
+      av.className = 'avatar ' + acc.avClass;
+      av.textContent = initials;
+      document.getElementById('accName').textContent = name;
+      document.getElementById('accRole').textContent = role;
+      document.querySelectorAll('.acc-option').forEach(b => b.classList.toggle('active', b.dataset.acc === currentAccount));
+    }
+
+    function switchAccount(accKey, targetPage) {
+      currentAccount = accKey;
+      const firstPage = ACCOUNTS[accKey].nav.find(x => x.id).id;
+      currentPage = targetPage || firstPage;
+      closeAccMenu();
+      closeDrawer();
+      updateTopAccount();
+      renderSidebar();
+      renderPage();
+    }
+
+    function pickSpecialist(name, initials, title, btn) {
+      currentSpecialist = { name, initials, title };
+      document.getElementById('menuStaffName').textContent = name;
+      document.getElementById('menuStaffAv').textContent = initials;
+      const firstName = name.split(' ')[0].toLowerCase();
+      document.querySelectorAll('.mini-person').forEach(b => {
+        b.classList.toggle('active', btn ? b === btn : b.textContent.trim().toLowerCase() === firstName);
+      });
+      switchAccount('staff');
+      showToast('Connecté en tant que ' + name);
+    }
+
+    function navigate(pageId) {
+      currentPage = pageId;
+      closeDrawer();
+      renderSidebar();
+      renderPage();
+    }
+
+    function renderPage() {
+      const [t, s] = PAGE_META[currentPage] || ['Mistral Staffing', ''];
+      document.getElementById('pageTitle').textContent = t;
+      document.getElementById('pageSub').textContent = s;
+      const ws = document.getElementById('workspace');
+
+      if (currentPage === 'triage') {
+        ws.innerHTML = `
+          <div class="alert-strip">
+            <div>
+              <div style="font-size:13px; font-weight:700; color:#881337">Oliver Smith a décliné Engie (Applied AI · Paris On-site)</div>
+              <div style="font-size:12px; color:#9F1239; margin-top:2px">Plan retiré de la file AL · soft-hold libéré · 2 remplaçants calculés (Oliver auto-exclu).</div>
+            </div>
+            <button class="btn btn-fire btn-sm" onclick="openDrawer('engie')">Remplacer maintenant →</button>
+          </div>
+          <div class="filter-bar">
+            <div class="seg">
+              <button class="active">Tous (4)</button><button>À matcher (2)</button><button>Proposés (1)</button><button>Mid-Flight (1)</button>
+            </div>
+            <input class="input" style="width:240px" placeholder="Filtrer client, skill, ville..." />
+          </div>
+          <div class="req-list">
+            <div class="req-row" onclick="openDrawer('custx')">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px"><strong style="font-size:14.5px">Customer X — Time Series Forecasting</strong><span class="pill p-fire">PLAN B REQUIS</span></div>
+                <div class="mono" style="font-size:12px; color:var(--muted); margin-top:4px">2x @ 100% FTE · 2026-03-01 → 2026-04-30 · EMEA Remote · $360k</div>
+              </div>
+              <div class="chips"><span class="chip">time_series</span><span class="chip">demand_forecasting</span><span class="chip">prophet</span></div>
+              <button class="btn btn-ink btn-sm">Plans & Gantt →</button>
+            </div>
+            <div class="req-row" onclick="openDrawer('engie')">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px"><strong style="font-size:14.5px">Engie — RAG & Agentic Platform</strong><span class="pill p-rose">DÉCLIN SPÉCIALISTE</span></div>
+                <div class="mono" style="font-size:12px; color:var(--muted); margin-top:4px">1x @ 100% FTE · 2027-02-01 → 2027-03-31 · Paris On-site</div>
+              </div>
+              <div class="chips"><span class="chip">rag</span><span class="chip">agentic_workflows</span><span class="chip">python</span></div>
+              <button class="btn btn-fire btn-sm">Remplacer →</button>
+            </div>
+            <div class="req-row" onclick="openDrawer('bnp')">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px"><strong style="font-size:14.5px">BNP Paribas — Data Analytics (Part-Time)</strong><span class="pill p-blue">AL ✓ · STAFF ✓</span></div>
+                <div class="mono" style="font-size:12px; color:var(--muted); margin-top:4px">1x @ 50% FTE · 2027-01-01 → 2027-04-30 · Berlin Hybrid</div>
+              </div>
+              <div class="chips"><span class="chip">sql_analytics</span><span class="chip">data_pipelines</span><span class="chip">finance_banking</span></div>
+              <button class="btn btn-sm" onclick="event.stopPropagation(); showToast('BNP Paribas confirmé (R5 OK) !')">✓ Confirmer</button>
+            </div>
+            <div class="req-row" onclick="openDrawer('relayair')">
+              <div>
+                <div style="display:flex; align-items:center; gap:8px"><strong style="font-size:14.5px">RelayAir — Mid-Flight Cutover Slot #2</strong><span class="pill p-amber">PARTIAL · R7</span></div>
+                <div class="mono" style="font-size:12px; color:var(--muted); margin-top:4px">Slot 2 : 2026-04-06 → 2026-04-30 · Claire indispo · Alice préservée</div>
+              </div>
+              <div class="chips"><span class="chip">rag</span><span class="chip">mlops</span><span class="chip">vllm_serving</span></div>
+              <button class="btn btn-sm">Assigner 1-clic →</button>
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'actions') {
+        ws.innerHTML = `
+          <div style="display:flex; flex-direction:column; gap:12px">
+            <div class="card" style="border-left:4px solid var(--rose); display:flex; justify-content:space-between; align-items:center">
+              <div>
+                <span class="pill p-rose">DÉCLIN SPÉCIALISTE</span>
+                <h3 style="margin:6px 0 4px">Engie — Oliver Smith a décliné le poste Applied AI</h3>
+                <p style="font-size:12.5px; color:var(--muted)">Contrainte interne (confidentielle R9) : « Déplacement familial prévu en février ». Remplaçant #1 prêt : <strong>Elena Vance (94/100)</strong>.</p>
+              </div>
+              <button class="btn btn-fire" onclick="openDrawer('engie')">Proposer Elena →</button>
+            </div>
+            <div class="card" style="border-left:4px solid var(--amber); display:flex; justify-content:space-between; align-items:center">
+              <div>
+                <span class="pill p-amber">MID-FLIGHT R7 · SLOT #2</span>
+                <h3 style="margin:6px 0 4px">RelayAir — Remplacement requis dès le 6 avril</h3>
+                <p style="font-size:12.5px; color:var(--muted)">Les jours passés de Claire sont figés en <code>completed</code>. Alice continue sans interruption sur le Slot #1.</p>
+              </div>
+              <button class="btn btn-ink" onclick="openDrawer('relayair')">Voir les 6 candidats →</button>
+            </div>
+            <div class="card" style="border-left:4px solid var(--fire); display:flex; justify-content:space-between; align-items:center">
+              <div>
+                <span class="pill p-fire">COLLISION R5 · SOFT-HOLD</span>
+                <h3 style="margin:6px 0 4px">Bruno Rossi convoité sur Customer X ($360k) et Customer Y ($120k)</h3>
+                <p style="font-size:12.5px; color:var(--muted)">Confirmer Customer X libérera automatiquement Customer Y sans plan fantôme dans la file AL.</p>
+              </div>
+              <button class="btn" onclick="openDrawer('custx')">Arbitrer →</button>
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'gantt') {
+        ws.innerHTML = `
+          <div class="gantt-card">
+            <table class="gantt-table">
+              <thead>
+                <tr>
+                  <th style="width:230px">Consultant (EMEA · Time Series & RAG)</th>
+                  <th>
+                    <div style="display:grid; grid-template-columns:repeat(8,1fr); text-align:center">
+                      <span>S1 Mar</span><span>S2 Mar</span><span>S3 Mar</span><span>S4 Mar</span>
+                      <span>S1 Avr</span><span>S2 Avr</span><span>S3 Avr</span><span>S4 Avr</span>
+                    </div>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Alice Martin</strong><div style="font-size:11.5px; color:var(--muted)">Senior Applied AI · Paris</div></td>
+                  <td><div class="wk-grid">${'<div class="wk-cell"></div>'.repeat(8)}
+                    <div class="gbar gb-ink" style="left:0%; width:24%">Client Alpha · 75%</div>
+                    <div class="gbar gb-blue" style="left:25%; width:74%" onclick="openDrawer('custx')">Libre 100% (Upgrade +2w)</div>
+                  </div></td>
+                </tr>
+                <tr>
+                  <td><strong>Bruno Rossi</strong><div style="font-size:11.5px; color:var(--muted)">Senior Data Scientist · Milan</div></td>
+                  <td><div class="wk-grid">${'<div class="wk-cell"></div>'.repeat(8)}
+                    <div class="gbar gb-fire" style="left:0%; width:49%" onclick="openDrawer('custx')">Customer X · Relais Sortant</div>
+                    <div class="gbar gb-pto" style="left:50%; width:18%">PTO</div>
+                    <div class="gbar gb-ink" style="left:70%; width:30%">Client Beta</div>
+                  </div></td>
+                </tr>
+                <tr>
+                  <td><strong>Claire Chen</strong><div style="font-size:11.5px; color:var(--muted)">Staff ML Engineer · Berlin</div></td>
+                  <td><div class="wk-grid">${'<div class="wk-cell"></div>'.repeat(8)}
+                    <div class="gbar gb-ink" style="left:0%; width:24%">Client Gamma</div>
+                    <div class="gbar gb-emerald" style="left:37%; width:63%" onclick="openDrawer('custx')">Customer X · Relais Entrant (5j overlap)</div>
+                  </div></td>
+                </tr>
+                <tr>
+                  <td><strong>Elena Vance</strong><div style="font-size:11.5px; color:var(--muted)">Applied AI · Paris</div></td>
+                  <td><div class="wk-grid">${'<div class="wk-cell"></div>'.repeat(8)}
+                    <div class="gbar gb-blue" style="left:0%; width:100%" onclick="openDrawer('custx')">Customer X · Slot #2 Continu (100% FTE)</div>
+                  </div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>`;
+      }
+      else if (currentPage === 'talent') {
+        ws.innerHTML = `
+          <div class="filter-bar">
+            <input class="input" style="width:300px" placeholder="Rechercher parmi 420 consultants (nom, ville, rôle)..." />
+            <div class="seg"><button class="active">Toutes régions (420)</button><button>EMEA (185)</button><button>NA (110)</button><button>APAC (85)</button></div>
+          </div>
+          <div class="req-list">
+            ${[
+              ['Alice Martin', 'Senior Applied AI Engineer', 'Paris · EMEA', '75% FTE', ['time_series', 'rag', 'executive_workshops']],
+              ['Bruno Rossi', 'Senior Data Scientist', 'Milan · EMEA', '100% libre Mar', ['time_series', 'demand_forecasting', 'prophet']],
+              ['Claire Chen', 'Staff ML Engineer', 'Berlin · EMEA', 'Libre dès 16 Mar', ['time_series', 'mlops', 'pytorch']],
+              ['Elena Vance', 'Applied AI Engineer', 'Paris · EMEA', '100% libre', ['rag', 'agentic_workflows', 'time_series']],
+            ].map(([n, r, loc, load, sks]) => `
+              <div class="req-row" onclick="pickSpecialist('${n}','${n.split(' ').map(x=>x[0]).join('')}','${r} · ${loc}')">
+                <div><strong>${n}</strong><div style="font-size:12px; color:var(--muted)">${r} · ${loc}</div></div>
+                <div class="chips">${sks.map(s => `<span class="chip">${s}</span>`).join('')}</div>
+                <span class="pill p-emerald">${load}</span>
+              </div>
+            `).join('')}
+          </div>`;
+      }
+      else if (currentPage === 'threads') {
+        renderAlThreadsPage(ws);
+      }
+      else if (currentPage === 'approvals') {
+        ws.innerHTML = `
+          <div class="card" style="max-width:760px; border-color:var(--fire)">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
+              <span class="pill p-fire">VALIDATION AL REQUISE · PLAN B1 RELAIS</span>
+              <span class="pill p-emerald">Score 91 / 100</span>
+            </div>
+            <h3 style="font-size:17px">Customer X — Bruno Rossi → Claire Chen (5j overlap) + Elena Vance</h3>
+            <p style="font-size:13px; color:var(--muted); line-height:1.6; margin-bottom:14px">
+              Tient exactement la fenêtre client <strong>1er mars → 30 avril</strong> en 100 % EMEA remote avec 5 jours ouvrés de passation (23–27 mars) et Elena Vance en continu sur le Slot #2.
+            </p>
+            <div style="display:flex; gap:10px">
+              <button class="btn btn-fire" onclick="showToast('Plan B1 validé par Gabriel Moreau !')">✓ Approuver le Plan B1</button>
+              <button class="btn" onclick="showToast('Refus envoyé au Staffing Manager avec motif')">Refuser et demander Plan B3 (+2w)</button>
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'briefs') {
+        ws.innerHTML = `
+          <div class="card" style="max-width:760px">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px">
+              <h3 style="margin:0">Customer X — Brouillon Email Client</h3>
+              <span class="pill p-emerald">external_safe (R9)</span>
+            </div>
+            <p style="font-size:13px; color:var(--ink-2); line-height:1.65; background:var(--soft); padding:14px; border-radius:10px; border:1px solid var(--border)">
+              <strong>Objet :</strong> Équipe Applied AI dédiée — Lancement Time Series Forecasting (1er mars – 30 avril)<br/><br/>
+              Bonjour, nous sommes ravis de vous proposer notre équipe EMEA dédiée : Elena Vance interviendra en continu sur toute la durée du projet, accompagnée de Bruno Rossi pour le démarrage puis Claire Chen avec une semaine complète de passation encadrée fin mars.
+            </p>
+            <div style="margin-top:12px; display:flex; gap:8px">
+              <button class="btn btn-ink btn-sm" onclick="showToast('Email copié dans le presse-papiers !')">Copier le brouillon</button>
+              <button class="btn btn-sm" onclick="showToast('Nouveau brouillon généré via T4')">↻ Régénérer (FR/EN)</button>
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'inbox') {
+        ws.innerHTML = `
+          <div class="card" style="max-width:780px; border-color:var(--fire)">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px">
+              <span class="pill p-blue">CHECK-IN PROPOSÉ · ${currentSpecialist.name.toUpperCase()}</span>
+              <span class="mono" style="font-size:12px; color:var(--muted)">Charge du mois : 75% FTE</span>
+            </div>
+            <h3 style="font-size:16px">Banque Lumière — Workshop Exécutif RAG (2h)</h3>
+            <div class="mono" style="font-size:12px; color:var(--muted); margin-bottom:14px">2026-02-24 · 10:00 CET · Paris On-site · 50% FTE (demi-journée)</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap">
+              <button class="btn btn-fire" onclick="showToast('Option acceptée par ' + currentSpecialist.name + ' !')">✓ Accepter cette mission</button>
+              <button class="btn" onclick="showToast('Option déclinée — soft-hold libéré et SM alerté !')">✕ Décliner avec contrainte</button>
+              <button class="btn" onclick="showToast('Fichier .ics exporté')">📅 Exporter .ics</button>
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'schedule') {
+        ws.innerHTML = `
+          <div class="two-col">
+            <div class="card">
+              <h3>Missions confirmées de ${currentSpecialist.name}</h3>
+              <div class="plan-box" style="margin:0">
+                <div style="display:flex; justify-content:space-between"><strong>Client Alpha — Production Forecasting</strong><span class="pill p-emerald">CONFIRMED</span></div>
+                <div class="mono" style="font-size:12px; color:var(--muted); margin:6px 0 10px">En cours → 2026-03-13 · 75% FTE · Remote EMEA</div>
+                <button class="btn btn-sm" onclick="showToast('Export Google Calendar ouvert')">📅 Ajouter à Google Calendar</button>
+              </div>
+            </div>
+            <div class="card" style="background:#FFFBF5; border-color:#FDE68A">
+              <h3>Signaler une indisponibilité imprévue (R7)</h3>
+              <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px">Gèle automatiquement le passé en <code>completed</code> et ouvre un remplacement sur ton slot uniquement.</p>
+              <div class="form-grid" style="margin-bottom:12px">
+                <div class="field"><label>À partir du</label><input type="date" value="2026-03-09" /></div>
+                <div class="field"><label>Catégorie</label><select><option value="pto">pto</option><option value="sick">sick</option><option value="training">training</option><option value="unavailable">unavailable</option></select></div>
+              </div>
+              <button class="btn btn-ink btn-sm" onclick="showToast('Cutover R7 déclenché proprement !')">Déclencher Cutover R7</button>
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'mybriefs') {
+        ws.innerHTML = `
+          <div class="card" style="max-width:760px">
+            <div style="display:flex; justify-content:space-between; margin-bottom:8px">
+              <h3 style="margin:0">Brief Mission — Client Alpha</h3><span class="pill p-emerald">staff_mission</span>
+            </div>
+            <p style="font-size:13px; color:var(--ink-2); line-height:1.65">
+              Objectif : finaliser le pipeline Time Series (Prophet + évaluation) à 75 % FTE jusqu'au 13 mars. Zéro détail commercial ou marge interne présent (R9).
+            </p>
+          </div>`;
+      }
+      else if (currentPage === 'profile') {
+        ws.innerHTML = `
+          <div class="card" style="max-width:720px">
+            <h3>${currentSpecialist.name}</h3>
+            <p style="font-size:13px; color:var(--muted); margin-bottom:14px">${currentSpecialist.title}</p>
+            <div class="chips" style="margin-bottom:14px">
+              <span class="chip">time_series · 5/5</span><span class="chip">rag · 5/5</span><span class="chip">executive_workshops · 5/5</span><span class="chip">python · 5/5</span>
+            </div>
+            <span class="pill p-emerald">Open to 1h Workshops · Max 4h/semaine (R4)</span>
+          </div>`;
+      }
+      else if (currentPage === 'kpis') {
+        ws.innerHTML = `
+          <div class="kpi-grid">
+            <div class="card"><div style="font-size:12px; color:var(--muted)">FTE Contrats Clients (R8)</div><div class="h-font" style="font-size:28px; font-weight:700; margin-top:4px">284.5</div><div style="font-size:11.5px; color:var(--emerald)">67.7% utilisation (420 actifs)</div></div>
+            <div class="card"><div style="font-size:12px; color:var(--muted)">Contract Value / FTE (ACV)</div><div class="h-font" style="font-size:28px; font-weight:700; margin-top:4px">$612k</div><div style="font-size:11.5px; color:var(--muted)">Hors pré-sales & workshops</div></div>
+            <div class="card"><div style="font-size:12px; color:var(--muted)">Demande Non Pourvue</div><div class="h-font" style="font-size:28px; font-weight:700; margin-top:4px; color:var(--rose)">3.0 FTE</div><div style="font-size:11.5px; color:var(--rose)">$600k CA à risque</div></div>
+            <div class="card"><div style="font-size:12px; color:var(--muted)">Latence Systémique (R9)</div><div class="h-font" style="font-size:28px; font-weight:700; margin-top:4px">4.2h</div><div style="font-size:11.5px; color:var(--muted)">Moyenne agrégée · 0 flicage</div></div>
+          </div>
+          <div class="card">
+            <h3>Utilisation par Région</h3>
+            <div style="display:flex; flex-direction:column; gap:12px; margin-top:10px">
+              ${[['EMEA (185)', 74.2, 'var(--fire)'], ['NA (110)', 66.8, 'var(--ink)'], ['APAC (85)', 61.0, 'var(--amber)'], ['LATAM (40)', 58.5, 'var(--emerald)']].map(([lbl, pct, col]) => `
+                <div>
+                  <div style="display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:4px"><span>${lbl}</span><strong class="mono">${pct}%</strong></div>
+                  <div style="height:8px; background:#EFECE4; border-radius:99px"><div style="width:${pct}%; height:100%; background:${col}; border-radius:99px"></div></div>
+                </div>
+              `).join('')}
+            </div>
+          </div>`;
+      }
+      else if (currentPage === 'alerts') {
+        ws.innerHTML = `
+          <div class="alert-strip">
+            <div>
+              <div style="font-size:14px; font-weight:700; color:#881337">APAC · Tokyo On-site Time Series — NipponRetail</div>
+              <div style="font-size:12.5px; color:#9F1239; margin-top:3px">2.0 FTE · $480,000 à risque · Japonais natif requis · 0 % couverture interne viable.</div>
+            </div>
+            <button class="btn btn-fire" onclick="showToast('Directive Leadership enregistrée (Recrutement / Partenaire Tokyo) !')">Actionner →</button>
+          </div>`;
+      }
+      else if (currentPage === 'qa') {
+        ws.innerHTML = `
+          <div class="card" style="max-width:820px; display:flex; flex-direction:column; gap:14px">
+            <div class="chips">
+              <button class="btn btn-sm" onclick="askT5('Quelle région a le plus de pénurie ce mois-ci ?')">Pénuries par région ?</button>
+              <button class="btn btn-sm" onclick="askT5('Quel est notre Contract Value par FTE en EMEA ?')">ACV / FTE EMEA ?</button>
+              <button class="btn btn-sm" onclick="askT5('Classe les Staffing Managers du plus rapide au plus lent')">Test R9 Anti-Flicage</button>
+            </div>
+            <div id="t5Out" style="background:var(--soft); border:1px solid var(--border); border-radius:11px; padding:14px; font-size:13px; line-height:1.6">
+              <div class="mono" style="font-size:10.5px; color:var(--muted); margin-bottom:6px">Outils SQL exécutés : get_unfilled_demand(region="APAC")</div>
+              <strong>APAC</strong> concentre <strong>2.0 FTE</strong> non pourvus sur <code>time_series</code> (Tokyo on-site, Japonais natif) pour NipponRetail (<strong>$480,000</strong> à risque).
+            </div>
+            <div style="display:flex; gap:8px">
+              <input id="t5Inp" class="input" style="flex:1" placeholder="Poser une question KPI ou gouvernance à T5..." />
+              <button class="btn btn-ink" onclick="askT5()">Interroger T5</button>
+            </div>
+          </div>`;
+      }
+    }
+
+    function computeCompleteness(r) {
+      const checks = [
+        ['client', Boolean(r.client && r.client.trim())],
+        ['role', Boolean(r.role)],
+        ['start_date', Boolean(r.start_date)],
+        ['end_date', r.engagement === 'workshop' ? true : Boolean(r.end_date)],
+        ['region', Boolean(r.region)],
+        ['work_mode', Boolean(r.work_mode)],
+      ];
+      const filled = checks.filter(([, ok]) => ok).length;
+      return { filled, total: checks.length, ready: filled === checks.length, missing: checks.filter(([, ok]) => !ok).map(([k]) => k) };
+    }
+
+    function selectAlThread(id) {
+      activeAlThreadId = id;
+      renderPage();
+    }
+
+    function createNewAlThread() {
+      const id = 'new_' + (newThreadSeq++);
+      AL_THREADS[id] = {
+        id,
+        title: 'Nouveau besoin #' + (newThreadSeq - 1),
+        subtitle: 'Vide · 0/6 champs',
+        badge: 'NOUVEAU',
+        activeRoleIdx: 0,
+        dirty: false,
+        snapshot: null,
+        lastAiFields: [],
+        manualFields: [],
+        pendingPlan: null,
+        quickPrompts: [
+          "J'ai besoin d'un Sales en urgence pour Engie, workshop 2h jeudi en EMEA remote",
+          'Il me faut un Full Stack Engineer pour Total à Paris sur site du 1er fév au 31 mars'
+        ],
+        messages: [
+          { from: 'a', meta: 'Mistral Staffing AI · Prêt', text: "Salut ! Décris-moi ton besoin (client, profil, dates, lieu, % FTE) — je remplis le formulaire à droite en direct pour que tu puisses tout vérifier." }
+        ],
+        roles: [
+          {
+            client: '', role: '', engagement: 'delivery',
+            start_date: '', end_date: '', workshop_hours: 2,
+            headcount: 1, fte: 1.0, region: '', work_mode: '', city: '', skills: []
+          }
+        ]
+      };
+      activeAlThreadId = id;
+      if (currentAccount !== 'al') { switchAccount('al', 'threads'); return; }
+      currentPage = 'threads';
+      renderSidebar();
+      renderPage();
+      setTimeout(() => { const i = document.getElementById('alInp'); if (i) i.focus(); }, 60);
+    }
+
+    function selectAlRole(idx) {
+      const t = AL_THREADS[activeAlThreadId];
+      t.activeRoleIdx = idx;
+      renderPage();
+    }
+
+    function addManualRole() {
+      const t = AL_THREADS[activeAlThreadId];
+      const base = t.roles[0] || {};
+      t.roles.push({
+        client: base.client || '', role: 'Applied AI Engineer', engagement: 'delivery',
+        start_date: base.start_date || '', end_date: base.end_date || '', workshop_hours: 2,
+        headcount: 1, fte: 1.0, region: base.region || '', work_mode: base.work_mode || '', city: base.city || '',
+        skills: ['rag', 'python']
+      });
+      t.activeRoleIdx = t.roles.length - 1;
+      t.dirty = true;
+      t.manualFields = ['role'];
+      renderPage();
+      showToast('Poste #' + t.roles.length + ' ajouté au formulaire');
+    }
+
+    function markAlManualEdit(field, value) {
+      const t = AL_THREADS[activeAlThreadId];
+      if (!t.dirty) t.snapshot = JSON.parse(JSON.stringify(t.roles));
+      const r = t.roles[t.activeRoleIdx];
+      r[field] = value;
+      t.dirty = true;
+      if (!t.manualFields.includes(field)) t.manualFields.push(field);
+      t.lastAiFields = t.lastAiFields.filter(f => f !== field);
+      if (field === 'client' && value.trim()) t.title = value.trim();
+      const comp = computeCompleteness(r);
+      t.subtitle = comp.ready ? (t.roles.length + ' poste(s) · Prêt') : (`En cours · ${comp.filled}/${comp.total} champs`);
+      renderPage();
+    }
+
+    function removeAlSkill(skill) {
+      const t = AL_THREADS[activeAlThreadId];
+      if (!t.dirty) t.snapshot = JSON.parse(JSON.stringify(t.roles));
+      const r = t.roles[t.activeRoleIdx];
+      r.skills = r.skills.filter(s => s !== skill);
+      t.dirty = true;
+      if (!t.manualFields.includes('skills')) t.manualFields.push('skills');
+      renderPage();
+    }
+
+    function addAlSkill(skill) {
+      if (!skill) return;
+      const t = AL_THREADS[activeAlThreadId];
+      if (!t.dirty) t.snapshot = JSON.parse(JSON.stringify(t.roles));
+      const r = t.roles[t.activeRoleIdx];
+      if (!r.skills.includes(skill)) r.skills.push(skill);
+      t.dirty = true;
+      if (!t.manualFields.includes('skills')) t.manualFields.push('skills');
+      renderPage();
+    }
+
+    function cancelAlManual() {
+      const t = AL_THREADS[activeAlThreadId];
+      if (t.snapshot) t.roles = t.snapshot;
+      t.dirty = false;
+      t.snapshot = null;
+      t.manualFields = [];
+      renderPage();
+      showToast('Modifications annulées');
+    }
+
+    function saveAlPatch() {
+      const t = AL_THREADS[activeAlThreadId];
+      t.dirty = false;
+      t.snapshot = null;
+      t.manualFields = [];
+      const r = t.roles[t.activeRoleIdx];
+      const comp = computeCompleteness(r);
+      t.messages.push({
+        from: 'sys',
+        text: `✎ PATCH enregistré (${r.client || 'Brouillon'} · ${r.role || 'Poste'} · ${Math.round(r.fte * 100)}% FTE) — ${comp.ready ? 'synchronisé cockpit SM' : 'brouillon sauvegardé'}`
+      });
+      renderPage();
+      showToast('PATCH /api/staffing/requests enregistré !');
+    }
+
+    function renderAlThreadsPage(ws) {
+      const t = AL_THREADS[activeAlThreadId];
+      const r = t.roles[t.activeRoleIdx] || t.roles[0];
+      const comp = computeCompleteness(r);
+      const pct = Math.round((comp.filled / comp.total) * 100);
+
+      const fieldMeta = (key, required = true) => {
+        const isAi = t.lastAiFields.includes(key);
+        const isMan = t.manualFields.includes(key);
+        const isMiss = required && comp.missing.includes(key);
+        const cls = (isMiss ? ' missing' : '') + (isAi ? ' ai-flash' : '');
+        const tag = isAi ? '<span class="ftag ftag-ai">✦ IA</span>'
+          : isMan ? '<span class="ftag ftag-man">✎ Manuel</span>'
+          : isMiss ? '<span class="ftag ftag-miss">Requis</span>' : '';
+        return { cls, tag };
+      };
+
+      const fClient = fieldMeta('client');
+      const fRole = fieldMeta('role');
+      const fStart = fieldMeta('start_date');
+      const fEnd = fieldMeta('end_date', r.engagement !== 'workshop');
+      const fFte = fieldMeta('fte', false);
+      const fHc = fieldMeta('headcount', false);
+      const fReg = fieldMeta('region');
+      const fMode = fieldMeta('work_mode');
+      const fCity = fieldMeta('city', false);
+      const fSkills = fieldMeta('skills', false);
+
+      const threadItems = Object.values(AL_THREADS).map(th => {
+        const act = th.id === activeAlThreadId ? 'active' : '';
+        const c0 = computeCompleteness(th.roles[0]);
+        const bCls = th.pendingPlan ? 'nb-fire' : (c0.ready ? 'nb-soft' : 'nb-fire');
+        return `<button class="thread-btn ${act}" onclick="selectAlThread('${th.id}')">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px">
+            <span style="font-size:13px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${th.title}</span>
+            <span class="nav-badge ${bCls}" style="font-size:9px; padding:1px 6px">${th.roles.length}p</span>
+          </div>
+          <div style="font-size:11px; color:var(--muted); margin-top:2px">${th.subtitle}</div>
+        </button>`;
+      }).join('');
+
+      const msgsHtml = t.messages.map(m => {
+        if (m.from === 'sys') return `<div class="msg-sys">${m.text}</div>`;
+        if (m.from === 'u') return `<div class="msg msg-u">${m.text}</div>`;
+        return `<div class="msg msg-a"><div class="mono" style="font-size:10.5px; color:var(--muted); margin-bottom:4px">${m.meta}</div>${m.text}</div>`;
+      }).join('');
+
+      const quickHtml = (t.quickPrompts && t.quickPrompts.length)
+        ? `<div class="quick-chips">${t.quickPrompts.map(q =>
+            `<button type="button" class="qchip" onclick="sendAlPrompt(${JSON.stringify(q).replace(/"/g, '&quot;')})">✦ ${q}</button>`
+          ).join('')}</div>`
+        : '';
+
+      const roleTabsHtml = `
+        <div class="role-tabs">
+          ${t.roles.map((ro, idx) => `
+            <button type="button" class="rtab ${idx === t.activeRoleIdx ? 'active' : ''} ${t.justAddedRoleIdx === idx ? 'flash-tab' : ''}" onclick="selectAlRole(${idx})">
+              #${idx + 1} ${ro.role || 'Nouveau poste'} <span class="mono" style="opacity:0.75; font-size:10.5px">${Math.round(ro.fte * 100)}%</span>
+            </button>
+          `).join('')}
+          <button type="button" class="rtab" style="border-style:dashed; color:var(--fire)" onclick="addManualRole()">+ Poste</button>
+        </div>`;
+
+      const availableSkills = CANONICAL_SKILLS.filter(s => !r.skills.includes(s));
+
+      ws.innerHTML = `
+        <div class="al-layout">
+          <!-- COL 1: THREADS -->
+          <div class="pane">
+            <div class="pane-h">
+              <strong style="font-size:13px">Mes Threads</strong>
+              <button class="btn btn-sm" style="padding:3px 8px; font-size:11px" onclick="createNewAlThread()">+ Nouveau</button>
+            </div>
+            <div style="padding:8px; overflow-y:auto; flex:1">${threadItems}</div>
+          </div>
+
+          <!-- COL 2: CHAT -->
+          <div class="pane">
+            <div class="pane-h">
+              <div>
+                <strong style="font-size:13.5px">${t.title} — Chat Intake</strong>
+                <div style="font-size:11px; color:var(--muted)">Small 4 Router · Large 4 Extraction/Patch · remplit la fiche en live →</div>
+              </div>
+              <span class="pill ${comp.ready ? 'p-emerald' : 'p-amber'}">${comp.ready ? '✓ Prêt · Ready' : 'Manque ' + comp.missing.length}</span>
+            </div>
+            <div class="chat-msgs" id="alMsgs">${msgsHtml}</div>
+            ${quickHtml}
+            <form style="padding:10px 12px; border-top:1px solid var(--border); display:flex; gap:8px; background:var(--bg)" onsubmit="sendAl(event)">
+              <input id="alInp" class="input" style="flex:1" placeholder="Parle naturellement : client, dates, ville, 50% FTE, ajouter un poste..." />
+              <button class="btn btn-fire" type="submit">Envoyer</button>
+            </form>
+          </div>
+
+          <!-- COL 3: LIVE-FILLING EDITABLE FORM (DOUBLE-CHECK & PATCH) -->
+          <div class="pane">
+            <div class="pane-h" style="background:var(--bg)">
+              <div>
+                <strong style="font-size:13px">Formulaire Live (Double-check)</strong>
+                <div style="font-size:11px; color:var(--muted)">Rempli par l'IA · éditable au clavier (PATCH)</div>
+              </div>
+              <span class="pill ${comp.ready ? 'p-emerald' : 'p-amber'}">${comp.filled}/${comp.total}</span>
+            </div>
+
+            <div class="lf-progress-wrap">
+              <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--muted)">
+                <span>Complétude R3 (requis avant matching)</span>
+                <strong class="mono" style="color:${comp.ready ? 'var(--emerald)' : 'var(--amber)'}">${pct}%</strong>
+              </div>
+              <div class="lf-progress-track">
+                <div class="lf-progress-fill" style="width:${pct}%; background:${comp.ready ? 'var(--emerald)' : 'var(--fire)'}"></div>
+              </div>
+            </div>
+
+            ${roleTabsHtml}
+
+            <div class="lf-body">
+              <div class="lf-field${fClient.cls}">
+                <label><span>Client / Compte</span>${fClient.tag}</label>
+                <input type="text" value="${(r.client || '').replace(/"/g, '&quot;')}" placeholder="Ex: EDF, BNP Paribas, Engie..." onchange="markAlManualEdit('client', this.value)" />
+              </div>
+
+              <div class="lf-field${fRole.cls}">
+                <label><span>Poste / Profil (Taxonomie Jobs)</span>${fRole.tag}</label>
+                <select onchange="markAlManualEdit('role', this.value)">
+                  <option value="">— En attente du profil —</option>
+                  ${CANONICAL_JOBS.map(j => `<option value="${j}" ${r.role === j ? 'selected' : ''}>${j}</option>`).join('')}
+                </select>
+              </div>
+
+              <div class="lf-field">
+                <label><span>Mode d'engagement</span>${t.lastAiFields.includes('engagement') ? '<span class="ftag ftag-ai">✦ IA</span>' : ''}</label>
+                <div class="lf-seg">
+                  <button type="button" class="${r.engagement === 'delivery' ? 'active' : ''}" onclick="markAlManualEdit('engagement', 'delivery')">Delivery (Mission)</button>
+                  <button type="button" class="${r.engagement === 'workshop' ? 'active' : ''}" onclick="markAlManualEdit('engagement', 'workshop')">Workshop (Ad-hoc)</button>
+                </div>
+              </div>
+
+              ${r.engagement === 'workshop' ? `
+                <div class="lf-row2">
+                  <div class="lf-field${fStart.cls}">
+                    <label><span>Date du workshop</span>${fStart.tag}</label>
+                    <input type="date" value="${r.start_date || ''}" onchange="markAlManualEdit('start_date', this.value)" />
+                  </div>
+                  <div class="lf-field">
+                    <label><span>Durée (heures)</span></label>
+                    <select onchange="markAlManualEdit('workshop_hours', Number(this.value))">
+                      ${[1, 2, 3, 4].map(h => `<option value="${h}" ${r.workshop_hours === h ? 'selected' : ''}>${h}h ad-hoc</option>`).join('')}
+                    </select>
+                  </div>
+                </div>
+              ` : `
+                <div class="lf-row2">
+                  <div class="lf-field${fStart.cls}">
+                    <label><span>Date début</span>${fStart.tag}</label>
+                    <input type="date" value="${r.start_date || ''}" onchange="markAlManualEdit('start_date', this.value)" />
+                  </div>
+                  <div class="lf-field${fEnd.cls}">
+                    <label><span>Date fin</span>${fEnd.tag}</label>
+                    <input type="date" value="${r.end_date || ''}" onchange="markAlManualEdit('end_date', this.value)" />
+                  </div>
+                </div>
+              `}
+
+              <div class="lf-row2">
+                <div class="lf-field${fHc.cls}">
+                  <label><span>Headcount</span>${fHc.tag}</label>
+                  <input type="number" min="1" max="10" value="${r.headcount}" onchange="markAlManualEdit('headcount', Math.max(1, Number(this.value)))" />
+                </div>
+                <div class="lf-field${fFte.cls}">
+                  <label><span>Charge FTE / poste</span>${fFte.tag}</label>
+                  <select onchange="markAlManualEdit('fte', Number(this.value))">
+                    ${[[0.25,'25% FTE'],[0.5,'50% FTE (Part-time)'],[0.75,'75% FTE'],[0.8,'80% FTE'],[1.0,'100% FTE (Full-time)']].map(([v,lbl]) =>
+                      `<option value="${v}" ${Math.abs(r.fte - v) < 0.01 ? 'selected' : ''}>${lbl}</option>`
+                    ).join('')}
+                  </select>
+                </div>
+              </div>
+
+              <div class="lf-row2">
+                <div class="lf-field${fReg.cls}">
+                  <label><span>Région</span>${fReg.tag}</label>
+                  <select onchange="markAlManualEdit('region', this.value)">
+                    <option value="">— En attente —</option>
+                    ${['EMEA','NA','APAC','LATAM','GLOBAL'].map(rg => `<option value="${rg}" ${r.region === rg ? 'selected' : ''}>${rg}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="lf-field${fMode.cls}">
+                  <label><span>Mode de travail</span>${fMode.tag}</label>
+                  <select onchange="markAlManualEdit('work_mode', this.value)">
+                    <option value="">— En attente —</option>
+                    <option value="remote_ok" ${r.work_mode === 'remote_ok' ? 'selected' : ''}>Remote OK</option>
+                    <option value="hybrid" ${r.work_mode === 'hybrid' ? 'selected' : ''}>Hybride</option>
+                    <option value="hard_onsite" ${r.work_mode === 'hard_onsite' ? 'selected' : ''}>Sur site (Hard)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="lf-field${fCity.cls}">
+                <label><span>Ville (si hybride / sur site)</span>${fCity.tag}</label>
+                <input type="text" value="${(r.city || '').replace(/"/g, '&quot;')}" placeholder="Ex: Paris, Londres, Berlin..." onchange="markAlManualEdit('city', this.value)" />
+              </div>
+
+              <div class="lf-field${fSkills.cls}">
+                <label><span>Skills canoniques (${r.skills.length})</span>${fSkills.tag}</label>
+                <div class="lf-skills-wrap">
+                  ${r.skills.map(sk => `<span class="lf-skill">${sk}<button type="button" onclick="removeAlSkill('${sk}')" title="Retirer">×</button></span>`).join('')}
+                  <select class="lf-skill-add" onchange="addAlSkill(this.value); this.value=''">
+                    <option value="">+ Skill</option>
+                    ${availableSkills.map(s => `<option value="${s}">${s}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+
+              ${t.pendingPlan ? `
+                <div class="plan-box rec" style="margin:2px 0 0">
+                  <div style="font-size:10px; font-weight:700; color:var(--fire)">PLAN PROPOSÉ PAR SARAH VANCE</div>
+                  <div style="font-size:12.5px; font-weight:600; margin:2px 0 8px">${t.pendingPlan}</div>
+                  <div style="display:flex; gap:6px">
+                    <button type="button" class="btn btn-fire btn-sm" onclick="showToast('Plan B1 approuvé !')">✓ Approuver</button>
+                    <button type="button" class="btn btn-sm" onclick="navigate('approvals')">Voir détails</button>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="lf-footer ${t.dirty ? 'dirty' : ''}">
+              ${t.dirty ? `
+                <span style="font-size:11.5px; font-weight:600; color:#B83606">Modifications manuelles</span>
+                <div style="display:flex; gap:6px">
+                  <button type="button" class="btn btn-sm" onclick="cancelAlManual()">Annuler</button>
+                  <button type="button" class="btn btn-fire btn-sm" onclick="saveAlPatch()">Enregistrer PATCH</button>
+                </div>
+              ` : `
+                <span style="font-size:11.5px; color:${comp.ready ? 'var(--emerald)' : 'var(--muted)'}; font-weight:500">
+                  ${comp.ready ? '● Synchronisé cockpit Staffing Manager' : '○ Complète via chat ou formulaire'}
+                </span>
+                ${comp.ready ? `<button type="button" class="btn btn-sm" onclick="switchAccount('sm', 'triage')">Voir côté SM →</button>` : ''}
+              `}
+            </div>
+          </div>
+        </div>`;
+
+      const box = document.getElementById('alMsgs');
+      if (box) box.scrollTop = box.scrollHeight;
+      t.justAddedRoleIdx = null;
+    }
+
+    function sendAlPrompt(text) {
+      const inp = document.getElementById('alInp');
+      if (inp) inp.value = text;
+      sendAl(new Event('submit'));
+    }
+
+    function sendAl(e) {
+      if (e && e.preventDefault) e.preventDefault();
+      const inp = document.getElementById('alInp');
+      const txt = inp ? inp.value.trim() : '';
+      if (!txt) return;
+      const t = AL_THREADS[activeAlThreadId];
+      t.messages.push({ from: 'u', text: txt.replace(/</g, '&lt;') });
+      t.quickPrompts = (t.quickPrompts || []).filter(q => q !== txt);
+      if (inp) inp.value = '';
+      renderPage();
+
+      setTimeout(() => {
+        const low = txt.toLowerCase();
+        const changed = [];
+        let targetIdx = t.activeRoleIdx;
+
+        // Detect adding a second role in parallel
+        if (low.includes('ajoute') && (low.includes('applied ai') || low.includes('data') || low.includes('full stack') || low.includes('sales') || low.includes('parallèle') || low.includes('aussi un'))) {
+          const base = t.roles[0];
+          let newRole = 'Applied AI Engineer';
+          let newSkills = ['rag', 'agentic_workflows', 'python'];
+          if (low.includes('data viz') || low.includes('data analyst')) { newRole = 'Data Analyst'; newSkills = ['data_visualization', 'sql_analytics', 'python']; }
+          else if (low.includes('data engineer')) { newRole = 'Data Engineer'; newSkills = ['data_pipelines', 'sql_analytics', 'python']; }
+          else if (low.includes('full stack')) { newRole = 'Full Stack Engineer'; newSkills = ['react', 'fastapi', 'python']; }
+          const fteVal = low.includes('50%') || low.includes('part') ? 0.5 : (low.includes('80%') ? 0.8 : 1.0);
+          t.roles.push({
+            client: base.client, role: newRole, engagement: base.engagement,
+            start_date: base.start_date, end_date: base.end_date, workshop_hours: 2,
+            headcount: 1, fte: fteVal, region: base.region, work_mode: base.work_mode, city: base.city,
+            skills: newSkills
+          });
+          targetIdx = t.roles.length - 1;
+          t.activeRoleIdx = targetIdx;
+          t.justAddedRoleIdx = targetIdx;
+          changed.push('role', 'fte', 'skills');
+        } else {
+          // If mentioning "data engineer" on multi-role thread, target that role!
+          if (low.includes('data engineer')) {
+            const idx = t.roles.findIndex(ro => ro.role === 'Data Engineer');
+            if (idx >= 0) { targetIdx = idx; t.activeRoleIdx = idx; }
+          }
+          const r = t.roles[targetIdx];
+
+          // Client detection
+          [['edf', 'EDF'], ['engie', 'Engie'], ['bnp', 'BNP Paribas'], ['total', 'TotalEnergies'], ['airbus', 'Airbus'], ['lvmh', 'LVMH']].forEach(([k, v]) => {
+            if (low.includes(k) && r.client !== v) { r.client = v; t.title = v; changed.push('client'); }
+          });
+
+          // Role detection
+          [['applied ai', 'Applied AI Engineer', ['rag', 'agentic_workflows', 'python']],
+           ['data analyst', 'Data Analyst', ['sql_analytics', 'data_pipelines', 'python']],
+           ['data engineer', 'Data Engineer', ['data_pipelines', 'sql_analytics', 'python']],
+           ['full stack', 'Full Stack Engineer', ['react', 'fastapi', 'python']],
+           ['sales', 'Sales / Presales', ['sales_presales', 'executive_workshops']],
+           ['architect', 'Solutions Architect', ['rag', 'vllm_serving']]
+          ].forEach(([k, v, sks]) => {
+            if (low.includes(k) && r.role !== v) {
+              r.role = v; changed.push('role');
+              sks.forEach(s => { if (!r.skills.includes(s)) r.skills.push(s); });
+              changed.push('skills');
+            }
+          });
+
+          // Skills add
+          if (low.includes('data_visualization') || low.includes('data viz')) {
+            if (!r.skills.includes('data_visualization')) { r.skills.push('data_visualization'); changed.push('skills'); }
+          }
+          if (low.includes('rag') && !r.skills.includes('rag')) { r.skills.push('rag'); changed.push('skills'); }
+
+          // Engagement mode
+          if (low.includes('workshop') || low.includes('2h') || low.includes('call')) {
+            r.engagement = 'workshop';
+            if (!r.start_date) { r.start_date = '2026-12-17'; changed.push('start_date'); }
+            changed.push('engagement');
+          }
+
+          // Dates
+          if (low.includes('1er janv') || low.includes('janv')) {
+            r.start_date = low.includes('18 janv') ? '2027-01-18' : '2027-01-01';
+            changed.push('start_date');
+            if (low.includes('30 avril') || !r.end_date) { r.end_date = '2027-04-30'; changed.push('end_date'); }
+          } else if (low.includes('1er fév') || low.includes('fév')) {
+            r.start_date = '2027-02-01'; r.end_date = '2027-03-31'; changed.push('start_date', 'end_date');
+          } else if (low.includes('16 mars')) {
+            r.start_date = '2026-03-16'; r.end_date = '2026-05-15'; changed.push('start_date', 'end_date');
+          }
+
+          // FTE
+          if (low.includes('50%') || low.includes('part-time') || low.includes('mi-temps')) { r.fte = 0.5; changed.push('fte'); }
+          else if (low.includes('80%')) { r.fte = 0.8; changed.push('fte'); }
+          else if (low.includes('75%')) { r.fte = 0.75; changed.push('fte'); }
+          else if (low.includes('100%') || low.includes('full-time') || low.includes('full time')) { r.fte = 1.0; changed.push('fte'); }
+
+          // City + Region
+          [['londres', 'London', 'EMEA'], ['london', 'London', 'EMEA'], ['paris', 'Paris', 'EMEA'], ['berlin', 'Berlin', 'EMEA'], ['tokyo', 'Tokyo', 'APAC'], ['new york', 'New York', 'NA']].forEach(([k, city, reg]) => {
+            if (low.includes(k)) { r.city = city; r.region = reg; changed.push('city', 'region'); }
+          });
+          if (low.includes('emea')) { r.region = 'EMEA'; changed.push('region'); }
+          if (low.includes('apac')) { r.region = 'APAC'; changed.push('region'); }
+          if (low.includes('global') || low.includes('monde entier')) { r.region = 'GLOBAL'; changed.push('region'); }
+
+          // Work mode
+          if (low.includes('hybride') || low.includes('hybrid')) { r.work_mode = 'hybrid'; changed.push('work_mode'); }
+          else if (low.includes('sur site') || low.includes('on-site') || low.includes('onsite')) { r.work_mode = 'hard_onsite'; changed.push('work_mode'); }
+          else if (low.includes('remote') || low.includes('télétravail')) { r.work_mode = 'remote_ok'; changed.push('work_mode'); }
+        }
+
+        const rNow = t.roles[t.activeRoleIdx];
+        const comp = computeCompleteness(rNow);
+        t.lastAiFields = [...new Set(changed)];
+        t.manualFields = t.manualFields.filter(f => !t.lastAiFields.includes(f));
+        t.dirty = false;
+        t.subtitle = comp.ready ? `${t.roles.length} poste(s) · Prêt` : `En cours · ${comp.filled}/${comp.total} champs`;
+
+        const updatedSummary = t.lastAiFields.length
+          ? `Formulaire mis à jour en direct (<strong>${t.lastAiFields.join(', ')}</strong>). `
+          : 'Bien reçu ! ';
+        const statusMsg = comp.ready
+          ? `La fiche <strong>${rNow.client} · ${rNow.role}</strong> est <strong>100 % prête</strong> et poussée dans le cockpit Staffing Manager. Tu peux toujours ajuster un champ à droite si besoin !`
+          : `Il ne manque plus que <strong>${comp.missing.join(', ')}</strong> (surlignés en ambre à droite).`;
+
+        t.messages.push({
+          from: 'a',
+          meta: 'Mistral Staffing AI · T1b Patch (Large 4)',
+          text: updatedSummary + statusMsg
+        });
+        renderPage();
+      }, 320);
+    }
+
+    function askT5(preset) {
+      const inp = document.getElementById('t5Inp');
+      const q = preset || inp.value.trim();
+      if (!q) return;
+      const out = document.getElementById('t5Out');
+      if (q.toLowerCase().includes('flicage') || q.toLowerCase().includes('classe')) {
+        out.innerHTML = `<div class="mono" style="font-size:10.5px; color:var(--rose); margin-bottom:6px">Policy Flag : anti_flicage_r9 · 0 outil exécuté</div><strong>Refus Gouvernance R9 :</strong> Le classement individuel des Staffing Managers est désactivé. Seules les moyennes systémiques par étape et par région sont suivies (latence globale : 4.2h).`;
+      } else {
+        out.innerHTML = `<div class="mono" style="font-size:10.5px; color:var(--muted); margin-bottom:6px">Outils SQL : get_contract_staffing_kpis() · get_unfilled_demand()</div><strong>Réponse T5 :</strong> Pour « ${q.replace(/</g,'&lt;')} » — EMEA tourne à <strong>74.2 %</strong> (ACV/FTE : $612k) et la principale tension reste APAC Tokyo (2.0 FTE, $480k).`;
+      }
+      if (inp) inp.value = '';
+    }
+
+    const DRAWER_INFO = {
+      custx: ['Customer X — Time Series Forecasting', 'PLAN B REQUIS', '2x @ 100% FTE · 2026-03-01 → 2026-04-30 · EMEA Remote · $360k'],
+      engie: ['Engie — RAG & Agentic Platform', 'DÉCLIN OLIVER', '1x @ 100% FTE · 2027-02-01 → 2027-03-31 · Paris On-site'],
+      bnp: ['BNP Paribas — Data Analytics', 'PROPOSÉ · 50% FTE', '1x @ 50% FTE · 2027-01-01 → 2027-04-30 · Berlin Hybrid'],
+      relayair: ['RelayAir — Mid-Flight Cutover Slot #2', 'PARTIAL R7', 'Slot 2 · 2026-04-06 → 2026-04-30 · Alice préservée']
+    };
+    function openDrawer(k) {
+      const [t, st, meta] = DRAWER_INFO[k] || DRAWER_INFO.custx;
+      document.getElementById('dTitle').textContent = t;
+      document.getElementById('dStatus').textContent = st;
+      document.getElementById('dMeta').textContent = meta;
+      document.getElementById('backdrop').classList.add('open');
+      document.getElementById('drawer').classList.add('open');
+    }
+    function closeDrawer() {
+      document.getElementById('backdrop').classList.remove('open');
+      document.getElementById('drawer').classList.remove('open');
+    }
+    function setDrawerTab(tab, btn) {
+      document.querySelectorAll('.dtab').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      ['plans', 'patch', 't2', 'briefs'].forEach(id => {
+        document.getElementById('dt-' + id).style.display = id === tab ? 'block' : 'none';
+      });
+    }
+
+    function toggleAccMenu() {
+      document.getElementById('accMenu').classList.toggle('open');
+      document.getElementById('accBtn').classList.toggle('open');
+    }
+    function closeAccMenu() {
+      document.getElementById('accMenu').classList.remove('open');
+      document.getElementById('accBtn').classList.remove('open');
+    }
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.top-right')) closeAccMenu();
+    });
+
+    function toggleCmd(open) {
+      const bg = document.getElementById('cmdBg');
+      bg.classList.toggle('open', open);
+      if (open) { const i = document.getElementById('cmdInput'); i.value = ''; filterCmd(''); i.focus(); }
+    }
+    function filterCmd(q) {
+      const n = q.toLowerCase();
+      document.querySelectorAll('.cmd-row').forEach(r => r.style.display = r.textContent.toLowerCase().includes(n) ? 'flex' : 'none');
+    }
+    document.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); toggleCmd(true); }
+      if (e.key === 'Escape') { toggleCmd(false); closeDrawer(); closeAccMenu(); }
+    });
+
+    let tmr;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg; el.classList.add('show');
+      clearTimeout(tmr);
+      tmr = setTimeout(() => el.classList.remove('show'), 2500);
+    }
+
+    // Boot default persona: Staffing Manager
+    updateTopAccount();
+    renderSidebar();
+    renderPage();
+  </script>
+</body>
+</html>

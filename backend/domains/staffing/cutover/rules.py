@@ -29,6 +29,9 @@ from backend.core.utils import (
     parse_bool_str as _parse_bool_str,
 )
 from backend.core.utils import (
+    parse_csv_slugs as _parse_csv_slugs,
+)
+from backend.core.utils import (
     parse_float_str as _parse_float_str,
 )
 from backend.core.utils import (
@@ -37,7 +40,7 @@ from backend.core.utils import (
 from backend.core.utils import (
     parse_iso_date as _parse_iso_date,
 )
-from backend.domains.staffing.schemas import (
+from backend.domains.staffing.cutover.schemas import (
     EvaluatedChangeAction,
     EvaluatedChangeOfPlanResult,
     LLMChangeOfPlanExtraction,
@@ -160,6 +163,8 @@ def _build_change_clarification(
         "new_fte": "valid FTE percentage (<= 100%)",
         "new_workshop_datetime_iso": "new workshop date and time",
         "target_req_id": "which phase/request is affected",
+        "skills": "which skills or role profile to add, remove, or replace",
+        "new_contract_value_usd": "valid non-negative contract value",
     }
     readable = _dedupe_preserve([labels.get(m, m) for m in missing_fields])
     if readable:
@@ -275,7 +280,21 @@ def evaluate_change_of_plan(
             new_region = _infer_region_from_city(new_city) if new_city else None
         new_contract_value = _parse_float_str(first("new_contract_value_usd"))
         new_exclusive = _parse_bool_str(first("new_exclusive_focus"))
-        added_skills = [v for v in params.get("added_skill", []) if v]
+        added_skills = _dedupe_preserve([s for v in params.get("added_skill", []) if v for s in _parse_csv_slugs(v)])
+        removed_skills = _dedupe_preserve([s for v in params.get("removed_skill", []) if v for s in _parse_csv_slugs(v)])
+        replaced_skills = _dedupe_preserve([s for v in params.get("replaced_skill", []) if v for s in _parse_csv_slugs(v)])
+        raw_job = first("replaced_job_slug")
+        replaced_job_slug = raw_job.strip().lower().replace("-", "_").replace(" ", "_") if raw_job else None
+        raw_mark_unavail = _parse_bool_str(first("mark_specialist_unavailable"))
+        if raw_mark_unavail is not None:
+            mark_specialist_unavailable = raw_mark_unavail
+        else:
+            reason_low = (act.reason_summary or "").lower()
+            is_client_fit = any(
+                k in reason_low
+                for k in ("fit", "clicking", "chemistry", "prefer", "client request", "swap out", "not a match")
+            ) and not any(k in reason_low for k in ("pto", "sick", "leave", "unavail", "out", "vacation", "ill"))
+            mark_specialist_unavailable = not is_client_fit
         raw_kind = first("new_kind")
         new_kind = raw_kind if raw_kind in ("delivery", "workshop", "scoping") else None
         new_adhoc_hours = _parse_float_str(first("new_adhoc_hours"))
@@ -371,6 +390,10 @@ def evaluate_change_of_plan(
                 flags.append("contradictory_dates")
                 act_missing.append("new_end_date")
                 new_end_str = None
+            elif act.action_type == "shorten_end_date" and ne_dt < reference_date - dt.timedelta(days=1):
+                warnings.append("past_effective_date_clamped_to_today")
+                clamped_end = max(req_start, reference_date - dt.timedelta(days=1)) if req_start else (reference_date - dt.timedelta(days=1))
+                new_end_str = clamped_end.isoformat()
             if act.action_type == "extend_end_date":
                 requires_replan = True
             if req_id:
@@ -382,8 +405,14 @@ def evaluate_change_of_plan(
             requires_replan = True
             if req_id is None:
                 act_missing.append("target_req_id")
-            if not new_ws_iso or _parse_iso_date(new_ws_iso) is None:
+            ws_dt_ok = bool(new_ws_iso and _parse_iso_date(new_ws_iso) is not None)
+            flex_ok = bool(_parse_iso_date(new_start_str) and _parse_iso_date(new_end_str or new_start_str))
+            if not ws_dt_ok and not flex_ok:
                 act_missing.append("new_workshop_datetime_iso")
+                new_ws_iso = None
+            elif not ws_dt_ok and flex_ok:
+                if not new_end_str:
+                    new_end_str = new_start_str
                 new_ws_iso = None
             if req_id:
                 for a in allocations:
@@ -445,6 +474,12 @@ def evaluate_change_of_plan(
             requires_replan = True
             if req_id is None:
                 act_missing.append("target_req_id")
+            if not (added_skills or removed_skills or replaced_skills or replaced_job_slug):
+                act_missing.append("skills")
+
+        elif act.action_type == "change_contract_value":
+            if new_contract_value is None or new_contract_value < 0:
+                act_missing.append("new_contract_value_usd")
 
         elif act.action_type == "toggle_exclusive_focus" and new_exclusive is None:
             act_missing.append("new_exclusive_focus")
@@ -461,6 +496,9 @@ def evaluate_change_of_plan(
                 if new_adhoc_hours is None or new_adhoc_hours <= 0.0:
                     new_adhoc_hours = 1.0
                 eff_wm = new_work_mode or (req_obj.get("work_mode") if req_obj else None)
+                eff_city = new_city or (req_obj.get("city") if req_obj else None)
+                if eff_wm in ("hard_onsite", "hybrid") and not eff_city:
+                    act_missing.append("city")
                 if new_fte is None:
                     new_fte = 0.5 if eff_wm == "hard_onsite" else 0.0
                 elif new_fte < 0.0 or new_fte > 1.0:
@@ -471,8 +509,13 @@ def evaluate_change_of_plan(
                 if new_ws_iso and _parse_iso_date(new_ws_iso) is None:
                     act_missing.append("new_workshop_datetime_iso")
                     new_ws_iso = None
-                elif not new_ws_iso and not (_parse_iso_date(new_start_str) and _parse_iso_date(new_end_str)):
-                    act_missing.append("new_workshop_datetime_iso")
+                elif not new_ws_iso:
+                    ns_ws = _parse_iso_date(new_start_str)
+                    ne_ws = _parse_iso_date(new_end_str)
+                    if ns_ws is not None and ne_ws is None:
+                        new_end_str = ns_ws.isoformat()
+                    elif ns_ws is None:
+                        act_missing.append("new_workshop_datetime_iso")
                 elif new_ws_iso and not new_start_str:
                     ws_d = _parse_iso_date(new_ws_iso)
                     if ws_d:
@@ -482,6 +525,10 @@ def evaluate_change_of_plan(
                 if new_commercial_scope is None:
                     new_commercial_scope = "pre_sales" if new_kind == "scoping" else "customer_contract"
                 new_adhoc_hours = 0.0
+                eff_wm = new_work_mode or (req_obj.get("work_mode") if req_obj else None)
+                eff_city = new_city or (req_obj.get("city") if req_obj else None)
+                if eff_wm in ("hard_onsite", "hybrid") and not eff_city:
+                    act_missing.append("city")
                 if new_fte is None:
                     new_fte = 0.25 if new_kind == "scoping" else 1.0
                 elif new_fte <= 0.0 or new_fte > 1.0:
@@ -525,6 +572,10 @@ def evaluate_change_of_plan(
                 new_contract_value_usd=new_contract_value,
                 new_exclusive_focus=new_exclusive,
                 added_skills=added_skills,
+                removed_skills=removed_skills,
+                replaced_skills=replaced_skills,
+                replaced_job_slug=replaced_job_slug,
+                mark_specialist_unavailable=mark_specialist_unavailable,
                 new_kind=new_kind,  # type: ignore[arg-type]
                 new_adhoc_hours=new_adhoc_hours,
                 new_commercial_scope=new_commercial_scope,  # type: ignore[arg-type]

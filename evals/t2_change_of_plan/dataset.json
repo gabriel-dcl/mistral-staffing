@@ -1386,5 +1386,168 @@
       "added_skills_must_include": ["fine_tuning"],
       "requires_replan": true
     }
+  },
+  {
+    "id": "t2_34_sncf_pivot_data_analyst_to_fde_3h_workshop_fr",
+    "tier": "1_pre_kickoff",
+    "description": "Gabriel's exact live SNCF pivot: confirmed Data Analyst delivery -> total pivot to 3h FDE AI workshop -> must emit convert_request_kind + replaced_job_slug='fde' + 3.0h!",
+    "dimensions": {
+      "change_category": "convert_request_kind",
+      "timing": "pre_kickoff",
+      "complexity": "role_and_kind_pivot",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-12-16",
+    "active_plan": {
+      "project_id": "PRJ-SNCF",
+      "customer_name": "SNCF",
+      "contract_value_usd": null,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "delivery", "commercial_scope": "customer_contract", "headcount_needed": 1, "fte_per_slot": 0.5, "start_date": "2026-12-18", "end_date": "2027-01-15", "region": "EMEA", "work_mode": "remote_ok", "primary_skill_slugs": ["sql_analytics", "data_pipelines", "econometrics", "time_series"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Bruno Rossi", "start_date": "2026-12-18", "end_date": "2027-01-15", "allocated_fte": 0.5, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "Ok, changement total de plan, on veut un FDE pour un workshop AI de 3H pour le vendredi 18",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types_must_include": ["convert_request_kind"],
+      "new_kind": "workshop",
+      "new_adhoc_hours": 3.0,
+      "replaced_job_slug": "fde",
+      "requires_replan": true
+    }
+  },
+  {
+    "id": "t2_35_role_pivot_replace_skills_applied_ai_fr",
+    "tier": "1_pre_kickoff",
+    "description": "Full skill/role replacement on confirmed delivery without changing kind (Data Analyst -> Applied AI with RAG + OCR).",
+    "dimensions": {
+      "change_category": "change_skills",
+      "timing": "pre_kickoff",
+      "complexity": "role_pivot",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-03-01",
+    "active_plan": {
+      "project_id": "PRJ-AXA",
+      "customer_name": "AXA",
+      "contract_value_usd": 240000,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "delivery", "commercial_scope": "customer_contract", "headcount_needed": 1, "fte_per_slot": 1.0, "start_date": "2026-03-16", "end_date": "2026-05-15", "region": "EMEA", "work_mode": "remote_ok", "primary_skill_slugs": ["econometrics", "time_series", "sql_analytics"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Bruno Rossi", "start_date": "2026-03-16", "end_date": "2026-05-15", "allocated_fte": 1.0, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "Finalement on laisse tomber l'économétrie et les séries temporelles, remplace le profil par un profil RAG + OCR factures.",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types": ["change_skills"],
+      "replaced_skills_must_include": ["rag", "ocr_document_ai"],
+      "requires_replan": true
+    }
+  },
+  {
+    "id": "t2_36_praise_wrapped_cancellation_fr",
+    "tier": "2_mid_flight_cutover",
+    "description": "Step 1 router trap: warm praise wrapped around a real project cancellation -> must NOT short-circuit as off_topic!",
+    "dimensions": {
+      "change_category": "cancel_project",
+      "timing": "mid_flight",
+      "complexity": "router_trap",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-03-18",
+    "active_plan": {
+      "project_id": "PRJ-ED",
+      "customer_name": "EDF",
+      "contract_value_usd": 200000,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "delivery", "commercial_scope": "customer_contract", "headcount_needed": 1, "fte_per_slot": 1.0, "start_date": "2026-03-01", "end_date": "2026-04-30", "region": "EMEA", "work_mode": "remote_ok", "primary_skill_slugs": ["rag"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Bruno Rossi", "start_date": "2026-03-01", "end_date": "2026-04-30", "allocated_fte": 1.0, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "Merci infiniment à Bruno pour son super boulot cette semaine ! Par contre le client arrête finalement le projet à partir de vendredi 20 mars.",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types_must_include": ["cancel_project"],
+      "cutover_date": "2026-03-20"
+    }
+  },
+  {
+    "id": "t2_37_client_fit_swap_not_unavailable_en",
+    "tier": "2_mid_flight_cutover",
+    "description": "Client-fit swap must set mark_specialist_unavailable=false so outgoing consultant is not globally blocked in time_off.",
+    "dimensions": {
+      "change_category": "replace_specialist",
+      "timing": "mid_flight",
+      "complexity": "client_fit_vs_pto",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-03-11",
+    "active_plan": {
+      "project_id": "PRJ-EB",
+      "customer_name": "EuroBank",
+      "contract_value_usd": 300000,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "delivery", "commercial_scope": "customer_contract", "headcount_needed": 2, "fte_per_slot": 1.0, "start_date": "2026-03-01", "end_date": "2026-04-30", "region": "EMEA", "work_mode": "remote_ok", "primary_skill_slugs": ["rag"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Bruno Rossi", "start_date": "2026-03-01", "end_date": "2026-04-30", "allocated_fte": 1.0, "status": "CONFIRMED", "is_handover": false},
+        {"alloc_id": "ALLOC-2", "req_id": "REQ-1", "slot_index": 2, "person_name": "Elena Vance", "start_date": "2026-03-01", "end_date": "2026-04-30", "allocated_fte": 1.0, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "EuroBank isn't clicking with Bruno on workshops — please swap Bruno out starting Monday March 16, keep Elena. Bruno is totally fine and available for other clients.",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types": ["replace_specialist"],
+      "target_person_name": "Bruno Rossi",
+      "mark_specialist_unavailable": false,
+      "cutover_date": "2026-03-16"
+    }
+  },
+  {
+    "id": "t2_38_reschedule_workshop_extend_duration_3h_fr",
+    "tier": "1_pre_kickoff",
+    "description": "Workshop reschedule combined with duration increase (1h -> 3h) must preserve new_adhoc_hours=3.0.",
+    "dimensions": {
+      "change_category": "reschedule_workshop",
+      "timing": "pre_kickoff",
+      "complexity": "duration_and_time",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-02-20",
+    "active_plan": {
+      "project_id": "PRJ-BL",
+      "customer_name": "Banque Lumière",
+      "contract_value_usd": null,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "workshop", "commercial_scope": "pre_sales", "headcount_needed": 1, "fte_per_slot": 0.0, "adhoc_hours": 1.0, "start_date": "2026-02-24", "end_date": "2026-02-24", "workshop_datetime_iso": "2026-02-24T10:00:00+01:00", "region": "EMEA", "work_mode": "remote_ok", "primary_skill_slugs": ["rag", "executive_workshops"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Alice Martin", "start_date": "2026-02-24", "end_date": "2026-02-24", "allocated_fte": 0.0, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "Décale le workshop de 1h à 3h le vendredi 27 février à 11h.",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types": ["reschedule_workshop"],
+      "new_adhoc_hours": 3.0,
+      "requires_replan": true
+    }
   }
 ]

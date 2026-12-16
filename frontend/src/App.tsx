@@ -1,47 +1,109 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  Users,
-  MessageSquare,
-  Briefcase,
-  BarChart3,
-  CheckCircle2,
-  AlertCircle,
-  RotateCcw,
-  Radio,
-} from "lucide-react";
-import { apiJson, HealthInfo, ProjectQueueItem } from "./api";
-import AccountLeadView from "./components/AccountLeadView";
-import StaffingManagerView from "./components/StaffingManagerView";
-import SpecialistInboxView from "./components/SpecialistInboxView";
-import LeadershipView from "./components/LeadershipView";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "./api/client";
+import { AccountLeadStudio } from "./components/account-lead/AccountLeadStudio";
+import { Sidebar } from "./components/layout/Sidebar";
+import { TopBar } from "./components/layout/TopBar";
+import { LeadershipStudio } from "./components/leadership/LeadershipStudio";
+import { SpecialistStudio } from "./components/specialist/SpecialistStudio";
+import { StaffingManagerStudio } from "./components/staffing-manager/StaffingManagerStudio";
+import type { DrawerTab } from "./components/staffing-manager/RequestDrawer";
+import { extractUrgentItems } from "./state/urgent";
+import { CommandPalette } from "./components/ui/CommandPalette";
+import { Toast, type ToastMessage } from "./components/ui/Toast";
+import { PERSONAS } from "./state/personas";
+import type {
+  AccountRole,
+  DemoScenario,
+  HealthInfo,
+  ProjectQueueItem,
+  TaxonomySkill,
+  ThreadItem,
+} from "./types";
 
-type RoleTab = "account_lead" | "staffing_manager" | "specialist" | "leadership";
-
-const TABS: { id: RoleTab; label: string; subtitle: string; icon: typeof Users }[] = [
-  { id: "account_lead", label: "Account Lead", subtitle: "Thread Simulator, Plans B & Briefs", icon: MessageSquare },
-  { id: "staffing_manager", label: "Staffing Manager", subtitle: "420+ Match, Plans B & Cutovers", icon: Users },
-  { id: "specialist", label: "Specialist (Staffé)", subtitle: "Inbox, .ics & Unavailability", icon: Briefcase },
-  { id: "leadership", label: "Leadership", subtitle: "Live KPIs (R8/R9) & T5 Q&A", icon: BarChart3 },
-];
+function initialAccountFromHash(): AccountRole {
+  const h = window.location.hash.replace("#", "").toLowerCase();
+  if (h === "sm" || h === "al" || h === "staff" || h === "lead") return h;
+  return "al";
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<RoleTab>("account_lead");
-  const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [projects, setProjects] = useState<ProjectQueueItem[]>([]);
-  const [sseConnected, setSseConnected] = useState(false);
-  const [refreshTick, setRefreshTick] = useState(0);
-  const [resetCounter, setResetCounter] = useState(0);
-  const [resetting, setResetting] = useState(false);
-  const [resetError, setResetError] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountRole>(initialAccountFromHash);
+  const [activePage, setActivePage] = useState<string>(() => PERSONAS[initialAccountFromHash()].defaultPage);
+  const [specialistPerson, setSpecialistPerson] = useState<{ id: string; name: string }>({
+    id: "P-ALICE",
+    name: "Alice Martin",
+  });
 
-  const refreshAll = useCallback(() => {
-    apiJson<HealthInfo>("/api/health").then(setHealth).catch(() => setHealth(null));
-    apiJson<{ projects: ProjectQueueItem[] }>("/api/staffing/queue")
-      .then((d) => setProjects(d.projects))
-      .catch(() => {});
-    setRefreshTick((t) => t + 1);
+  const [health, setHealth] = useState<HealthInfo | null>(null);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [projects, setProjects] = useState<ProjectQueueItem[]>([]);
+  const [threads, setThreads] = useState<ThreadItem[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [skillsCatalog, setSkillsCatalog] = useState<TaxonomySkill[]>([]);
+  const [openAlertsCount, setOpenAlertsCount] = useState(0);
+  const [specialistPendingCount, setSpecialistPendingCount] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const [smDrawerTarget, setSmDrawerTarget] = useState<{
+    projectId: string;
+    requestId: string;
+    tab?: DrawerTab;
+  } | null>(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+
+  const showToast = useCallback((text: string, kind: "ok" | "error" = "ok") => {
+    const id = Date.now();
+    setToast({ id, text, kind });
+    setTimeout(() => {
+      setToast((curr) => (curr?.id === id ? null : curr));
+    }, 3200);
   }, []);
 
+  const refreshAll = useCallback(async (): Promise<ProjectQueueItem[]> => {
+    const [hRes, qRes, tRes, dRes, spRes] = await Promise.allSettled([
+      api.getHealth(),
+      api.getQueue({ includeInternalBriefs: account !== "al" }),
+      api.listThreads(),
+      api.getDashboard(),
+      api.getSpecialistInbox(specialistPerson.id),
+    ]);
+
+    if (hRes.status === "fulfilled") setHealth(hRes.value);
+    let latestProjects: ProjectQueueItem[] = [];
+    if (qRes.status === "fulfilled") {
+      latestProjects = qRes.value.projects;
+      setProjects(latestProjects);
+    }
+    if (tRes.status === "fulfilled") {
+      setThreads(tRes.value.threads);
+      setActiveThreadId((curr) => {
+        if (curr && tRes.value.threads.some((t) => t.id === curr)) return curr;
+        return tRes.value.threads[0]?.id ?? null;
+      });
+    }
+    if (dRes.status === "fulfilled") {
+      setOpenAlertsCount(dRes.value.alerts.filter((a) => a.status === "open").length);
+    }
+    if (spRes.status === "fulfilled") {
+      setSpecialistPendingCount(
+        spRes.value.allocations.filter((a) => a.status === "proposed").length
+      );
+    }
+    setRefreshTick((n) => n + 1);
+    return latestProjects;
+  }, [account, specialistPerson.id]);
+
+  // Load canonical skills taxonomy once
+  useEffect(() => {
+    api
+      .getTaxonomySkills()
+      .then((res) => setSkillsCatalog(res.skills))
+      .catch(() => {});
+  }, []);
+
+  // Initial load + SSE live stream
   useEffect(() => {
     refreshAll();
     const es = new EventSource("/api/events/stream");
@@ -51,146 +113,258 @@ export default function App() {
       try {
         const parsed = JSON.parse(ev.data);
         if (parsed.type && parsed.type !== "connected") {
+          const d = parsed.data || {};
+          if (parsed.type === "plan_ready_for_al" && d.customer_name) {
+            showToast(`✅ Équipe OK sur ${d.customer_name} — prêt dans Plans à valider !`);
+          } else if (parsed.type === "plan_confirmed" && d.customer_name) {
+            const team = Array.isArray(d.person_names) ? ` (${d.person_names.join(", ")})` : "";
+            showToast(`🎉 Staffing confirmé : ${d.customer_name}${team} !`);
+          } else if (parsed.type === "briefs_generated") {
+            showToast("✨ Briefs cloisonnés R9 (Client + Mission) prêts !");
+          }
           refreshAll();
         }
       } catch {
-        /* ignore keep-alive */
+        /* ignore keepalive */
       }
     };
     return () => es.close();
-  }, [refreshAll]);
+  }, [refreshAll, showToast]);
 
-  const handleReset = async (scenario: "golden_1b" | "golden_1a" | "golden_2b") => {
-    setResetting(true);
-    setResetError(null);
+  // Global ⌘K / Ctrl+K shortcut
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((o) => !o);
+      }
+      if (e.key === "Escape") {
+        setCmdOpen(false);
+        setSmDrawerTarget(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleSwitchAccount = useCallback((role: AccountRole, page?: string) => {
+    setAccount(role);
+    setActivePage(page || PERSONAS[role].defaultPage);
+    setSmDrawerTarget(null);
+    window.history.replaceState(null, "", `#${role}`);
+  }, []);
+
+  const handleCreateThread = useCallback(async () => {
     try {
-      await apiJson("/api/demo/reset", {
-        method: "POST",
-        body: JSON.stringify({ scenario }),
-      });
-      setResetCounter((c) => c + 1);
-      refreshAll();
-    } catch (e) {
-      setResetError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setResetting(false);
+      const created = await api.createThread();
+      await refreshAll();
+      setActiveThreadId(created.thread_id);
+      setAccount("al");
+      setActivePage("threads");
+      showToast("Nouveau thread intake créé !");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Erreur création thread", "error");
     }
+  }, [refreshAll, showToast]);
+
+  const handleResetDemo = useCallback(
+    async (scenario: DemoScenario) => {
+      setResetting(true);
+      try {
+        await api.resetDemo(scenario);
+        setSmDrawerTarget(null);
+        setActiveThreadId(null);
+        await refreshAll();
+        showToast(`Scénario démo « ${scenario} » réinitialisé (420 profils) !`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : "Erreur reset démo", "error");
+      } finally {
+        setResetting(false);
+      }
+    },
+    [refreshAll, showToast]
+  );
+
+  // Live computed counters for sidebar & top-right account switcher
+  const smUrgentCount = useMemo(() => extractUrgentItems(projects).length, [projects]);
+  const smQueueCount = useMemo(
+    () =>
+      projects
+        .filter((p) => p.commercial_stage !== "cancelled")
+        .flatMap((p) => p.requests)
+        .filter((r) => r.status !== "cancelled").length,
+    [projects]
+  );
+  const alApprovalsCount = useMemo(
+    () =>
+      projects
+        .filter((p) => p.commercial_stage !== "cancelled")
+        .flatMap((p) => p.requests)
+        .filter((r) => r.status !== "cancelled")
+        .flatMap((r) => r.plans || [])
+        .filter((pl) => pl.al_approval_status === "sent_to_al").length,
+    [projects]
+  );
+  const pendingSpecialists = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; count: number; customers: string[] }>();
+    for (const p of projects) {
+      if (p.commercial_stage === "cancelled") continue;
+      for (const r of p.requests) {
+        if (r.status === "cancelled") continue;
+        for (const a of r.allocations || []) {
+          if (a.status === "proposed" && a.staff_approval_status === "pending") {
+            const cur = map.get(a.person_id) ?? {
+              id: a.person_id,
+              name: a.person_name || a.person_id,
+              count: 0,
+              customers: [],
+            };
+            cur.count += 1;
+            if (p.customer_name && !cur.customers.includes(p.customer_name)) {
+              cur.customers.push(p.customer_name);
+            }
+            map.set(a.person_id, cur);
+          }
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }, [projects]);
+  const totalPendingStaffNotifs = useMemo(
+    () => pendingSpecialists.reduce((acc, s) => acc + s.count, 0),
+    [pendingSpecialists]
+  );
+
+  const sidebarBadges = useMemo(
+    () => ({
+      threads: { count: threads.length, urgent: false },
+      approvals: { count: alApprovalsCount, urgent: alApprovalsCount > 0 },
+      triage: { count: smQueueCount, urgent: false },
+      actions: { count: smUrgentCount, urgent: smUrgentCount > 0 },
+      inbox: { count: specialistPendingCount, urgent: specialistPendingCount > 0 },
+      alerts: { count: openAlertsCount, urgent: openAlertsCount > 0 },
+    }),
+    [threads.length, alApprovalsCount, smQueueCount, smUrgentCount, specialistPendingCount, openAlertsCount]
+  );
+
+  const roleBadges: Record<AccountRole, number> = {
+    al: alApprovalsCount,
+    sm: smUrgentCount,
+    staff: totalPendingStaffNotifs,
+    lead: openAlertsCount,
   };
 
-  const smActionCount = projects
-    .filter((p) => !["PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA"].includes(p.id) && p.commercial_stage !== "cancelled")
-    .flatMap((p) => p.requests)
-    .reduce((acc, r) => {
-      let n = 0;
-      if ((r.status === "ready" || r.status === "unfilled") && (r.declined_allocations?.length ?? 0) > 0) n += 1;
-      if (r.status === "partial") n += 1;
-      if (r.status === "ready" && Boolean(r.latest_rejected_plan)) n += 1;
-      if (r.status === "ready" && Boolean(r.collision_superseded_notice)) n += 1;
-      if (Boolean(r.dates_out_of_sync)) n += 1;
-      return acc + n;
-    }, 0);
-
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white px-6 py-3.5">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-lg font-bold tracking-tight text-slate-900">
-              Mistral Staffing <span className="text-orange-600">AI</span>
-            </h1>
-            <p className="text-xs text-slate-500">
-              420 specialists · SQLite/FTS5 deterministic engine · 2-model Mistral fleet (Small 4 + Large 4 r=low)
-            </p>
-          </div>
+    <div className="flex h-screen overflow-hidden bg-[#FAF9F5] text-[#141413]">
+      <Sidebar
+        account={account}
+        activePage={activePage}
+        onNavigate={(pageId) => {
+          setActivePage(pageId);
+          setSmDrawerTarget(null);
+        }}
+        badges={sidebarBadges}
+        sseConnected={sseConnected}
+        health={health}
+        onNewThread={handleCreateThread}
+      />
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
-              {health?.status === "ok" ? (
-                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-              ) : (
-                <AlertCircle className="h-3.5 w-3.5 text-amber-500" />
-              )}
-              {health?.database ? `${health.database.people} profiles` : "API Offline"}
-            </span>
-            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
-              <Radio className={`h-3 w-3 ${sseConnected ? "text-emerald-600" : "text-slate-400"}`} />
-              {sseConnected ? "SSE Live" : "Syncing"}
-            </span>
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <TopBar
+          account={account}
+          activePage={activePage}
+          specialistPerson={specialistPerson}
+          pendingSpecialists={pendingSpecialists}
+          roleBadges={roleBadges}
+          resetting={resetting}
+          onSwitchAccount={handleSwitchAccount}
+          onSelectSpecialist={(person) => {
+            setSpecialistPerson(person);
+            showToast(`Connecté en tant que ${person.name}`);
+          }}
+          onResetDemo={handleResetDemo}
+          onOpenCmd={() => setCmdOpen(true)}
+        />
 
-            {/* Instant 60ms Demo Scenario Reset Switcher */}
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-              <RotateCcw className={`ml-1.5 h-3 w-3 text-slate-500 ${resetting ? "animate-spin" : ""}`} />
-              {(
-                [
-                  ["golden_1b", "1B Plans B"],
-                  ["golden_1a", "1A Nominal"],
-                  ["golden_2b", "2B War-Room"],
-                ] as const
-              ).map(([sc, label]) => (
-                <button
-                  key={sc}
-                  type="button"
-                  disabled={resetting}
-                  onClick={() => handleReset(sc)}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-white hover:text-orange-700"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
+        <div
+          className={`flex-1 overflow-y-auto ${
+            account === "al" && activePage === "threads" ? "p-4" : "px-6 py-5 pb-12"
+          }`}
+        >
+          {account === "al" && (
+            <AccountLeadStudio
+              activePage={activePage}
+              threads={threads}
+              activeThreadId={activeThreadId}
+              onSelectThread={setActiveThreadId}
+              onCreateThread={handleCreateThread}
+              projects={projects}
+              skillsCatalog={skillsCatalog}
+              onRefreshAll={refreshAll}
+              onNavigate={setActivePage}
+              onJumpToSM={(projectId, requestId) => {
+                handleSwitchAccount("sm", "triage");
+                setSmDrawerTarget({ projectId, requestId, tab: "plans" });
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {account === "sm" && (
+            <StaffingManagerStudio
+              activePage={activePage}
+              projects={projects}
+              skillsCatalog={skillsCatalog}
+              selectedTarget={smDrawerTarget}
+              onSelectTarget={setSmDrawerTarget}
+              onImpersonateSpecialist={(person) => {
+                setSpecialistPerson(person);
+                handleSwitchAccount("staff", "inbox");
+                showToast(`Connecté en tant que ${person.name}`);
+              }}
+              onRefreshAll={() => {
+                refreshAll();
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {account === "staff" && (
+            <SpecialistStudio
+              activePage={activePage}
+              personId={specialistPerson.id}
+              refreshTick={refreshTick}
+              onRefreshAll={() => {
+                refreshAll();
+              }}
+              onToast={showToast}
+            />
+          )}
+
+          {account === "lead" && (
+            <LeadershipStudio
+              activePage={activePage}
+              refreshTick={refreshTick}
+              onRefreshAll={() => {
+                refreshAll();
+              }}
+              onToast={showToast}
+            />
+          )}
         </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl px-6 py-5">
-        {resetError && (
-          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
-            Reset failed: {resetError}
-          </div>
-        )}
-        <nav className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition ${
-                  isActive
-                    ? "border-orange-500 bg-orange-50/60 shadow-xs"
-                    : "border-slate-200 bg-white hover:border-slate-300"
-                }`}
-              >
-                <Icon className={`mt-0.5 h-5 w-5 ${isActive ? "text-orange-600" : "text-slate-400"}`} />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900">{tab.label}</span>
-                    {tab.id === "staffing_manager" && smActionCount > 0 && (
-                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                        {smActionCount} {smActionCount === 1 ? "action" : "actions"}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-xs text-slate-500">{tab.subtitle}</div>
-                </div>
-              </button>
-            );
-          })}
-        </nav>
-
-        {activeTab === "account_lead" && (
-          <AccountLeadView projects={projects} onRefresh={refreshAll} refreshTick={refreshTick} resetCounter={resetCounter} />
-        )}
-        {activeTab === "staffing_manager" && (
-          <StaffingManagerView projects={projects} onRefresh={refreshAll} refreshTick={refreshTick} resetCounter={resetCounter} />
-        )}
-        {activeTab === "specialist" && (
-          <SpecialistInboxView onRefresh={refreshAll} refreshTick={refreshTick} resetCounter={resetCounter} />
-        )}
-        {activeTab === "leadership" && <LeadershipView refreshTick={refreshTick} resetCounter={resetCounter} />}
       </main>
+
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        projects={projects}
+        onSwitchAccount={handleSwitchAccount}
+        onOpenRequest={(projectId, requestId) =>
+          setSmDrawerTarget({ projectId, requestId, tab: "plans" })
+        }
+      />
+
+      <Toast toast={toast} />
     </div>
   );
 }

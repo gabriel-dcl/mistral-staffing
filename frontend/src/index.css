@@ -1,1 +1,106 @@
 @import "tailwindcss";
+
+:root {
+  --bg: #FAF9F5;
+  --sidebar: #F3F1EA;
+  --surface: #FFFFFF;
+  --soft: #F6F4EE;
+  --ink: #141413;
+  --ink-2: #383733;
+  --muted: #6C6962;
+  --border: #E6E2D8;
+  --border-strong: #D2CDC0;
+  --fire: #FA500F;
+  --fire-dark: #D93F06;
+  --fire-soft: #FFF1EB;
+  --amber: #D97706;
+  --amber-soft: #FEF3C7;
+  --emerald: #059669;
+  --emerald-soft: #ECFDF5;
+  --rose: #E11D48;
+  --rose-soft: #FFF1F2;
+  --blue: #2563EB;
+  --blue-soft: #EFF6FF;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display {
+  font-family: 'Space Grotesk', 'Inter', sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes aiFieldFlash {
+  0% {
+    background-color: #FFE6DA;
+    border-color: #FA500F;
+    box-shadow: 0 0 0 3px rgba(250, 80, 15, 0.28);
+  }
+  55% {
+    background-color: #FFF5F0;
+    border-color: #FA500F;
+    box-shadow: 0 0 0 2px rgba(250, 80, 15, 0.12);
+  }
+  100% {
+    background-color: #FFFFFF;
+    border-color: #E6E2D8;
+    box-shadow: none;
+  }
+}
+
+.ai-flash {
+  animation: aiFieldFlash 2.1s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes tabPop {
+  0% {
+    background-color: #FA500F;
+    color: #FFFFFF;
+    border-color: #FA500F;
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.tab-flash {
+  animation: tabPop 1.5s ease;
+}
+
+/* Subtle custom scrollbars matching paper theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #D8D3C7;
+  border-radius: 99px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #BDB6A7;
+}

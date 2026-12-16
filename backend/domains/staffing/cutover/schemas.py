@@ -54,6 +54,10 @@ ChangeParamKey = Literal[
     "new_contract_value_usd",
     "new_exclusive_focus",
     "added_skill",
+    "removed_skill",
+    "replaced_skill",
+    "replaced_job_slug",
+    "mark_specialist_unavailable",
     "new_kind",
     "new_adhoc_hours",
     "new_commercial_scope",
@@ -136,6 +140,10 @@ class EvaluatedChangeAction(BaseModel):
     new_contract_value_usd: float | None = None
     new_exclusive_focus: bool | None = None
     added_skills: list[str] = Field(default_factory=list)
+    removed_skills: list[str] = Field(default_factory=list)
+    replaced_skills: list[str] = Field(default_factory=list)
+    replaced_job_slug: str | None = None
+    mark_specialist_unavailable: bool = True
     new_kind: Literal["delivery", "workshop", "scoping"] | None = None
     new_adhoc_hours: float | None = None
     new_commercial_scope: Literal["customer_contract", "pre_sales", "internal"] | None = None

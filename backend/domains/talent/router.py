@@ -14,10 +14,14 @@ from backend.core.db import db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.core.taxonomy import CANONICAL_JOBS, CANONICAL_LANGUAGES
 from backend.domains.briefs.ics import build_google_calendar_url
-from backend.domains.staffing.cutover import evaluate_change_of_plan
-from backend.domains.staffing.cutover_service import apply_cutover_change
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
+    ActionParam,
+    LLMChangeAction,
+    LLMChangeOfPlanExtraction,
+)
+from backend.domains.staffing.cutover.service import apply_cutover_change
 from backend.domains.staffing.read_models import build_active_plan_dict
-from backend.domains.staffing.schemas import ActionParam, LLMChangeAction, LLMChangeOfPlanExtraction
 from backend.domains.talent.capacity import compute_person_window_availability
 
 router = APIRouter(prefix="/api/talent", tags=["talent"])
@@ -135,12 +139,19 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
             end_iso = None if d["workshop_datetime_utc"] else d["end_date"]
             loc = d["city"] or ("Remote" if d["work_mode"] == "remote_ok" else d["region"] or "Remote")
             d["ics_url"] = f"/api/briefs/allocations/{d['id']}/ics"
+            fte_v = float(d["allocated_fte"] or 0.0)
+            hrs_v = float(d["adhoc_hours"] or 1.0)
+            load_txt = (
+                f"Workshop {int(hrs_v) if hrs_v.is_integer() else hrs_v:g}h ad-hoc"
+                if str(d["kind"]) == "workshop" and fte_v <= 0.0
+                else f"{round(fte_v * 100)}% FTE"
+            )
             d["google_calendar_url"] = build_google_calendar_url(
                 title=f"{d['customer_name']} — {d['project_title']} ({d['kind']})",
-                description=f"Role: {d['role_in_slot']} | {int(float(d['allocated_fte']) * 100)}% FTE | Skills: {d['skills_summary']}",
+                description=f"Role: {d['role_in_slot']} | {load_txt} | Skills: {d['skills_summary']}",
                 start_iso=str(start_iso),
                 end_iso=str(end_iso) if end_iso else None,
-                duration_hours=float(d["adhoc_hours"] or 1.0),
+                duration_hours=hrs_v,
                 location=str(loc),
             )
             items.append(d)

@@ -1,10 +1,9 @@
-"""Staffing Plan Lifecycle Service — Propose, AL Approval, Staff Check-in, Withdraw, Confirm, Escalate & Manual Patch.
+"""Staffing Plan Lifecycle Service — Propose, AL Approval, Staff Check-in, Withdraw, Confirm & Escalate.
 
 Enforces:
 - R2/R4/R5/PTO hard capacity invariants on confirmation (zero overbooking above 1.0 FTE)
 - R5 Collision detection & surgical supersession of competing PROPOSED soft-holds
 - Reactive specialist decline loop (auto-supersedes plan & returns request to SM queue)
-- Clean manual PATCH updates for Staffing Manager / Account Lead UI editing
 """
 
 from __future__ import annotations
@@ -15,22 +14,45 @@ import sqlite3
 import uuid
 from typing import Any
 
-from backend.core.db import ensure_skill_id, log_activity
+from backend.adapters.channel import post_thread_message
+from backend.core.db import log_activity
 from backend.core.events import event_bus
 from backend.core.exceptions import ConflictError, DomainValidationError, NotFoundError
-from backend.core.taxonomy import CANONICAL_SKILL_SLUGS
-from backend.core.utils import (
-    infer_region_from_city,
-    normalize_city_name,
-    normalize_slug,
-    parse_iso_date,
-)
 from backend.domains.staffing.plan_b import generate_staffing_plans
 from backend.domains.talent.capacity import (
     compute_person_window_availability,
     iter_working_days,
     parse_date,
 )
+
+
+def _post_al_thread_update(
+    conn: sqlite3.Connection,
+    *,
+    project_id: str,
+    content: str,
+    structured_payload: dict[str, Any] | None = None,
+) -> str | None:
+    """Post an automatic lifecycle update into the project's Account Lead intake thread if one exists."""
+    row = conn.execute(
+        """
+        SELECT id FROM conversation_threads
+        WHERE project_id = ? AND thread_purpose = 'al_intake'
+        ORDER BY created_at DESC LIMIT 1
+        """,
+        (project_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    msg = post_thread_message(
+        conn,
+        thread_id=str(row["id"]),
+        sender_role="assistant",
+        sender_name="Mistral Staffing AI",
+        content=content,
+        structured_payload=structured_payload,
+    )
+    return str(msg["id"])
 
 
 def _supersede_request_active_plans(conn: sqlite3.Connection, request_id: str, now_iso: str) -> None:
@@ -186,10 +208,16 @@ def propose_plan_for_request(
     *,
     request_id: str,
     plan_dict: dict[str, Any],
-    send_to_al: bool = True,
+    send_to_al: bool = False,
     client_brief_draft: str | None = None,
 ) -> dict[str, Any]:
-    """Persist a chosen nominal/Plan B option as PROPOSED soft-holds (R5) + notify Staff & AL."""
+    """Persist a chosen nominal/Plan B option as PROPOSED soft-holds (R5).
+
+    Sequential Staff-First flow by default (`send_to_al=False`):
+    1. Notifies Specialist(s) first while `al_approval_status='draft'`.
+    2. Once all specialists on the plan accept, the plan automatically promotes to `sent_to_al`.
+    3. Pass `send_to_al=True` only when probing AL in parallel (e.g. client date shift).
+    """
     now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     req = conn.execute("SELECT * FROM staffing_requests WHERE id = ?", (request_id,)).fetchone()
     if req is None:
@@ -303,7 +331,16 @@ def propose_plan_for_request(
         actor_role="staffing_manager",
         payload={"request_id": request_id, "strategy": strategy, "collisions": len(collisions_detected)},
     )
-    event_bus.publish("plan_proposed", {"plan_id": plan_id, "request_id": request_id, "collisions": collisions_detected})
+    event_bus.publish(
+        "plan_proposed",
+        {
+            "plan_id": plan_id,
+            "request_id": request_id,
+            "al_approval_status": al_status,
+            "awaiting_staff": not send_to_al,
+            "collisions": collisions_detected,
+        },
+    )
     return {
         "plan_id": plan_id,
         "request_id": request_id,
@@ -349,11 +386,6 @@ def decide_plan_by_account_lead(
             (now_iso, plan_id),
         )
         _restore_request_status_after_proposal_cleared(conn, str(plan["request_id"]), now_iso)
-    elif decision == "approved" and plan["strategy"] == "date_shift":
-        conn.execute(
-            "UPDATE staffing_requests SET start_date = ?, end_date = ?, updated_at = ? WHERE id = ?",
-            (plan["proposed_start_date"], plan["proposed_end_date"], now_iso, plan["request_id"]),
-        )
 
     log_activity(
         conn,
@@ -364,7 +396,34 @@ def decide_plan_by_account_lead(
         payload={"reason": reason},
     )
     event_bus.publish("al_plan_decision", {"plan_id": plan_id, "request_id": plan["request_id"], "decision": decision})
-    return {"plan_id": plan_id, "request_id": str(plan["request_id"]), "al_approval_status": decision, "reason": reason}
+
+    auto_confirmed = False
+    confirmation: dict[str, Any] | None = None
+    auto_confirm_error: str | None = None
+    if decision == "approved":
+        proposed_allocs = conn.execute(
+            "SELECT staff_approval_status FROM allocations WHERE plan_id = ? AND status = 'proposed'",
+            (plan_id,),
+        ).fetchall()
+        all_staff_approved = bool(proposed_allocs) and all(
+            str(a["staff_approval_status"]) == "approved" for a in proposed_allocs
+        )
+        if all_staff_approved:
+            try:
+                confirmation = confirm_plan(conn, plan_id=plan_id, force_staff_approval=False)
+                auto_confirmed = True
+            except ConflictError as exc:
+                auto_confirm_error = str(exc)
+
+    return {
+        "plan_id": plan_id,
+        "request_id": str(plan["request_id"]),
+        "al_approval_status": decision,
+        "reason": reason,
+        "auto_confirmed": auto_confirmed,
+        "confirmation": confirmation,
+        "auto_confirm_error": auto_confirm_error,
+    }
 
 
 def respond_staff_checkin(
@@ -426,6 +485,85 @@ def respond_staff_checkin(
             actor_role="staff",
             payload={"person_id": person_id, "person_name": person_name, "feedback": feedback},
         )
+
+        promoted_to_al = False
+        auto_confirmed = False
+        confirmation: dict[str, Any] | None = None
+        auto_confirm_error: str | None = None
+
+        if plan_id:
+            plan_row = conn.execute(
+                """
+                SELECT sp.id, sp.title, sp.al_approval_status, sr.project_id
+                FROM staffing_plans sp
+                JOIN staffing_requests sr ON sr.id = sp.request_id
+                WHERE sp.id = ?
+                """,
+                (plan_id,),
+            ).fetchone()
+            plan_alloc_rows = conn.execute(
+                """
+                SELECT a.staff_approval_status, p.full_name
+                FROM allocations a JOIN people p ON p.id = a.person_id
+                WHERE a.plan_id = ? AND a.status = 'proposed'
+                ORDER BY a.slot_index ASC, a.start_date ASC
+                """,
+                (plan_id,),
+            ).fetchall()
+            all_staff_approved = bool(plan_alloc_rows) and all(
+                str(r["staff_approval_status"]) == "approved" for r in plan_alloc_rows
+            )
+
+            if plan_row is not None and all_staff_approved:
+                cur_al = str(plan_row["al_approval_status"])
+                team_names = list(dict.fromkeys(str(r["full_name"]) for r in plan_alloc_rows))
+                if cur_al == "draft":
+                    conn.execute(
+                        "UPDATE staffing_plans SET al_approval_status = 'sent_to_al' WHERE id = ?",
+                        (plan_id,),
+                    )
+                    promoted_to_al = True
+                    log_activity(
+                        conn,
+                        entity_type="plan",
+                        entity_id=plan_id,
+                        event_type="PLAN_READY_FOR_AL",
+                        actor_role="system",
+                        payload={"request_id": request_id, "team": team_names},
+                    )
+                    _post_al_thread_update(
+                        conn,
+                        project_id=str(plan_row["project_id"]),
+                        content=(
+                            f"✅ L'équipe pressentie ({', '.join(team_names)}) a confirmé sa disponibilité "
+                            f"pour {customer_name} ! Le plan « {plan_row['title']} » est prêt dans Plans à valider."
+                        ),
+                        structured_payload={
+                            "agent": "lifecycle_event",
+                            "intent": "plan_ready_for_al",
+                            "plan_id": plan_id,
+                            "request_id": request_id,
+                            "person_names": team_names,
+                        },
+                    )
+                    event_bus.publish(
+                        "plan_ready_for_al",
+                        {
+                            "plan_id": plan_id,
+                            "request_id": request_id,
+                            "project_id": str(plan_row["project_id"]),
+                            "customer_name": customer_name,
+                            "plan_title": str(plan_row["title"]),
+                            "person_names": team_names,
+                        },
+                    )
+                elif cur_al == "approved":
+                    try:
+                        confirmation = confirm_plan(conn, plan_id=plan_id, force_staff_approval=False)
+                        auto_confirmed = True
+                    except ConflictError as exc:
+                        auto_confirm_error = str(exc)
+
         event_bus.publish(
             "staff_checkin_updated",
             {
@@ -437,6 +575,8 @@ def respond_staff_checkin(
                 "customer_name": customer_name,
                 "decision": decision,
                 "plan_superseded": False,
+                "promoted_to_al": promoted_to_al,
+                "auto_confirmed": auto_confirmed,
             },
         )
         return {
@@ -448,6 +588,10 @@ def respond_staff_checkin(
             "staff_approval_status": decision,
             "feedback": feedback,
             "plan_superseded": False,
+            "promoted_to_al": promoted_to_al,
+            "auto_confirmed": auto_confirmed,
+            "confirmation": confirmation,
+            "auto_confirm_error": auto_confirm_error,
         }
 
     # --- Reactive Decline Loop (`declined_with_constraint`) ---
@@ -464,7 +608,14 @@ def respond_staff_checkin(
     )
 
     plan_superseded = False
+    was_visible_to_al = False
     if plan_id:
+        prev_plan_row = conn.execute(
+            "SELECT al_approval_status, title FROM staffing_plans WHERE id = ?", (plan_id,)
+        ).fetchone()
+        was_visible_to_al = bool(
+            prev_plan_row and str(prev_plan_row["al_approval_status"]) in ("sent_to_al", "approved")
+        )
         cur = conn.execute(
             """
             UPDATE staffing_plans
@@ -479,6 +630,23 @@ def respond_staff_checkin(
             "UPDATE allocations SET status = 'cancelled', updated_at = ? WHERE plan_id = ? AND status = 'proposed' AND id != ?",
             (now_iso, plan_id, allocation_id),
         )
+        if plan_superseded and was_visible_to_al:
+            req_proj = conn.execute("SELECT project_id FROM staffing_requests WHERE id = ?", (request_id,)).fetchone()
+            if req_proj is not None:
+                _post_al_thread_update(
+                    conn,
+                    project_id=str(req_proj["project_id"]),
+                    content=(
+                        f"ℹ️ Le plan proposé pour {customer_name} a été retiré suite à un changement "
+                        "de disponibilité — le Staffing Manager prépare un nouveau plan de remplacement."
+                    ),
+                    structured_payload={
+                        "agent": "lifecycle_event",
+                        "intent": "plan_retracted",
+                        "plan_id": plan_id,
+                        "request_id": request_id,
+                    },
+                )
 
     restored_status = _restore_request_status_after_proposal_cleared(conn, request_id, now_iso)
     replacement_preview = generate_staffing_plans(conn, request_id)
@@ -602,11 +770,64 @@ def withdraw_plan(
     }
 
 
+def _validate_plan_allocations_capacity(
+    conn: sqlite3.Connection,
+    *,
+    plan_id: str,
+    request_id: str,
+    allocs: list[sqlite3.Row],
+    is_remote_ws: bool,
+) -> None:
+    """Enforce R2/R4/R5/PTO hard limits & intra-plan daily FTE sums before confirming."""
+    intra_plan_daily_fte: dict[tuple[str, dt.date], float] = {}
+    for a in allocs:
+        pid = str(a["person_id"])
+        fte_a = float(a["allocated_fte"] or 0.0)
+        adhoc_a = float(a["adhoc_hours"] or 0.0)
+        p_meta = conn.execute(
+            "SELECT full_name, max_adhoc_hours_per_week FROM people WHERE id = ?", (pid,)
+        ).fetchone()
+        p_name = str(p_meta["full_name"]) if p_meta else pid
+        max_adhoc = float(p_meta["max_adhoc_hours_per_week"] or 4.0) if p_meta else 4.0
+
+        av = compute_person_window_availability(
+            conn, pid, str(a["start_date"]), str(a["end_date"]), exclude_request_id=request_id
+        )
+        if is_remote_ws and fte_a == 0.0:
+            if av.has_exclusive_focus_conflict:
+                raise ConflictError(
+                    f"R2 Exclusive Focus blocked: {p_name} is assigned to a war-room exclusive engagement during {a['start_date']} -> {a['end_date']}."
+                )
+            if av.max_pto_fte >= 1.0 - 1e-6:
+                raise ConflictError(
+                    f"PTO blocked: {p_name} is on full-day time off during {a['start_date']} -> {a['end_date']}."
+                )
+            if av.weekly_adhoc_hours + adhoc_a > max_adhoc + 1e-6:
+                raise ConflictError(
+                    f"R4 Ad-hoc cap blocked: {p_name} would exceed {max_adhoc:.1f}h/week ad-hoc limit."
+                )
+        elif fte_a > 0.0:
+            if av.min_free_fte + 1e-6 < fte_a:
+                raise ConflictError(
+                    f"R5 Overbooking blocked: {p_name} only has {int(av.min_free_fte * 100)}% free FTE "
+                    f"for {a['start_date']} -> {a['end_date']} (requested {int(fte_a * 100)}%)."
+                )
+            for wd in iter_working_days(parse_date(a["start_date"]), parse_date(a["end_date"])):
+                key = (pid, wd)
+                intra_plan_daily_fte[key] = intra_plan_daily_fte.get(key, 0.0) + fte_a
+                if intra_plan_daily_fte[key] > av.min_free_fte + 1e-6:
+                    raise ConflictError(
+                        f"R5 Overbooking blocked: {p_name} has overlapping slots in plan {plan_id} totaling "
+                        f"{int(intra_plan_daily_fte[key] * 100)}% FTE on {wd.isoformat()}."
+                    )
+
+
 def confirm_plan(
     conn: sqlite3.Connection,
     *,
     plan_id: str,
     force_staff_approval: bool = False,
+    reference_date: dt.date | None = None,
 ) -> dict[str, Any]:
     """Confirm a PROPOSED plan into CONFIRMED allocations while enforcing R5 zero-overbooking!"""
     now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
@@ -644,9 +865,23 @@ def confirm_plan(
         (plan_id,),
     ).fetchall()
     if not allocs:
+        already_conf = conn.execute(
+            "SELECT id FROM allocations WHERE plan_id = ? AND status = 'confirmed'",
+            (plan_id,),
+        ).fetchall()
+        if already_conf and str(plan["al_approval_status"]) == "approved" and str(req["status"]) == "confirmed":
+            return {
+                "plan_id": plan_id,
+                "request_id": str(req["id"]),
+                "project_id": str(req["project_id"]),
+                "status": "confirmed",
+                "already_confirmed": True,
+                "confirmed_allocation_ids": [str(a["id"]) for a in already_conf],
+                "released_old_ids": [],
+                "superseded_collisions": [],
+            }
         raise ConflictError("No proposed allocations found for this plan.")
 
-    # Block confirming any specialist who previously declined THIS request on an earlier plan
     plan_person_ids = {str(a["person_id"]) for a in allocs}
     prior_declined = conn.execute(
         """
@@ -662,62 +897,68 @@ def confirm_plan(
             f"Cannot confirm plan {plan_id}: specialist(s) already declined this request ({', '.join(reproposed_declined)})."
         )
 
-    # Full R2 / R4 / R5 / PTO Hard Checks + intra-plan same-person FTE aggregation!
     is_remote_ws = req["kind"] == "workshop" and req["work_mode"] == "remote_ok"
-    intra_plan_daily_fte: dict[tuple[str, dt.date], float] = {}
-    for a in allocs:
-        pid = str(a["person_id"])
-        fte_a = float(a["allocated_fte"] or 0.0)
-        adhoc_a = float(a["adhoc_hours"] or 0.0)
-        p_meta = conn.execute(
-            "SELECT full_name, max_adhoc_hours_per_week FROM people WHERE id = ?", (pid,)
-        ).fetchone()
-        p_name = str(p_meta["full_name"]) if p_meta else pid
-        max_adhoc = float(p_meta["max_adhoc_hours_per_week"] or 4.0) if p_meta else 4.0
+    _validate_plan_allocations_capacity(
+        conn,
+        plan_id=plan_id,
+        request_id=str(req["id"]),
+        allocs=allocs,
+        is_remote_ws=is_remote_ws,
+    )
 
-        av = compute_person_window_availability(
-            conn, pid, str(a["start_date"]), str(a["end_date"]), exclude_request_id=str(req["id"])
-        )
-        if is_remote_ws and fte_a == 0.0:
-            if av.has_exclusive_focus_conflict:
-                raise ConflictError(
-                    f"R2 Exclusive Focus blocked: {p_name} is assigned to a war-room exclusive engagement during {a['start_date']} -> {a['end_date']}."
-                )
-            if av.max_pto_fte >= 1.0 - 1e-6:
-                raise ConflictError(
-                    f"PTO blocked: {p_name} is on full-day time off during {a['start_date']} -> {a['end_date']}."
-                )
-            if av.weekly_adhoc_hours + adhoc_a > max_adhoc + 1e-6:
-                raise ConflictError(
-                    f"R4 Ad-hoc cap blocked: {p_name} would exceed {max_adhoc:.1f}h/week ad-hoc limit."
-                )
-        elif fte_a > 0.0:
-            if av.min_free_fte + 1e-6 < fte_a:
-                raise ConflictError(
-                    f"R5 Overbooking blocked: {p_name} only has {int(av.min_free_fte * 100)}% free FTE "
-                    f"for {a['start_date']} -> {a['end_date']} (requested {int(fte_a * 100)}%)."
-                )
-            for wd in iter_working_days(parse_date(a["start_date"]), parse_date(a["end_date"])):
-                key = (pid, wd)
-                intra_plan_daily_fte[key] = intra_plan_daily_fte.get(key, 0.0) + fte_a
-                if intra_plan_daily_fte[key] > av.min_free_fte + 1e-6:
-                    raise ConflictError(
-                        f"R5 Overbooking blocked: {p_name} has overlapping slots in plan {plan_id} totaling "
-                        f"{int(intra_plan_daily_fte[key] * 100)}% FTE on {wd.isoformat()}."
-                    )
-
-    # Release any older confirmed allocations on the SAME request from a previous plan
+    # Release any older confirmed allocations on the SAME request while strictly preserving R7 past history!
     released_old_ids: list[str] = []
+    new_plan_start = min(parse_date(a["start_date"]) for a in allocs)
+    today_d = reference_date or dt.date.today()
+    day_before_today = (today_d - dt.timedelta(days=1)).isoformat()
+    is_historical_window = reference_date is None and new_plan_start < today_d
     old_conf = conn.execute(
-        "SELECT id FROM allocations WHERE request_id = ? AND status = 'confirmed' AND (plan_id IS NULL OR plan_id != ?)",
+        "SELECT * FROM allocations WHERE request_id = ? AND status = 'confirmed' AND (plan_id IS NULL OR plan_id != ?)",
         (req["id"], plan_id),
     ).fetchall()
     for oc in old_conf:
-        conn.execute(
-            "UPDATE allocations SET status = 'released', updated_at = ? WHERE id = ?",
-            (now_iso, oc["id"]),
-        )
-        released_old_ids.append(str(oc["id"]))
+        oc_s, oc_e = parse_date(oc["start_date"]), parse_date(oc["end_date"])
+        if oc_s < today_d <= oc_e:
+            conn.execute(
+                "UPDATE allocations SET end_date = ?, status = 'completed', updated_at = ? WHERE id = ?",
+                (day_before_today, now_iso, oc["id"]),
+            )
+            rel_id = f"ALLOC-{uuid.uuid4().hex[:6].upper()}"
+            conn.execute(
+                """
+                INSERT INTO allocations (
+                    id, request_id, plan_id, slot_index, person_id, start_date, end_date,
+                    allocated_fte, adhoc_hours, role_in_slot, status, staff_approval_status,
+                    cutover_from_allocation_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'released', ?, ?)
+                """,
+                (
+                    rel_id,
+                    oc["request_id"],
+                    oc["plan_id"],
+                    oc["slot_index"],
+                    oc["person_id"],
+                    today_d.isoformat(),
+                    oc["end_date"],
+                    oc["allocated_fte"],
+                    oc["adhoc_hours"],
+                    oc["role_in_slot"],
+                    oc["staff_approval_status"],
+                    oc["id"],
+                ),
+            )
+            released_old_ids.append(rel_id)
+        elif not is_historical_window and oc_e < today_d:
+            conn.execute(
+                "UPDATE allocations SET status = 'completed', updated_at = ? WHERE id = ?",
+                (now_iso, oc["id"]),
+            )
+        else:
+            conn.execute(
+                "UPDATE allocations SET status = 'released', updated_at = ? WHERE id = ?",
+                (now_iso, oc["id"]),
+            )
+            released_old_ids.append(str(oc["id"]))
 
     winner_proj = conn.execute(
         "SELECT customer_name, exclusive_focus FROM projects WHERE id = ?", (req["project_id"],)
@@ -764,20 +1005,85 @@ def confirm_plan(
         "UPDATE projects SET commercial_stage = CASE WHEN commercial_stage = 'pipeline' THEN 'active' ELSE commercial_stage END, updated_at = ? WHERE id = ?",
         (now_iso, req["project_id"]),
     )
+    proj_bounds = conn.execute(
+        """
+        SELECT MIN(start_date) AS min_s, MAX(end_date) AS max_e
+        FROM staffing_requests
+        WHERE project_id = ? AND status != 'cancelled' AND start_date IS NOT NULL
+        """,
+        (req["project_id"],),
+    ).fetchone()
+    if proj_bounds and proj_bounds["min_s"]:
+        conn.execute(
+            "UPDATE projects SET contract_start_date = ?, contract_end_date = ?, updated_at = ? WHERE id = ?",
+            (proj_bounds["min_s"], proj_bounds["max_e"] or proj_bounds["min_s"], now_iso, req["project_id"]),
+        )
     _close_open_alerts_for_request(conn, str(req["id"]), f"Resolved by confirmed plan {plan_id}")
+
+    confirmed_people_rows = conn.execute(
+        """
+        SELECT p.id, p.full_name, a.start_date, a.end_date, a.allocated_fte, a.adhoc_hours, sr.kind
+        FROM allocations a
+        JOIN people p ON p.id = a.person_id
+        JOIN staffing_requests sr ON sr.id = a.request_id
+        WHERE a.plan_id = ? AND a.status = 'confirmed'
+        ORDER BY a.slot_index ASC, a.start_date ASC
+        """,
+        (plan_id,),
+    ).fetchall()
+    confirmed_names = list(dict.fromkeys(str(r["full_name"]) for r in confirmed_people_rows))
+    confirmed_person_ids = list(dict.fromkeys(str(r["id"]) for r in confirmed_people_rows))
+
+    def _fmt_confirmed_slot(row: sqlite3.Row) -> str:
+        if str(row["kind"]) == "workshop" and float(row["allocated_fte"] or 0.0) <= 0.0:
+            hrs = float(row["adhoc_hours"] or 1.0)
+            hrs_lbl = f"{int(hrs)}h" if hrs.is_integer() else f"{hrs:g}h"
+            return f"{row['full_name']} ({row['start_date']} · Workshop {hrs_lbl})"
+        return f"{row['full_name']} ({row['start_date']} → {row['end_date']} · {round(float(row['allocated_fte']) * 100)}% FTE)"
+
+    team_summary = ", ".join(_fmt_confirmed_slot(r) for r in confirmed_people_rows)
+    _post_al_thread_update(
+        conn,
+        project_id=str(req["project_id"]),
+        content=(
+            f"🎉 Staffing confirmé pour {winner_customer} : {team_summary}. "
+            "L'équipe est verrouillée dans les plannings et notifiée."
+        ),
+        structured_payload={
+            "agent": "lifecycle_event",
+            "intent": "plan_confirmed",
+            "plan_id": plan_id,
+            "request_id": str(req["id"]),
+            "person_names": confirmed_names,
+        },
+    )
+
     log_activity(
         conn,
         entity_type="plan",
         entity_id=plan_id,
         event_type="PLAN_CONFIRMED",
         actor_role="staffing_manager",
-        payload={"request_id": req["id"], "released_old_ids": released_old_ids},
+        payload={"request_id": req["id"], "released_old_ids": released_old_ids, "team": confirmed_names},
     )
-    event_bus.publish("plan_confirmed", {"plan_id": plan_id, "request_id": req["id"], "project_id": req["project_id"]})
+    event_bus.publish(
+        "plan_confirmed",
+        {
+            "plan_id": plan_id,
+            "request_id": str(req["id"]),
+            "project_id": str(req["project_id"]),
+            "customer_name": winner_customer,
+            "plan_title": str(plan["title"]),
+            "person_names": confirmed_names,
+            "person_ids": confirmed_person_ids,
+        },
+    )
     return {
         "plan_id": plan_id,
         "request_id": str(req["id"]),
+        "project_id": str(req["project_id"]),
         "status": "confirmed",
+        "already_confirmed": False,
         "confirmed_allocation_ids": [str(a["id"]) for a in allocs],
         "released_old_ids": released_old_ids,
         "superseded_collisions": superseded_collisions,
@@ -833,217 +1139,3 @@ def mark_request_unfilled_and_alert(conn: sqlite3.Connection, request_id: str, r
     log_activity(conn, entity_type="alert", entity_id=alert_id, event_type="UNFILLED_ESCALATED", actor_role="system", payload={"request_id": request_id})
     event_bus.publish("leadership_alert_created", {"alert_id": alert_id, "request_id": request_id})
     return {"request_id": request_id, "status": target_status, "alert_id": alert_id}
-
-
-def patch_staffing_request(
-    conn: sqlite3.Connection,
-    request_id: str,
-    updates: dict[str, Any],
-) -> dict[str, Any]:
-    """Direct manual UI edit on a staffing request (recomputes R3 completeness & supersedes stale proposals)."""
-    now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-    req = conn.execute("SELECT * FROM staffing_requests WHERE id = ?", (request_id,)).fetchone()
-    if req is None:
-        raise NotFoundError(f"Request not found: {request_id}")
-    cur_status = str(req["status"])
-    if cur_status == "cancelled":
-        raise ConflictError(f"Cannot edit cancelled staffing request {request_id}.")
-
-    project_id = str(req["project_id"])
-    # Optional project-level manual updates (e.g. setting customer_name or contract_value_usd from UI drawer)
-    proj_sets: list[str] = []
-    proj_vals: list[Any] = []
-    if "customer_name" in updates and updates["customer_name"] is not None:
-        clean_cust = str(updates["customer_name"]).strip()
-        if clean_cust:
-            proj_sets.append("customer_name = ?")
-            proj_vals.append(clean_cust)
-    if "project_title" in updates and updates["project_title"] is not None:
-        proj_sets.append("title = ?")
-        proj_vals.append(str(updates["project_title"]).strip())
-    if "contract_value_usd" in updates:
-        val = updates["contract_value_usd"]
-        if val is not None and float(val) < 0:
-            raise DomainValidationError("contract_value_usd must be >= 0.")
-        proj_sets.append("contract_value_usd = ?")
-        proj_vals.append(float(val) if val is not None else None)
-    if proj_sets:
-        proj_sets.append("updated_at = ?")
-        proj_vals.extend([now_iso, project_id])
-        conn.execute(f"UPDATE projects SET {', '.join(proj_sets)} WHERE id = ?", proj_vals)
-
-    # Merge request scalar fields cleanly
-    kind = str(req["kind"])
-    headcount = int(updates["headcount_needed"]) if updates.get("headcount_needed") is not None else int(req["headcount_needed"])
-    if headcount < 1:
-        raise DomainValidationError("headcount_needed must be >= 1.")
-
-    fte = float(updates["fte_per_slot"]) if updates.get("fte_per_slot") is not None else float(req["fte_per_slot"])
-    if kind == "workshop":
-        if fte < 0.0 or fte > 1.0:
-            raise DomainValidationError("fte_per_slot must be between 0.0 and 1.0.")
-    elif fte <= 0.0 or fte > 1.0:
-        raise DomainValidationError("fte_per_slot must be > 0.0 and <= 1.0 for delivery/scoping.")
-
-    adhoc_hours = (
-        float(updates["adhoc_hours"])
-        if updates.get("adhoc_hours") is not None
-        else float(req["adhoc_hours"] or 0.0)
-    )
-    if adhoc_hours < 0.0:
-        raise DomainValidationError("adhoc_hours must be >= 0.")
-
-    start_date = updates["start_date"] if "start_date" in updates else req["start_date"]
-    end_date = updates["end_date"] if "end_date" in updates else req["end_date"]
-    ws_dt = updates["workshop_datetime_iso"] if "workshop_datetime_iso" in updates else req["workshop_datetime_utc"]
-
-    if ws_dt:
-        ws_d = parse_iso_date(str(ws_dt))
-        if ws_d is None:
-            raise DomainValidationError(f"Invalid workshop_datetime_iso: {ws_dt}")
-        start_date = ws_d.isoformat()
-        end_date = ws_d.isoformat()
-    else:
-        s_d = parse_iso_date(str(start_date)) if start_date else None
-        e_d = parse_iso_date(str(end_date)) if end_date else None
-        if start_date and s_d is None:
-            raise DomainValidationError(f"Invalid start_date: {start_date}")
-        if end_date and e_d is None:
-            raise DomainValidationError(f"Invalid end_date: {end_date}")
-        if s_d and e_d and e_d < s_d:
-            raise DomainValidationError(f"end_date ({end_date}) cannot be before start_date ({start_date}).")
-        start_date = s_d.isoformat() if s_d else None
-        end_date = e_d.isoformat() if e_d else None
-
-    work_mode = updates["work_mode"] if "work_mode" in updates else req["work_mode"]
-    raw_city = updates["city"] if "city" in updates else req["city"]
-    city = None if work_mode == "remote_ok" else normalize_city_name(raw_city)
-    region = updates["region"] if "region" in updates else req["region"]
-    if (region is None or region == "GLOBAL") and city:
-        inferred = infer_region_from_city(city)
-        if inferred:
-            region = inferred
-
-    min_seniority = updates["min_seniority"] if "min_seniority" in updates else req["min_seniority"]
-    exclusive_focus = (
-        bool(updates["exclusive_focus"]) if "exclusive_focus" in updates else bool(req["exclusive_focus"])
-    )
-
-    # Optional skills replacement
-    skills_summary = str(req["skills_summary"] or "")
-    exp = json.loads(req["search_expansion_json"] or "{}")
-    if "primary_skill_slugs" in updates and updates["primary_skill_slugs"] is not None:
-        norm_skills = [normalize_slug(s) for s in updates["primary_skill_slugs"] if normalize_slug(s)]
-        canonical_prim = [s for s in norm_skills if s in CANONICAL_SKILL_SLUGS]
-        emerging_prim = [s for s in norm_skills if s not in CANONICAL_SKILL_SLUGS]
-        conn.execute(
-            "DELETE FROM request_skills WHERE request_id = ? AND requirement_type = 'must_have'",
-            (request_id,),
-        )
-        for sk in norm_skills:
-            sk_id = ensure_skill_id(conn, sk)
-            conn.execute(
-                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'must_have', 1.0)",
-                (request_id, sk_id),
-            )
-        exp["explicit_primary_skills"] = canonical_prim
-        exp["emerging_skills"] = emerging_prim
-        exp["weighted_skills"] = {sk: 1.0 for sk in canonical_prim}
-        skills_summary = ", ".join(norm_skills)
-
-    # Optional languages replacement
-    if "required_languages" in updates and updates["required_languages"] is not None:
-        conn.execute("DELETE FROM request_languages WHERE request_id = ?", (request_id,))
-        for lg in updates["required_languages"]:
-            code = str(lg["language_code"]).strip().lower()[:2]
-            level = str(lg.get("min_level", "fluent")).strip().lower()
-            if code:
-                conn.execute(
-                    "INSERT OR IGNORE INTO request_languages (request_id, language_code, min_level) VALUES (?, ?, ?)",
-                    (request_id, code, level),
-                )
-
-    # Recompute deterministic R3 missing fields
-    missing: list[str] = []
-    if kind == "workshop":
-        if adhoc_hours <= 0.0:
-            missing.append("adhoc_hours")
-        if not ws_dt and not start_date:
-            missing.append("workshop_datetime_iso")
-    else:
-        if not start_date:
-            missing.append("start_date")
-        if not end_date:
-            missing.append("end_date")
-    if not region:
-        missing.append("region")
-    if not work_mode:
-        missing.append("work_mode")
-    if work_mode in ("hard_onsite", "hybrid") and not city:
-        missing.append("city")
-    if not skills_summary.strip():
-        missing.append("skills")
-
-    # Determine resulting status cleanly (supersede stale unconfirmed proposals if request-level specs changed)
-    request_fields_touched = bool(set(updates.keys()) - {"customer_name", "project_title", "contract_value_usd"})
-    new_status = cur_status
-    if cur_status in ("needs_info", "ready"):
-        new_status = "needs_info" if missing else "ready"
-    elif cur_status == "proposed" and request_fields_touched:
-        _supersede_request_active_plans(conn, request_id, now_iso)
-        restored = _restore_request_status_after_proposal_cleared(conn, request_id, now_iso)
-        new_status = "needs_info" if (missing and restored == "ready") else restored
-
-    ready_at_sql = "COALESCE(ready_at, ?)" if new_status == "ready" else "ready_at"
-    params: list[Any] = [
-        headcount,
-        fte,
-        adhoc_hours,
-        start_date,
-        end_date,
-        ws_dt,
-        region,
-        city,
-        work_mode,
-        min_seniority,
-        1 if exclusive_focus else 0,
-        skills_summary,
-        json.dumps(exp, ensure_ascii=False),
-        json.dumps(missing, ensure_ascii=False),
-        new_status,
-    ]
-    if new_status == "ready":
-        params.append(now_iso)
-    params.extend([now_iso, request_id])
-
-    conn.execute(
-        f"""
-        UPDATE staffing_requests
-        SET headcount_needed = ?, fte_per_slot = ?, adhoc_hours = ?,
-            start_date = ?, end_date = ?, workshop_datetime_utc = ?,
-            region = ?, city = ?, work_mode = ?, min_seniority = ?,
-            exclusive_focus = ?, skills_summary = ?, search_expansion_json = ?,
-            missing_blocking_fields_json = ?, status = ?, ready_at = {ready_at_sql},
-            updated_at = ?
-        WHERE id = ?
-        """,
-        params,
-    )
-    log_activity(
-        conn,
-        entity_type="request",
-        entity_id=request_id,
-        event_type="REQUEST_MANUALLY_UPDATED",
-        actor_role="staffing_manager",
-        payload={"updated_fields": sorted(updates.keys()), "status": new_status, "missing": missing},
-    )
-    event_bus.publish(
-        "request_updated",
-        {"request_id": request_id, "project_id": project_id, "status": new_status},
-    )
-    return {
-        "request_id": request_id,
-        "project_id": project_id,
-        "status": new_status,
-        "missing_blocking_fields": missing,
-    }

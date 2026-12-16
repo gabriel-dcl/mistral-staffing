@@ -1,7 +1,7 @@
 """Production Change-of-Plan Agent (T2) — Post-Staffing Change Diff & R7 Cutover Extraction.
 
 Uses Mistral SDK v3 (`chat.parse` with FSM-proof order-independent `ActionParam` list)
-paired with our deterministic `backend.domains.staffing.cutover.evaluate_change_of_plan()` engine.
+paired with our deterministic `backend.domains.staffing.cutover.rules.evaluate_change_of_plan()` engine.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ from backend.core.llm import (
 )
 from backend.domains.intake.rules import build_reference_calendar
 from backend.domains.intake.thread_router import run_step1_thread_router
-from backend.domains.staffing.cutover import evaluate_change_of_plan
-from backend.domains.staffing.schemas import (
+from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
+from backend.domains.staffing.cutover.schemas import (
     EvaluatedChangeOfPlanResult,
     LLMChangeOfPlanExtraction,
 )
@@ -53,17 +53,17 @@ Emit parameters inside `params` as `{key, value}` pairs in ANY order:
 - `shift_dates`: moving BOTH start and end dates of a phase -> `target_req_id`, `new_start_date`, `new_end_date`.
 - `extend_end_date`: keeping start date and pushing the end date later -> `target_req_id`, `new_end_date`.
 - `shorten_end_date`: wrapping up earlier than planned -> `target_req_id`, `new_end_date`.
-- `reschedule_workshop`: moving a workshop date/time -> `target_req_id`, `new_workshop_datetime_iso` (ISO-8601 with offset, e.g. `2026-02-27T11:00:00+01:00`).
-- `replace_specialist`: consultant unavailable or client requests a swap -> `target_req_id`, `target_person_name`, `effective_date` (first day the replacement is needed / consultant is out!).
+- `reschedule_workshop`: moving a workshop date/time or updating its duration -> `target_req_id`, `new_workshop_datetime_iso` (ISO-8601 with offset, e.g. `2026-02-27T11:00:00+01:00`), or `new_start_date` + `new_end_date` for a flexible window, and optional `new_adhoc_hours` (e.g. `"3.0"`).
+- `replace_specialist`: consultant unavailable or client requests a swap -> `target_req_id`, `target_person_name`, `effective_date` (first day the replacement is needed / consultant is out!), and `mark_specialist_unavailable` (`"false"` when swapping solely due to client fit / preference so the consultant stays free for other projects; `"true"` or omit when sick/PTO/unavailable).
 - `cancel_request`: cancelling ONLY ONE specific phase (e.g. cancel scoping `REQ-1` while keeping delivery `REQ-2`) -> `target_req_id`, `effective_date` (if stated).
 - `cancel_project`: cancelling the ENTIRE engagement / contract -> `effective_date` (if stated, INCLUDING retroactive dates like `2026-03-05` — emit literally so R7 clamps to today and warns!).
-- `change_headcount`: adding or removing slots (e.g. adding a 3rd engineer -> `new_headcount="3"`) -> `target_req_id`, `new_headcount`, `effective_date`.
+- `change_headcount`: adding or removing slots (e.g. adding a 3rd engineer -> `new_headcount="3"`, or dropping a specific consultant -> `new_headcount="1"` + `target_person_name`) -> `target_req_id`, `new_headcount`, optional `target_person_name`, `effective_date`.
 - `change_fte`: ramping FTE up/down on a consultant or request (e.g. 100% -> 50% -> `new_fte="0.5"`, or literal `"1.4"` if user wrote 140%!) -> `target_req_id`, `target_person_name` (if specific person), `new_fte`, `effective_date`.
 - `change_work_mode_or_location`: switching remote/hybrid/hard_onsite or changing city -> `target_req_id`, `new_work_mode`, `new_city` (leave omitted/null if NOT stated!), `new_region` (if inferable), `effective_date`.
-- `change_skills`: adding new required technical skills to an active request -> `target_req_id`, `added_skill`. When `<skill_catalog_search_results>` (or `<job_catalog_search_results>`) is provided, **ALWAYS copy the EXACT verbatim canonical `slug`** from `unique_canonical_candidates` (e.g. `"ocr_document_ai"`, `"fine_tuning"`, `"vllm_serving"`, `"kubernetes_gpu"`, `"spark_distributed_data"` — emit one `added_skill` param per added skill). Only emit a new normalized lowercase snake_case term if the technology is genuinely out-of-catalog.
+- `change_skills`: adding, removing, or fully replacing required technical skills/role on an active request -> `target_req_id`, `added_skill` (incremental addition; repeat param or CSV for multiple skills), `removed_skill` (drop specific skill; repeat or CSV), `replaced_skill` (replace ALL old skills with new ones; repeat param or CSV, e.g. `"rag,ocr_document_ai"`), or `replaced_job_slug` (exact canonical job slug from `<job_catalog_search_results>`, e.g. `"fde"`, `"applied_ai_engineer"`, `"data_analyst"`, `"mlops_engineer"` when switching the role/profile completely!). **Full profile replacement rule**: whenever the user says *"replace the profile with X" / "remplace le profil par X" / "switch to an X profile"* (even if they also mention dropping old skills), emit `replaced_skill` (for explicit skills) and/or `replaced_job_slug` (when a canonical job matches) to wipe ALL prior skills cleanly — use `removed_skill` + `added_skill` ONLY for partial tweaks where the rest of the existing profile is explicitly kept. When `<skill_catalog_search_results>` or `<job_catalog_search_results>` is provided, **ALWAYS copy the EXACT verbatim canonical `slug`** from `unique_canonical_candidates` / `jobs`.
 - `change_contract_value`: updating deal value -> `new_contract_value_usd` (numeric string, e.g. `"450000"`).
 - `toggle_exclusive_focus`: entering or leaving a go-live war room -> `target_req_id`, `new_exclusive_focus` (`"true"` or `"false"`), `effective_date`.
-- `convert_request_kind`: converting an FTE delivery into a one-shot workshop/audit (e.g. client drops the 2-month FTE mission and only wants a 2h audit) OR converting a one-shot workshop/scoping into a full-time FTE delivery -> `target_req_id`, `new_kind` (`"workshop"` | `"delivery"` | `"scoping"`), `new_adhoc_hours` (e.g. `"1.0"`, `"2.0"` for workshops), `new_workshop_datetime_iso` (if exact slot stated), `new_start_date` & `new_end_date` (for delivery or flexible workshop window), `new_fte` (`"0.0"` for remote workshop, `"1.0"` for full-time delivery), `new_work_mode` (if changed), `new_commercial_scope` (`"pre_sales"` for workshops/scoping, `"customer_contract"` for paid delivery), `effective_date` (if mid-flight).
+- `convert_request_kind`: converting an FTE delivery into a one-shot workshop/audit (e.g. client drops the 2-month FTE mission and wants a 3h AI FDE workshop) OR converting a one-shot workshop/scoping into a full-time FTE delivery -> `target_req_id`, `new_kind` (`"workshop"` | `"delivery"` | `"scoping"`), `new_adhoc_hours` (e.g. `"1.0"`, `"3.0"` for workshops), `new_workshop_datetime_iso` (if exact slot stated), `new_start_date` & `new_end_date` (for delivery or workshop date/window), `new_fte` (`"0.0"` for remote workshop, `"0.5"` for onsite workshop, `"1.0"` for full-time delivery), `new_headcount` (if changed), `new_work_mode` / `new_city` / `new_region` (if changed), `new_commercial_scope` (`"pre_sales"` for workshops/scoping, `"customer_contract"` for paid delivery), `effective_date` (if mid-flight), AND whenever the user ALSO pivots the role/profile (e.g. Data Analyst -> FDE AI), ALWAYS emit `replaced_job_slug` (verbatim from `<job_catalog_search_results>`, e.g. `"fde"`) and/or `replaced_skill` (verbatim from `<skill_catalog_search_results>`) so old skills are replaced!
 
 ## 3. Strict Literal Grounding Rules (Zero Guessing!)
 - **NEVER guess who or when**: If the message says `"swap one of the consultants soon"`, emit `action_type="replace_specialist"` with NO `target_person_name` and NO `effective_date` (or `intent="needs_clarification"`) — NEVER invent Alice/Claire or today's date!
