@@ -10,6 +10,7 @@ Single source of truth shared across:
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass, field
@@ -53,6 +54,60 @@ class RequestCoverage:
     prorated_open_fte: float = 0.0
 
 
+def compute_project_state_version(conn: sqlite3.Connection, project_id: str | None) -> str:
+    """Deterministic optimistic-concurrency fingerprint over a project's live staffing state (P1.2).
+
+    Captures project metadata, staffing_requests, staffing_plans, and allocations while intentionally
+    ignoring `thread_messages` so recording a user prompt before LLM inference never causes false conflicts.
+    """
+    if not project_id:
+        return ""
+    proj = conn.execute(
+        """
+        SELECT id, commercial_stage, contract_value_usd, contract_start_date, contract_end_date,
+               exclusive_focus, updated_at
+        FROM projects WHERE id = ?
+        """,
+        (project_id,),
+    ).fetchone()
+    reqs = conn.execute(
+        """
+        SELECT id, status, kind, commercial_scope, headcount_needed, fte_per_slot, adhoc_hours,
+               start_date, end_date, workshop_datetime_utc, region, city, work_mode,
+               skills_summary, exclusive_focus, updated_at
+        FROM staffing_requests WHERE project_id = ? ORDER BY id ASC
+        """,
+        (project_id,),
+    ).fetchall()
+    plans = conn.execute(
+        """
+        SELECT sp.id, sp.request_id, sp.al_approval_status, sp.decided_at
+        FROM staffing_plans sp
+        JOIN staffing_requests sr ON sr.id = sp.request_id
+        WHERE sr.project_id = ? ORDER BY sp.id ASC
+        """,
+        (project_id,),
+    ).fetchall()
+    allocs = conn.execute(
+        """
+        SELECT a.id, a.request_id, a.plan_id, a.slot_index, a.person_id, a.start_date, a.end_date,
+               a.allocated_fte, a.adhoc_hours, a.status, a.staff_approval_status, a.updated_at
+        FROM allocations a
+        JOIN staffing_requests sr ON sr.id = a.request_id
+        WHERE sr.project_id = ? ORDER BY a.id ASC
+        """,
+        (project_id,),
+    ).fetchall()
+    payload = {
+        "project": dict(proj) if proj else None,
+        "requests": [dict(r) for r in reqs],
+        "plans": [dict(p) for p in plans],
+        "allocations": [dict(a) for a in allocs],
+    }
+    raw = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def sync_project_contract_bounds(
     conn: sqlite3.Connection,
     project_id: str,
@@ -92,11 +147,27 @@ def _calendar_days(start_d: dt.date, end_d: dt.date) -> list[dt.date]:
     return []
 
 
+def required_slot_indices(req: sqlite3.Row) -> list[int]:
+    """Slot IDs stay stable across cutovers, even when the first specialist leaves."""
+    headcount = max(1, int(req["headcount_needed"] or 1))
+    exp = json.loads(req["search_expansion_json"] or "{}")
+    slots = exp.get("active_slot_indices")
+    if (
+        isinstance(slots, list)
+        and len(slots) == headcount
+        and all(isinstance(s, int) and s > 0 for s in slots)
+        and len(set(slots)) == headcount
+    ):
+        return slots
+    return list(range(1, headcount + 1))
+
+
 def _parse_slot_effective_starts(
     req_row: sqlite3.Row,
     req_start: dt.date,
     req_end: dt.date,
     prior_slots: set[int],
+    required_slots: list[int],
 ) -> dict[int, dt.date]:
     """Resolve per-slot required start dates (handles mid-flight headcount expansions cleanly)."""
     exp = json.loads(req_row["search_expansion_json"] or "{}")
@@ -117,8 +188,7 @@ def _parse_slot_effective_starts(
         try:
             fb_d = parse_date(str(fallback_raw))
             if req_start <= fb_d <= req_end:
-                headcount = int(req_row["headcount_needed"] or 1)
-                for slot_i in range(1, headcount + 1):
+                for slot_i in required_slots:
                     if slot_i not in out and slot_i not in prior_slots:
                         out[slot_i] = fb_d
         except (ValueError, TypeError):
@@ -283,7 +353,10 @@ def evaluate_request_coverage(
         slots_with_any_history.add(s_idx)
         allocs_by_slot.setdefault(s_idx, []).append((a_s, a_e, float(a.get("allocated_fte") or 0.0)))
 
-    slot_eff_starts = _parse_slot_effective_starts(req, req_start, req_end, slots_with_any_history)
+    required_slots = required_slot_indices(req)
+    slot_eff_starts = _parse_slot_effective_starts(
+        req, req_start, req_end, slots_with_any_history, required_slots
+    )
 
     win_days = _calendar_days(window_start, window_end) if (window_start and window_end) else None
     win_day_set = set(win_days) if win_days is not None else None
@@ -294,7 +367,7 @@ def evaluate_request_coverage(
     total_missing_fte_days = 0.0
     nominal_open_fte = 0.0
 
-    for slot_idx in range(1, headcount + 1):
+    for slot_idx in required_slots:
         slot_allocs = allocs_by_slot.get(slot_idx, [])
         eff_start = slot_eff_starts.get(slot_idx, req_start)
         slot_req_days = [d for d in req_days if d >= eff_start]
@@ -395,6 +468,28 @@ def derive_request_status_from_coverage(conn: sqlite3.Connection, request_id: st
     return "ready"
 
 
+def validate_date_shift(req: sqlite3.Row, plan: dict[str, Any]) -> tuple[str, str]:
+    """A B3 option moves the original window without shortening or extending it."""
+    original = (req["start_date"], req["end_date"])
+    if not all(original) or original != (plan.get("requested_start_date"), plan.get("requested_end_date")):
+        raise ConflictError(
+            f"Stale date_shift plan for {req['id']}: original request dates are missing or have changed. "
+            "Re-run matching before proposing a new plan."
+        )
+    try:
+        start = dt.date.fromisoformat(plan["proposed_start_date"])
+        end = dt.date.fromisoformat(plan["proposed_end_date"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ConflictError(f"Invalid date_shift dates for {req['id']}.") from exc
+
+    req_start, req_end = map(parse_date, original)
+    if start <= req_start or end < start or end - start != req_end - req_start:
+        raise ConflictError(
+            f"Invalid date_shift for {req['id']}: shift both dates forward by the same duration."
+        )
+    return start.isoformat(), end.isoformat()
+
+
 def validate_plan_for_confirmation(
     conn: sqlite3.Connection,
     *,
@@ -422,7 +517,7 @@ def validate_plan_for_confirmation(
         )
 
     strategy = str(plan_row["strategy"] or "nominal")
-    headcount = max(1, int(req_row["headcount_needed"] or 1))
+    required_slots = required_slot_indices(req_row)
     kind = str(req_row["kind"] or "delivery")
     work_mode = str(req_row["work_mode"] or "")
     fte_req = float(req_row["fte_per_slot"] or 0.0)
@@ -430,9 +525,8 @@ def validate_plan_for_confirmation(
         fte_req = 0.5
     is_remote_ws = kind == "workshop" and work_mode == "remote_ok" and fte_req <= 1e-6
 
-    if strategy == "date_shift" and plan_row["proposed_start_date"] and plan_row["proposed_end_date"]:
-        target_start_s = str(plan_row["proposed_start_date"])
-        target_end_s = str(plan_row["proposed_end_date"])
+    if strategy == "date_shift":
+        target_start_s, target_end_s = validate_date_shift(req_row, dict(plan_row))
     else:
         target_start_s = req_row["start_date"] or (
             str(req_row["workshop_datetime_utc"])[:10] if req_row["workshop_datetime_utc"] else None
@@ -484,9 +578,9 @@ def validate_plan_for_confirmation(
             raise ConflictError(
                 f"Cannot confirm plan {plan_id}: allocation {a['id']} has invalid dates ({a['start_date']} -> {a['end_date']})."
             )
-        if slot_idx < 1 or slot_idx > headcount:
+        if slot_idx not in required_slots:
             raise ConflictError(
-                f"Stale plan {plan_id}: slot #{slot_idx} exceeds current request headcount_needed={headcount}."
+                f"Stale plan {plan_id}: slot #{slot_idx} is not required (headcount_needed={len(required_slots)})."
             )
         if a_s < target_start or a_e > target_end:
             raise ConflictError(

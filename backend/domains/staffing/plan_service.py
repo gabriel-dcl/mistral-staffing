@@ -21,6 +21,7 @@ from backend.core.exceptions import ConflictError, DomainValidationError, NotFou
 from backend.domains.staffing.coverage import (
     evaluate_request_coverage,
     sync_project_contract_bounds,
+    validate_date_shift,
     validate_plan_for_confirmation,
 )
 from backend.domains.staffing.plan_b import generate_staffing_plans
@@ -237,6 +238,9 @@ def propose_plan_for_request(
 
     plan_id = f"PLN-{uuid.uuid4().hex[:6].upper()}"
     strategy = str(plan_dict.get("strategy", "nominal"))
+    if strategy == "date_shift":
+        # A stale preview must never cancel a newer plan or create soft holds.
+        validate_date_shift(req, plan_dict)
 
     # Supersede any previous draft/sent/proposed plans and soft-holds cleanly (including unconfirmed approved plans!)
     _supersede_request_active_plans(conn, request_id, now_iso)
@@ -246,9 +250,10 @@ def propose_plan_for_request(
         """
         INSERT INTO staffing_plans (
             id, request_id, strategy, title, rationale_md,
+            requested_start_date, requested_end_date,
             proposed_start_date, proposed_end_date, fit_score,
             client_brief_draft, al_approval_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             plan_id,
@@ -256,6 +261,8 @@ def propose_plan_for_request(
             strategy,
             str(plan_dict.get("title", "Proposed Plan")),
             str(plan_dict.get("rationale_md", "")),
+            req["start_date"],
+            req["end_date"],
             plan_dict.get("proposed_start_date"),
             plan_dict.get("proposed_end_date"),
             float(plan_dict.get("fit_score", 0.0)),
@@ -1003,13 +1010,18 @@ def confirm_plan(
     winner_customer = str(winner_proj["customer_name"]) if winner_proj else str(req["project_id"])
     winner_exclusive = bool(req["exclusive_focus"] or (winner_proj["exclusive_focus"] if winner_proj else 0))
 
-    # Confirm allocations & arbitrate ONLY truly conflicting competing PROPOSED soft-holds (R2/R4/R5)
+    # Confirm allocations & arbitrate ONLY truly conflicting competing PROPOSED soft-holds (R2/R4/R5).
+    # P1.5 Audit honesty: NEVER fabricate `staff_approval_status = 'approved'` when SM forces confirmation;
+    # preserve the real specialist approval status (`pending`) and record explicit SM override audit trail!
+    overridden_pending_alloc_ids: list[str] = []
     superseded_collisions: list[dict[str, Any]] = []
     for a in allocs:
-        staff_status = "approved" if force_staff_approval else a["staff_approval_status"]
+        real_staff_status = str(a["staff_approval_status"])
+        if force_staff_approval and real_staff_status != "approved":
+            overridden_pending_alloc_ids.append(str(a["id"]))
         conn.execute(
-            "UPDATE allocations SET status = 'confirmed', staff_approval_status = ?, updated_at = ? WHERE id = ?",
-            (staff_status, now_iso, a["id"]),
+            "UPDATE allocations SET status = 'confirmed', updated_at = ? WHERE id = ?",
+            (now_iso, a["id"]),
         )
         if (not is_remote_ws and float(a["allocated_fte"]) > 0.0) or winner_exclusive:
             superseded_collisions.extend(
@@ -1089,8 +1101,27 @@ def confirm_plan(
         entity_id=plan_id,
         event_type="PLAN_CONFIRMED",
         actor_role="staffing_manager",
-        payload={"request_id": req["id"], "released_old_ids": released_old_ids, "team": confirmed_names},
+        payload={
+            "request_id": req["id"],
+            "released_old_ids": released_old_ids,
+            "team": confirmed_names,
+            "forced_staff_approval": bool(overridden_pending_alloc_ids),
+            "overridden_pending_allocation_ids": overridden_pending_alloc_ids,
+        },
     )
+    if overridden_pending_alloc_ids:
+        log_activity(
+            conn,
+            entity_type="plan",
+            entity_id=plan_id,
+            event_type="SM_FORCED_CONFIRM_OVERRIDE",
+            actor_role="staffing_manager",
+            payload={
+                "request_id": req["id"],
+                "overridden_pending_allocation_ids": overridden_pending_alloc_ids,
+                "note": "Staffing Manager confirmed plan without prior individual specialist check-in approval.",
+            },
+        )
     event_bus.publish(
         "plan_confirmed",
         {
@@ -1101,6 +1132,7 @@ def confirm_plan(
             "plan_title": str(plan["title"]),
             "person_names": confirmed_names,
             "person_ids": confirmed_person_ids,
+            "forced_staff_approval": bool(overridden_pending_alloc_ids),
         },
     )
     return {
@@ -1109,6 +1141,8 @@ def confirm_plan(
         "project_id": str(req["project_id"]),
         "status": "confirmed",
         "already_confirmed": False,
+        "forced_staff_approval": bool(overridden_pending_alloc_ids),
+        "overridden_pending_allocation_ids": overridden_pending_alloc_ids,
         "confirmed_allocation_ids": [str(a["id"]) for a in allocs],
         "released_old_ids": released_old_ids,
         "superseded_collisions": superseded_collisions,

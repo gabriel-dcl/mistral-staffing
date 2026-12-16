@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.core.exceptions import ConflictError, NotFoundError
+from backend.domains.staffing.coverage import required_slot_indices
 from backend.domains.staffing.matcher import (
     SENIORITY_RANK,
     CandidateMatch,
@@ -76,6 +77,8 @@ class FeasiblePlanOption:
     proposed_end_date: str
     fit_score: float
     meets_original_deadline: bool
+    requested_start_date: str | None = None
+    requested_end_date: str | None = None
     overlap_working_days: int = 0
     handover_fte_overhead_first_month: float = 0.0
     slots: list[PlannedAllocationSlot] = field(default_factory=list)
@@ -89,6 +92,8 @@ class FeasiblePlanOption:
             "strategy": self.strategy,
             "title": self.title,
             "rationale_md": self.rationale_md,
+            "requested_start_date": self.requested_start_date,
+            "requested_end_date": self.requested_end_date,
             "proposed_start_date": self.proposed_start_date,
             "proposed_end_date": self.proposed_end_date,
             "fit_score": round(self.fit_score, 1),
@@ -192,7 +197,8 @@ def generate_staffing_plans(
         raise ConflictError(f"Staffing request {request_id} is cancelled and cannot be matched.")
 
     kind = str(req["kind"])
-    headcount = int(req["headcount_needed"] or 1)
+    slot_ids = required_slot_indices(req)
+    headcount = len(slot_ids)
     fte = float(req["fte_per_slot"] or 0.0)
     adhoc_hours = float(req["adhoc_hours"] or 0.0)
     work_mode = str(req["work_mode"] or "remote_ok")
@@ -255,7 +261,7 @@ def generate_staffing_plans(
                 role_in_slot="primary",
                 warnings=list(c.warnings),
             )
-            for idx, c in enumerate(chosen, start=1)
+            for idx, c in zip(slot_ids, chosen)
         ]
         avg_fit = sum(c.fit_score for c in chosen) / len(chosen)
         names = " + ".join(c.full_name for c in chosen)
@@ -297,7 +303,7 @@ def generate_staffing_plans(
         # First fill as many full slots as possible from full_local, then relay the remaining slot(s)
         relay_slots: list[PlannedAllocationSlot] = []
         used_ids: set[str] = set()
-        # Try building a relay on slot 1 using top partial candidates (prioritizing continuity / high skill)
+        # Try building a relay on the first required slot (prioritizing continuity / high skill)
         relay_pair = _find_best_relay_pair(
             local_candidates, req_start, req_end, exclude_person_ids=used_ids
         )
@@ -306,7 +312,7 @@ def generate_staffing_plans(
             used_ids.update({out_c.person_id, inc_c.person_id})
             relay_slots.append(
                 PlannedAllocationSlot(
-                    slot_index=1,
+                    slot_index=slot_ids[0],
                     person_id=out_c.person_id,
                     person_name=out_c.full_name,
                     role_title=out_c.role_title,
@@ -322,7 +328,7 @@ def generate_staffing_plans(
             )
             relay_slots.append(
                 PlannedAllocationSlot(
-                    slot_index=1,
+                    slot_index=slot_ids[0],
                     person_id=inc_c.person_id,
                     person_name=inc_c.full_name,
                     role_title=inc_c.role_title,
@@ -336,11 +342,9 @@ def generate_staffing_plans(
                     warnings=list(inc_c.warnings),
                 )
             )
-            # Fill remaining slots (2..headcount) with full_local complementary profiles
+            # Fill the other required slots with full-duration complementary profiles.
             rem_full = [c for c in full_local if c.person_id not in used_ids and c.skill_score >= 40.0]
-            slot_idx = 2
-            while slot_idx <= headcount and rem_full:
-                comp = rem_full.pop(0)
+            for slot_idx, comp in zip(slot_ids[1:], rem_full):
                 used_ids.add(comp.person_id)
                 relay_slots.append(
                     PlannedAllocationSlot(
@@ -357,15 +361,14 @@ def generate_staffing_plans(
                         warnings=list(comp.warnings),
                     )
                 )
-                slot_idx += 1
 
-            if slot_idx > headcount:
+            if len(rem_full) >= headcount - 1:
                 # Calculate exact first-month handover FTE overhead (e.g. 5/22 = 0.23 FTE in March!)
                 m_start = dt.date(req_start.year, req_start.month, 1)
                 m_next = (m_start + dt.timedelta(days=32)).replace(day=1)
                 m_end = m_next - dt.timedelta(days=1)
                 ov_fte = compute_prorated_fte_in_window(i_s, o_e, fte, m_start, m_end)
-                comp_names = " + ".join(s.person_name for s in relay_slots if s.slot_index >= 2)
+                comp_names = " + ".join(s.person_name for s in relay_slots if s.slot_index != slot_ids[0])
                 suffix = f" + {comp_names}" if comp_names else ""
                 b1_fit = round(
                     (out_c.fit_score + inc_c.fit_score + sum(c.fit_score for c in full_local if c.person_id in used_ids and c.person_id not in (out_c.person_id, inc_c.person_id)))
@@ -438,7 +441,7 @@ def generate_staffing_plans(
                 best_adv_seg = max(adv_segs, key=lambda s: s.working_days)
                 b2_slots = [
                     PlannedAllocationSlot(
-                        slot_index=1,
+                        slot_index=slot_ids[0],
                         person_id=adv.person_id,
                         person_name=adv.full_name,
                         role_title=f"{adv.role_title} (Senior Advisor)",
@@ -450,7 +453,7 @@ def generate_staffing_plans(
                         role_in_slot="senior_advisor",
                     )
                 ]
-                for idx, dc in enumerate(delivery_team, start=1):
+                for idx, dc in zip(slot_ids, delivery_team):
                     b2_slots.append(
                         PlannedAllocationSlot(
                             slot_index=idx,
@@ -524,6 +527,8 @@ def generate_staffing_plans(
                             f"Shifting kickoff by +{shift_weeks} weeks unlocks a continuous, zero-relay {unit_label} ({names_s}) "
                             f"at avg fit {avg_s:.0f}/100 with zero handover overhead."
                         ),
+                        requested_start_date=req_start.isoformat(),
+                        requested_end_date=req_end.isoformat(),
                         proposed_start_date=shifted_start.isoformat(),
                         proposed_end_date=shifted_end.isoformat(),
                         fit_score=round(avg_s, 1),
@@ -541,7 +546,7 @@ def generate_staffing_plans(
                                 allocated_fte=fte,
                                 role_in_slot="primary",
                             )
-                            for idx, c in enumerate(chosen_s, start=1)
+                            for idx, c in zip(slot_ids, chosen_s)
                         ],
                         pros=["Zero handover / continuous team from day 1", f"High avg skill fit ({avg_s:.0f}/100)"],
                         cons=[f"Pushes delivery end date to {shifted_end.isoformat()} (+{shift_weeks} weeks)"],
@@ -594,7 +599,7 @@ def generate_staffing_plans(
                                     allocated_fte=fte,
                                     role_in_slot="primary",
                                 )
-                                for idx, c in enumerate(chosen_xr, start=1)
+                                for idx, c in zip(slot_ids, chosen_xr)
                             ],
                             pros=["Hits exact original dates", "Zero mid-project handover", f"Strong skill match ({avg_xr:.0f}/100)"],
                             cons=[f"Cross-region timezone collaboration ({min_tz:.0f}h/day overlap)"],

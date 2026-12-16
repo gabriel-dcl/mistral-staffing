@@ -71,8 +71,7 @@ def slack_env(
         lambda **kwargs: (str(kwargs.get("fallback_text") or "OK"), 1.0),
     )
     # Prevent background Mistral API brief calls during offline tests
-    monkeypatch.setattr("backend.domains.slack.handlers._maybe_generate_briefs_bg", lambda _pid: None)
-    monkeypatch.setattr("backend.domains.staffing.router._maybe_generate_briefs_bg", lambda _pid: None)
+    monkeypatch.setattr("backend.domains.staffing.orchestrator.maybe_generate_briefs_bg", lambda _pid: None)
 
     with TestClient(app) as client:
         yield client, db_file, tx

@@ -392,7 +392,7 @@
     "expected": {
       "expected_intent": "change_of_plan",
       "expected_overall_status": "ready_for_replan",
-      "action_types_must_include": ["replace_specialist", "extend_end_date"],
+      "action_types": ["replace_specialist", "extend_end_date"],
       "target_person_name": "Lukas Weber",
       "new_end_date": "2026-05-29",
       "timing_regime": "mid_flight_cutover",

@@ -20,6 +20,7 @@ from backend.core.exceptions import ConflictError, DomainValidationError, NotFou
 from backend.domains.staffing.coverage import (
     derive_request_status_from_coverage,
     evaluate_request_coverage,
+    required_slot_indices,
 )
 from backend.domains.staffing.cutover.actions import (
     ACTION_HANDLERS,
@@ -79,7 +80,7 @@ def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[
             "remaining_gaps_count": len(cov.gaps),
         }
 
-    headcount = int(req["headcount_needed"] or 1)
+    required_slots = required_slot_indices(req)
     req_start_s = str(req["start_date"] or dt.date.today().isoformat())
     req_end_s = str(req["end_date"] or req_start_s)
     exp = json.loads(req["search_expansion_json"] or "{}")
@@ -88,7 +89,7 @@ def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[
     return {
         "request_id": request_id,
         "customer_name": str(req["customer_name"]),
-        "slot_index": headcount,
+        "slot_index": required_slots[-1],
         "cutover_date": start_s,
         "end_date": req_end_s,
         "allocated_fte": float(req["fte_per_slot"] or 1.0),
@@ -168,10 +169,10 @@ def assign_slot_replacement(
         raise ConflictError(
             f"Cannot assign mid-flight replacement on request {request_id}: status is '{req['status']}' (expected 'partial')."
         )
-    headcount = max(1, int(req["headcount_needed"] or 1))
-    if slot_index < 1 or slot_index > headcount:
+    required_slots = required_slot_indices(req)
+    if slot_index not in required_slots:
         raise DomainValidationError(
-            f"Invalid slot_index: {slot_index} (must be between 1 and headcount_needed={headcount})."
+            f"Invalid slot_index: {slot_index} (active slots {required_slots}, headcount_needed={len(required_slots)})."
         )
 
     person_row = conn.execute("SELECT id, full_name FROM people WHERE id = ?", (person_id,)).fetchone()

@@ -169,6 +169,8 @@ CREATE TABLE IF NOT EXISTS staffing_plans (
                             )),
     title                   TEXT NOT NULL,
     rationale_md            TEXT NOT NULL,
+    requested_start_date    TEXT,
+    requested_end_date      TEXT,
     proposed_start_date     TEXT,
     proposed_end_date       TEXT,
     fit_score               REAL NOT NULL DEFAULT 0.0,

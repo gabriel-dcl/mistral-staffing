@@ -44,13 +44,11 @@ from backend.domains.slack.blocks import (
     build_staff_checkin_resolved_blocks,
 )
 from backend.domains.slack.transport import SlackTransport, get_slack_transport
-from backend.domains.staffing.plan_b import generate_staffing_plans
-from backend.domains.staffing.plan_service import (
-    decide_plan_by_account_lead,
-    propose_plan_for_request,
-    respond_staff_checkin,
+from backend.domains.staffing.orchestrator import (
+    execute_al_plan_decision,
+    execute_sm_propose_top1,
+    execute_staff_checkin,
 )
-from backend.domains.staffing.router import _maybe_generate_briefs_bg
 
 logger = logging.getLogger(__name__)
 
@@ -293,26 +291,14 @@ def _apply_staff_checkin_and_update_card(
     message_ts: str,
     transport: SlackTransport,
 ) -> dict[str, Any]:
-    with db_session() as conn:
-        res = respond_staff_checkin(
-            conn,
-            allocation_id=allocation_id,
-            decision=decision,  # type: ignore[arg-type]
-            feedback=feedback,
-        )
-        meta = conn.execute(
-            """
-            SELECT p.full_name, pr.customer_name
-            FROM allocations a
-            JOIN people p ON p.id = a.person_id
-            JOIN staffing_requests sr ON sr.id = a.request_id
-            JOIN projects pr ON pr.id = sr.project_id
-            WHERE a.id = ?
-            """,
-            (allocation_id,),
-        ).fetchone()
-        person_name = str(meta["full_name"]) if meta else "Spécialiste"
-        customer_name = str(meta["customer_name"]) if meta else "Projet"
+    res, meta = execute_staff_checkin(
+        allocation_id=allocation_id,
+        decision=decision,
+        feedback=feedback,
+        async_briefs_thread=(transport.mode == "live_socket_mode"),
+    )
+    person_name = str(meta["person_name"])
+    customer_name = str(meta["customer_name"])
 
     blocks = build_staff_checkin_resolved_blocks(
         allocation_id=allocation_id,
@@ -333,18 +319,6 @@ def _apply_staff_checkin_and_update_card(
             metadata={"kind": "staff_checkin_resolved", "allocation_id": allocation_id, "decision": decision},
         )
 
-    if res.get("auto_confirmed") and res.get("confirmation"):
-        pid = str(res["confirmation"]["project_id"])
-        if transport.mode == "live_socket_mode":
-            threading.Thread(
-                target=_maybe_generate_briefs_bg,
-                args=(pid,),
-                daemon=True,
-                name=f"t4-briefs-{pid[:8]}",
-            ).start()
-        else:
-            _maybe_generate_briefs_bg(pid)
-
     return {"action": f"staff_{decision}", "result": res, "slack_update": slack_res}
 
 
@@ -357,25 +331,14 @@ def _apply_al_decision_and_update_card(
     message_ts: str,
     transport: SlackTransport,
 ) -> dict[str, Any]:
-    with db_session() as conn:
-        meta = conn.execute(
-            """
-            SELECT sp.title, pr.customer_name, pr.id AS project_id
-            FROM staffing_plans sp
-            JOIN staffing_requests sr ON sr.id = sp.request_id
-            JOIN projects pr ON pr.id = sr.project_id
-            WHERE sp.id = ?
-            """,
-            (plan_id,),
-        ).fetchone()
-        plan_title = str(meta["title"]) if meta else plan_id
-        customer_name = str(meta["customer_name"]) if meta else "Projet"
-        res = decide_plan_by_account_lead(
-            conn,
-            plan_id=plan_id,
-            decision=decision,  # type: ignore[arg-type]
-            reason=reason,
-        )
+    res, meta = execute_al_plan_decision(
+        plan_id=plan_id,
+        decision=decision,
+        reason=reason,
+        async_briefs_thread=(transport.mode == "live_socket_mode"),
+    )
+    plan_title = str(meta["plan_title"])
+    customer_name = str(meta["customer_name"])
 
     blocks = build_al_approval_resolved_blocks(
         plan_id=plan_id,
@@ -395,18 +358,6 @@ def _apply_al_decision_and_update_card(
             blocks=blocks,
             metadata={"kind": "al_decision_resolved", "plan_id": plan_id, "decision": decision},
         )
-
-    if res.get("auto_confirmed") and res.get("confirmation"):
-        pid = str(res["confirmation"]["project_id"])
-        if transport.mode == "live_socket_mode":
-            threading.Thread(
-                target=_maybe_generate_briefs_bg,
-                args=(pid,),
-                daemon=True,
-                name=f"t4-briefs-{pid[:8]}",
-            ).start()
-        else:
-            _maybe_generate_briefs_bg(pid)
 
     return {"action": f"al_{decision}", "result": res, "slack_update": slack_res}
 
@@ -487,36 +438,21 @@ def handle_slack_action(
 
         if action_id == ACTION_SM_PROPOSE_TOP1:
             settings = get_settings()
-            with db_session() as conn:
-                req_row = conn.execute(
-                    """
-                    SELECT sr.id, sr.project_id, pr.customer_name
-                    FROM staffing_requests sr JOIN projects pr ON pr.id = sr.project_id
-                    WHERE sr.id = ?
-                    """,
-                    (value,),
-                ).fetchone()
-                if req_row is None:
-                    if channel_id:
-                        tx.post_message(channel=channel_id, thread_ts=message_ts or None, text=f"⚠️ Demande introuvable : `{value}`.")
-                    return {"action": "sm_propose_top1", "error": f"Demande introuvable : {value}"}
-                plans = generate_staffing_plans(conn, value).get("plans") or []
-                if not plans:
-                    if channel_id:
-                        tx.post_message(
-                            channel=channel_id,
-                            thread_ts=message_ts or None,
-                            text="⚠️ Aucun plan disponible à cet instant — ouvrez le Cockpit SM pour arbitrer ou escalader.",
-                        )
-                    return {"action": "sm_propose_top1", "error": "Aucun plan disponible — ouvrir le Cockpit SM."}
-                top_plan = plans[0]
-                prop = propose_plan_for_request(conn, request_id=value, plan_dict=top_plan)
-                team_names = list(
-                    dict.fromkeys(str(s.get("person_name") or "") for s in (top_plan.get("slots") or []) if s.get("person_name"))
-                )
-                customer_name = str(req_row["customer_name"])
-                project_id = str(req_row["project_id"])
-                plan_title = str(top_plan.get("title") or prop["plan_id"])
+            prop, meta = execute_sm_propose_top1(value)
+            if prop is None:
+                if channel_id:
+                    err_txt = (
+                        f"⚠️ Demande introuvable : `{value}`."
+                        if meta.get("not_found")
+                        else "⚠️ Aucun plan disponible à cet instant — ouvrez le Cockpit SM pour arbitrer ou escalader."
+                    )
+                    tx.post_message(channel=channel_id, thread_ts=message_ts or None, text=err_txt)
+                return {"action": "sm_propose_top1", "error": str(meta.get("error") or "Erreur proposition")}
+
+            project_id = str(meta["project_id"])
+            customer_name = str(meta["customer_name"])
+            plan_title = str(meta["plan_title"])
+            team_names = list(meta["team_names"])
 
             slack_res = None
             if channel_id and message_ts:
@@ -537,7 +473,7 @@ def handle_slack_action(
             return {"action": "sm_propose_top1", "result": prop, "slack_update": slack_res}
 
         if action_id == ACTION_LEADERSHIP_ACK:
-            with db_session() as conn:
+            with db_session(immediate=True) as conn:
                 conn.execute(
                     "UPDATE leadership_alerts SET status = 'acknowledged', directive_note = COALESCE(directive_note, ?) WHERE id = ?",
                     (feedback or "Pris en compte via Slack", value),

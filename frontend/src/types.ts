@@ -52,13 +52,90 @@ export interface ThreadItem {
   messages: ThreadMessageItem[];
 }
 
+export interface EvaluatedChangeActionItem {
+  action_type: string;
+  target_req_id?: string | null;
+  target_person_name?: string | null;
+  cutover_date?: string | null;
+  new_start_date?: string | null;
+  new_end_date?: string | null;
+  new_fte?: number | null;
+  new_headcount?: number | null;
+  new_kind?: string | null;
+  new_work_mode?: string | null;
+  new_city?: string | null;
+  new_region?: string | null;
+  reason_summary?: string | null;
+}
+
+export interface EvaluatedChangeSummary {
+  intent: string;
+  overall_status: string;
+  timing_regime?: string | null;
+  cutover_date?: string | null;
+  actions: EvaluatedChangeActionItem[];
+  missing_blocking_fields?: string[];
+  clarification_question?: string | null;
+  assistant_reply?: string | null;
+  requires_handover_brief?: boolean;
+  upgrade_opportunity_check?: boolean;
+}
+
+export interface AppliedChangeSummary {
+  applied: boolean;
+  status: string;
+  timing_regime?: string | null;
+  cutover_date?: string | null;
+  completed_allocation_ids?: string[];
+  released_allocation_ids?: string[];
+  preserved_allocation_ids?: string[];
+  requires_handover_brief?: boolean;
+  upgrade_opportunity_check?: boolean;
+  replan_options?: Record<string, unknown>;
+}
+
+export interface ApplyChangeResponse {
+  model: string;
+  latency_ms: number;
+  evaluated: EvaluatedChangeSummary;
+  applied: AppliedChangeSummary;
+}
+
+export interface ConfirmPlanResponse {
+  plan_id: string;
+  request_id: string;
+  project_id: string;
+  status: string;
+  already_confirmed?: boolean;
+  forced_staff_approval?: boolean;
+  overridden_pending_allocation_ids?: string[];
+  confirmed_allocation_ids: string[];
+  released_old_ids: string[];
+  superseded_collisions: Record<string, unknown>[];
+}
+
+export interface PatchRequestResponse {
+  request_id: string;
+  project_id: string;
+  status: string;
+  missing_blocking_fields: string[];
+}
+
+export interface AssignReplacementResponse {
+  allocation_id: string;
+  status: string;
+  role_in_slot: string;
+  request_status: string;
+  superseded_collisions: Record<string, unknown>[];
+}
+
 export interface ThreadMessageResponse {
   route: string;
   project_id: string | null;
   bot_message: ThreadMessageItem;
   evaluated: Record<string, unknown>;
   persisted?: { project_id?: string; request_ids?: string[]; status?: string } | null;
-  applied?: Record<string, unknown> | null;
+  applied?: AppliedChangeSummary | null;
   model: string;
   latency_ms: number;
 }
@@ -102,6 +179,8 @@ export interface PlanRecord {
   strategy: string;
   title: string;
   rationale_md: string;
+  requested_start_date?: string | null;
+  requested_end_date?: string | null;
   proposed_start_date?: string | null;
   proposed_end_date?: string | null;
   fit_score: number;
@@ -239,6 +318,8 @@ export interface ComputedPlanOption {
   strategy: string;
   title: string;
   rationale_md: string;
+  requested_start_date?: string | null;
+  requested_end_date?: string | null;
   proposed_start_date: string;
   proposed_end_date: string;
   fit_score: number;

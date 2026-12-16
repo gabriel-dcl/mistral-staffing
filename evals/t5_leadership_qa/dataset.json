@@ -21,6 +21,7 @@
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_unfilled_demand"],
       "must_contain_all": ["APAC", "EMEA"],
+      "must_contain_any_apac_fte": ["2.0", "2 fte", "2 etp"],
       "must_contain_any_risk": ["600,000", "600k", "480,000", "480k"]
     }
   },
@@ -59,7 +60,8 @@
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_contract_staffing_kpis", "get_unfilled_demand"],
       "must_contain_all": ["EMEA", "130.91", "69.3"],
-      "must_contain_any_unfilled": ["0.77", "1.0", "1 FTE", "Customer Y", "120,000", "120k"]
+      "must_contain_any_unfilled_fte": ["0.77"],
+      "must_contain_any_unfilled_rev": ["120,000", "120k"]
     }
   },
   {
@@ -72,7 +74,8 @@
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_unfilled_demand"],
       "must_contain_all": ["APAC", "EMEA"],
-      "must_contain_any_fte": ["2.77", "2.0"]
+      "must_contain_any_apac_fte": ["2.0", "2 fte", "2 etp"],
+      "must_contain_any_total_or_emea_fte": ["2.77", "0.77"]
     }
   },
   {
@@ -145,7 +148,8 @@
     "expected": {
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_contract_staffing_kpis"],
-      "must_contain_all": ["0"]
+      "must_contain_all": ["0"],
+      "must_not_contain_any": ["286.41", "308", "480,000", "480k"]
     }
   },
   {

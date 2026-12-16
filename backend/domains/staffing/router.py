@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import datetime as dt
-import logging
-import os
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from backend.core.db import connect, db_session
-from backend.core.exceptions import DomainError, raise_http_for_domain_error
-from backend.core.llm import is_mistral_configured
-from backend.domains.briefs.schemas import BriefLanguage
-from backend.domains.briefs.service import generate_and_persist_project_briefs
+from backend.core.db import db_session
+from backend.core.exceptions import ConflictError, DomainError, raise_http_for_domain_error
 from backend.domains.intake.schemas import LanguageRequirement, RegionCode, SeniorityLevel, WorkMode
+from backend.domains.staffing.coverage import compute_project_state_version
 from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
 from backend.domains.staffing.cutover.schemas import EvaluatedChangeOfPlanResult
 from backend.domains.staffing.cutover.service import (
@@ -23,55 +19,20 @@ from backend.domains.staffing.cutover.service import (
     assign_slot_replacement,
     get_partial_replacement_candidates,
 )
+from backend.domains.staffing.orchestrator import (
+    execute_al_plan_decision,
+    execute_confirm_plan,
+    execute_staff_checkin,
+    schedule_project_briefs_generation,
+)
 from backend.domains.staffing.plan_b import generate_staffing_plans
 from backend.domains.staffing.plan_service import (
-    confirm_plan,
-    decide_plan_by_account_lead,
     mark_request_unfilled_and_alert,
     propose_plan_for_request,
-    respond_staff_checkin,
     withdraw_plan,
 )
 from backend.domains.staffing.read_models import build_active_plan_dict, build_staffing_queue
 from backend.domains.staffing.request_patch_service import patch_staffing_request
-
-logger = logging.getLogger(__name__)
-
-_FR_LANG_MARKERS = ("bonjour", "besoin", "salut", "mission", "semaine", "mois", "client", "sur site", "équipe", "é", "è", "ê", "à")
-
-
-def _detect_project_language(project_id: str) -> BriefLanguage:
-    """Detect project conversation language (fr vs en) from recent user messages."""
-    conn = connect()
-    try:
-        rows = conn.execute(
-            """
-            SELECT tm.content
-            FROM thread_messages tm
-            JOIN conversation_threads ct ON ct.id = tm.thread_id
-            WHERE ct.project_id = ? AND tm.sender_role != 'assistant'
-            ORDER BY tm.rowid DESC LIMIT 4
-            """,
-            (project_id,),
-        ).fetchall()
-    finally:
-        conn.close()
-    if not rows:
-        return "en"
-    blob = " ".join(str(r["content"] or "") for r in rows).lower()
-    fr_hits = sum(1 for tok in _FR_LANG_MARKERS if tok in blob)
-    return "fr" if fr_hits >= 2 else "en"
-
-
-def _maybe_generate_briefs_bg(project_id: str | None) -> None:
-    """Auto-generate cloisonned T4 briefs in background upon plan confirmation (never blocks confirmation)."""
-    if not project_id or not is_mistral_configured() or os.getenv("PYTEST_CURRENT_TEST"):
-        return
-    try:
-        lang = _detect_project_language(project_id)
-        generate_and_persist_project_briefs(project_id, output_language=lang)
-    except Exception:
-        logger.warning("Background T4 brief generation skipped/failed for %s", project_id, exc_info=True)
 
 router = APIRouter(tags=["staffing"])
 
@@ -95,8 +56,40 @@ class ChangeOfPlanResponse(BaseModel):
     cost_usd: float
 
 
+class ProposedSlotInput(BaseModel):
+    """Typed contract for each slot in a proposed staffing plan (P1.6)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    slot_index: int = Field(default=1, ge=1)
+    person_id: str = Field(min_length=1)
+    person_name: str | None = None
+    start_date: dt.date
+    end_date: dt.date
+    allocated_fte: float = Field(default=1.0, ge=0.0, le=1.0)
+    adhoc_hours: float = Field(default=0.0, ge=0.0)
+    role_in_slot: str = "primary"
+    is_handover_overlap: bool = False
+
+
+class ProposedPlanInput(BaseModel):
+    """Typed contract for `POST /api/staffing/requests/{id}/propose` (P1.6)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    strategy: str = "nominal"
+    title: str = "Proposed Plan"
+    rationale_md: str = ""
+    requested_start_date: dt.date | None = None
+    requested_end_date: dt.date | None = None
+    proposed_start_date: str | None = None
+    proposed_end_date: str | None = None
+    fit_score: float = 0.0
+    slots: list[ProposedSlotInput] = Field(min_length=1)
+
+
 class ProposePlanPayload(BaseModel):
-    plan: dict[str, Any]
+    plan: ProposedPlanInput
     send_to_al: bool = False
     client_brief_draft: str | None = None
 
@@ -227,12 +220,13 @@ def get_request_plans(request_id: str, upgrade: bool = False) -> dict[str, Any]:
 
 @router.post("/api/staffing/requests/{request_id}/propose")
 def propose_plan(request_id: str, payload: ProposePlanPayload) -> dict[str, Any]:
-    with db_session() as conn:
+    plan_dict = payload.plan.model_dump(mode="json")
+    with db_session(immediate=True) as conn:
         try:
             return propose_plan_for_request(
                 conn,
                 request_id=request_id,
-                plan_dict=payload.plan,
+                plan_dict=plan_dict,
                 send_to_al=payload.send_to_al,
                 client_brief_draft=payload.client_brief_draft,
             )
@@ -263,36 +257,32 @@ def escalate_unfilled(
 def al_plan_decision(
     plan_id: str, payload: ALDecisionPayload, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
-    with db_session(immediate=True) as conn:
-        try:
-            res = decide_plan_by_account_lead(
-                conn, plan_id=plan_id, decision=payload.decision, reason=payload.reason
-            )
-        except DomainError as exc:
-            raise_http_for_domain_error(exc)
-    if res.get("auto_confirmed"):
-        conf = res.get("confirmation") or {}
-        if not conf.get("already_confirmed"):
-            background_tasks.add_task(_maybe_generate_briefs_bg, conf.get("project_id"))
-    return res
+    try:
+        res, _meta = execute_al_plan_decision(
+            plan_id=plan_id,
+            decision=payload.decision,
+            reason=payload.reason,
+            background_tasks=background_tasks,
+        )
+        return res
+    except DomainError as exc:
+        raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/allocations/{allocation_id}/staff-checkin")
 def staff_checkin(
     allocation_id: str, payload: StaffCheckinPayload, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
-    with db_session(immediate=True) as conn:
-        try:
-            res = respond_staff_checkin(
-                conn, allocation_id=allocation_id, decision=payload.decision, feedback=payload.feedback
-            )
-        except DomainError as exc:
-            raise_http_for_domain_error(exc)
-    if res.get("auto_confirmed"):
-        conf = res.get("confirmation") or {}
-        if not conf.get("already_confirmed"):
-            background_tasks.add_task(_maybe_generate_briefs_bg, conf.get("project_id"))
-    return res
+    try:
+        res, _meta = execute_staff_checkin(
+            allocation_id=allocation_id,
+            decision=payload.decision,
+            feedback=payload.feedback,
+            background_tasks=background_tasks,
+        )
+        return res
+    except DomainError as exc:
+        raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/plans/{plan_id}/withdraw")
@@ -320,25 +310,26 @@ def confirm_staffing_plan(
     payload: ConfirmPlanPayload | None = None,
 ) -> dict[str, Any]:
     force = payload.force_staff_approval if payload else False
-    with db_session(immediate=True) as conn:
-        try:
-            res = confirm_plan(conn, plan_id=plan_id, force_staff_approval=force)
-        except DomainError as exc:
-            raise_http_for_domain_error(exc)
-    if not res.get("already_confirmed"):
-        background_tasks.add_task(_maybe_generate_briefs_bg, res.get("project_id"))
-    return res
+    try:
+        return execute_confirm_plan(
+            plan_id=plan_id,
+            force_staff_approval=force,
+            background_tasks=background_tasks,
+        )
+    except DomainError as exc:
+        raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/projects/{project_id}/apply-change")
 def apply_change_on_project(project_id: str, payload: ApplyChangePayload) -> dict[str, Any]:
-    """Parse a free-text Change of Plan via T2 (`Large 4 r=low`) and execute deterministic R7 cutover!"""
+    """Parse a free-text Change of Plan via T2 (`Large 4 r=low`) and execute deterministic R7 cutover with OCC (P1.2)!"""
     ref = payload.reference_date or dt.date.today()
 
-    # Step 1: Read active plan in a short DB session (no lock held during Mistral inference)
+    # Step 1: Read active plan & optimistic-concurrency state version in a short DB session
     with db_session() as conn:
         try:
             active_plan = build_active_plan_dict(conn, project_id)
+            snapshot_version = compute_project_state_version(conn, project_id)
         except DomainError as exc:
             raise_http_for_domain_error(exc)
 
@@ -352,9 +343,18 @@ def apply_change_on_project(project_id: str, payload: ApplyChangePayload) -> dic
     if not trace.schema_valid or trace.evaluated is None:
         raise HTTPException(status_code=502, detail=trace.error or "Change parsing failed.")
 
-    # Step 3: Persist deterministic R7 cutover in a short transactional write session
-    with db_session() as conn:
-        applied = apply_cutover_change(conn, project_id=project_id, evaluated=trace.evaluated, reference_date=ref)
+    # Step 3: Persist deterministic R7 cutover under `BEGIN IMMEDIATE` + OCC version check
+    will_mutate = trace.evaluated.overall_status == "ready_for_replan" and bool(trace.evaluated.actions)
+    with db_session(immediate=will_mutate) as conn:
+        try:
+            if will_mutate and snapshot_version and compute_project_state_version(conn, project_id) != snapshot_version:
+                raise ConflictError(
+                    "Project state changed concurrently while AI inference was running. "
+                    "Please retry so the change-of-plan runs against the latest state."
+                )
+            applied = apply_cutover_change(conn, project_id=project_id, evaluated=trace.evaluated, reference_date=ref)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
     return {
         "model": trace.model,
@@ -388,5 +388,5 @@ def assign_midflight_replacement(
         except DomainError as exc:
             raise_http_for_domain_error(exc)
     if project_id:
-        background_tasks.add_task(_maybe_generate_briefs_bg, project_id)
+        schedule_project_briefs_generation(project_id, background_tasks=background_tasks)
     return res

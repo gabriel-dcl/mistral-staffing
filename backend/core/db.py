@@ -120,11 +120,20 @@ def _migrate_request_skills_weight(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE request_skills ADD COLUMN weight REAL NOT NULL DEFAULT 1.0;")
 
 
+def _migrate_plan_requested_dates(conn: sqlite3.Connection) -> None:
+    """Keep the original request window for B3. Historical proposals cannot be backfilled safely."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(staffing_plans)")}
+    for column in ("requested_start_date", "requested_end_date"):
+        if column not in cols:
+            conn.execute(f"ALTER TABLE staffing_plans ADD COLUMN {column} TEXT")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     ddl = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(ddl)
     _migrate_staffing_requests_region_global(conn)
     _migrate_request_skills_weight(conn)
+    _migrate_plan_requested_dates(conn)
     conn.commit()
 
 

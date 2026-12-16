@@ -14,14 +14,23 @@ AI-native staffing platform built for **Account Leads**, **Staffing Managers**, 
 
 ## Evaluation & Test Coverage
 
-- **212 / 212 offline CI tests (`pytest -q`)**:
-  - **134+ full-stack HTTP + 420-profile SQLite E2E & domain-invariant journeys** (`tests/test_e2e_workflows.py`, `tests/test_e2e_redteam_gaps.py`, `tests/test_p0_domain_invariants.py`, incl. unified `coverage.py`, R8 financial isolation, R9 API/SSE/Slack redaction, `BEGIN IMMEDIATE`, Layer-3 DLP & Unicode FTS5) + **Slack 4-role E2E suite** (`tests/test_slack_integration.py`).
-  - **12 Golden Traces** (`1A–1F`, `2A–2C`, Plan B1/B2 `0.25 FTE` Senior Advisor/B3) + **420-step randomized State-Machine Fuzzer** (`tests/test_state_machine_fuzzer.py`) verifying **18 strict global invariants** (`INV-1..18`: R5/R7/R8/SSE, pre-sales isolation, slot coverage & zero double-counting).
-- **191 AI Eval Cases (`171` dev + `20` strengthened blind held-out)** powered by our Unified Step 1 `Small 4` Topic & Casual Router + `Large 4 (r=low)` domain contracts (all 6 suites freshly verified post-decontamination & post-hardening):
-  - **Blind Held-Out Generalization (`evals/blind_generalization/`, 20 brand-new unseen cases across T1/T1b/T2/T4+DLP/T5, real `anchor_date=today()` SQLite KPIs)**: **20/20 (100% live, 0% leakage, p50 15.7s)** — [`eval_run_20261216_212148.md`](evals/results/eval_run_20261216_212148.md).
-  - **T1** Intake (**51/54 = 94.4%** post-decontamination, **-18% p50 latency `16.3s`**, **-15% cost** — [`eval_run_20261216_205241.md`](evals/results/eval_run_20261216_205241.md)), **T1b** Corrections & Offer Q&A (**37/38 = 97.4%** — [`eval_run_20261216_212429.md`](evals/results/eval_run_20261216_212429.md)), **T2** Change of Plan & Role Pivots (**38/38 = 100%** — [`eval_run_20261216_212444.md`](evals/results/eval_run_20261216_212444.md)), **T4** Cloisonned Briefs R9 + Layer-3 DLP (**24/24 = 100%, 0% leak** — [`eval_run_20261216_204807.md`](evals/results/eval_run_20261216_204807.md)), **T5** Leadership Q&A structured `LeadershipToolPlan` + prorated `Unfilled Demand` (**17/17 = 100%** — [`eval_run_20261216_214542.md`](evals/results/eval_run_20261216_214542.md)), plus **56 live multi-role E2E journeys** (`evals/e2e_live_journeys.py`).
+- **Evaluation & Test Coverage**
+  - **223 offline CI tests (`pytest -q`)**: full-stack HTTP + 420-profile SQLite E2E journeys, unified `coverage.py` & P0/P1 domain invariants (`tests/test_p0_domain_invariants.py`, `tests/test_p1_engineering_hardening.py`), Slack 4-role E2E (`tests/test_slack_integration.py`), **12 Golden Traces**, and a **420-step randomized State-Machine Fuzzer** (`tests/test_state_machine_fuzzer.py`) verifying **18 invariants** (`INV-1..18`).
+  - **191 AI Eval Cases (`171` dev + `20` strengthened blind held-out)** powered by our Step-1 `Small 4` Topic & Casual Router + `Large 4 (r=low)` domain contracts (all 6 suites re-run post-decontamination; strict boundary-aware T5 & action-set T2 assertions):
+    - **Blind Held-Out Generalization (`evals/blind_generalization/`, 20 unseen cases across T1/T1b/T2/T4+DLP/T5, `anchor_date=today()`)**: **20/20 (100%, 0 observed leaks, p50 15.7s)** — [`eval_run_20261216_212148.md`](evals/results/eval_run_20261216_212148.md).
+    - **T1** Intake (**51/54 = 94.4%**, p50 `16.3s` — [`eval_run_20261216_205241.md`](evals/results/eval_run_20261216_205241.md)), **T1b** Corrections & Offer Q&A (**37/38 = 97.4%**, p50 `6.6s` — [`eval_run_20261216_212429.md`](evals/results/eval_run_20261216_212429.md)), **T2** Change of Plan & Cutover (**38/38 = 100%**, p50 `7.2s` — [`eval_run_20261216_212444.md`](evals/results/eval_run_20261216_212444.md)), **T4** Cloisonned Briefs + Layer-3 DLP (**24/24 = 100%, 0 observed leaks** — [`eval_run_20261216_204807.md`](evals/results/eval_run_20261216_204807.md)), **T5** Leadership Q&A (**17/17 = 100%** — [`eval_run_20261216_214542.md`](evals/results/eval_run_20261216_214542.md)), plus **56 live multi-role E2E journeys** (`evals/e2e_live_journeys.py`).
 - **Design & Architecture Docs (`docs/`)**:
   - [`docs/eval-decisions.md`](docs/eval-decisions.md) · [`docs/ai-pipeline-v3.html`](docs/ai-pipeline-v3.html) · [`docs/request-lifecycle-graph.html`](docs/request-lifecycle-graph.html) · [`docs/prompts-review.html`](docs/prompts-review.html) · [`docs/data-schema.md`](docs/data-schema.md) · [`docs/fake-cases.md`](docs/fake-cases.md) · [`docs/ai-and-integrations-contract.md`](docs/ai-and-integrations-contract.md) · [`docs/slack-setup-guide.md`](docs/slack-setup-guide.md).
+
+## Architecture Trade-offs & Known Limitations
+
+This repository is engineered as a production-shaped **single-node demo & evaluation harness**; key assumptions and trade-offs are explicit by design:
+
+1. **SQLite WAL Single-Node vs Horizontal Multi-Worker Scale**: Using SQLite (`WAL` + `BEGIN IMMEDIATE` write locks + optimistic concurrency version checks across LLM inference) gives zero-Docker local reproducibility and sub-30ms matching for 420 specialists. Horizontal multi-instance production deployment would migrate the 19-table 3NF schema to PostgreSQL (`SELECT ... FOR UPDATE`) and replace the in-process `EventBus` with Redis Streams / PubSub.
+2. **Demo Persona Switcher vs Production Authentication / RBAC**: The top-right persona selector (`Account Lead`, `Staffing Manager`, `Specialist`, `VP Leadership`) and `?role=` SSE filtering enable single-user 4-role demos. Production deployment requires SSO/OIDC JWT verification so role scoping is derived strictly from authenticated server-side claims rather than client query parameters.
+3. **Defense-in-Depth DLP vs Formal Confidentiality Proof**: Layer 1 field whitelisting structurally prevents `internal_only_metadata` from entering brief prompts, and Layer 3 (`scan_brief_for_leaks`) catches structured leakage patterns (rates, competing active customers, medical/HR keywords, XML tags). However, regex/entity DLP cannot formally prove zero paraphrased leakage from untrusted free-text notes — which is why all generated briefs enforce `is_draft_only=True` for human review before external send.
+4. **Latency vs Accuracy Model Routing**: Running `T1/T1b/T2/T4/T5` on `mistral-large-latest` (`reasoning_effort="low"`) prioritizes multilingual accuracy and prompt-injection resistance (~$25/mo at 400 specialists) at the cost of `6–16s` p50 extraction latency. Perceived latency is mitigated via sub-second `mistral-small-latest` Step-1 casual routing (`~0.6s`), live Slack `⏳` placeholders updated in place, and asynchronous background T4 brief generation.
+5. **Known Un-Overfit Eval Residuals**: On post-decontamination dev benchmarks, `T1` has 3 residual misses (`51/54 = 94.4%`, e.g., inferring client industry from bare brand names belongs in CRM account metadata rather than FTS5 skill aliases) and `T1b` has 1 miss (`37/38 = 97.4%`, Step-1 router taking `pass_through` on a combined FTE+skill follow-up). Both are left intentionally un-gamed and documented in [`docs/eval-decisions.md`](docs/eval-decisions.md).
 
 ## Quick Start
 
@@ -37,7 +46,7 @@ uv sync
 # Optional: enable live Slack Socket Mode
 uv sync --extra slack
 
-# Run all 212 unit, golden-trace, fuzzer, Slack & HTTP E2E tests (no API key needed):
+# Run all 223 unit, golden-trace, fuzzer, Slack & HTTP E2E tests (no API key needed):
 uv run pytest -q
 
 # Validate all 191 eval cases (171 dev + 20 blind) offline:

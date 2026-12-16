@@ -7,10 +7,13 @@ Source of truth: docs/fake-cases.md
 from __future__ import annotations
 
 import datetime as dt
+import sqlite3
+from collections.abc import Iterator
 
 import pytest
 
-from backend.core.db import connect
+from backend.core.db import connect, init_schema
+from backend.core.exceptions import ConflictError
 from backend.core.seed import seed_database
 from backend.domains.analytics.kpis import get_contract_staffing_kpis, get_unfilled_demand
 from backend.domains.briefs.ics import build_google_calendar_url, build_ics_event
@@ -37,6 +40,7 @@ from backend.domains.staffing.plan_service import (
     propose_plan_for_request,
     respond_staff_checkin,
 )
+from backend.domains.staffing.request_patch_service import patch_staffing_request
 
 
 def _customer_x_ready_extraction(*, work_mode: str = "remote_ok", city: str | None = None) -> LLMIntakeExtraction:
@@ -157,6 +161,92 @@ def test_variant_1b_partial_cover_plans_b_al_reject_b3_confirm_relay_2_23_fte() 
     kpi_after = get_contract_staffing_kpis(conn, month="2026-03", region="EMEA")
     delta_fte = round(kpi_after["staffed_fte_on_contracts"] - kpi_before["staffed_fte_on_contracts"], 2)
     assert delta_fte == pytest.approx(2.23, abs=0.02)
+
+
+@pytest.fixture
+def b3_option() -> Iterator[tuple[sqlite3.Connection, str, dict]]:
+    conn = connect(":memory:")
+    try:
+        seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
+        saved = persist_intake_result(conn, evaluate_intake(_customer_x_ready_extraction()))
+        rid = saved["request_ids"][1]
+        plans = generate_staffing_plans(conn, rid)["plans"]
+        yield conn, rid, next(p for p in plans if p["strategy"] == "date_shift")
+    finally:
+        conn.close()
+
+
+def test_b3_preview_before_extension_cannot_supersede_a_fresh_plan(b3_option) -> None:
+    conn, rid, old_option = b3_option
+    patch_staffing_request(conn, rid, {"end_date": "2026-05-29"})
+    fresh = generate_staffing_plans(conn, rid)["plans"][0]
+    current = propose_plan_for_request(conn, request_id=rid, plan_dict=fresh)
+
+    with pytest.raises(ConflictError, match="Stale"):
+        propose_plan_for_request(conn, request_id=rid, plan_dict=old_option)
+
+    req = conn.execute("SELECT end_date FROM staffing_requests WHERE id = ?", (rid,)).fetchone()
+    assert req["end_date"] == "2026-05-29"
+    holds = conn.execute(
+        "SELECT DISTINCT plan_id FROM allocations WHERE request_id = ? AND status = 'proposed'", (rid,)
+    ).fetchall()
+    assert [row["plan_id"] for row in holds] == [current["plan_id"]]
+
+
+@pytest.mark.parametrize(
+    "start, end", [("2026-03-01", "2026-05-29"), ("2026-03-08", "2026-05-07")]
+)
+def test_b3_confirmation_rechecks_original_dates_even_when_duration_is_unchanged(
+    b3_option, start: str, end: str
+) -> None:
+    conn, rid, option = b3_option
+    proposal = propose_plan_for_request(conn, request_id=rid, plan_dict=option)
+    # Simulate drift without the UI's automatic supersession to exercise the final guard.
+    conn.execute(
+        "UPDATE staffing_requests SET start_date = ?, end_date = ? WHERE id = ?", (start, end, rid)
+    )
+    with pytest.raises(ConflictError, match="Stale"):
+        confirm_plan(conn, plan_id=proposal["plan_id"], force_staff_approval=True)
+    req = conn.execute(
+        "SELECT status, start_date, end_date FROM staffing_requests WHERE id = ?", (rid,)
+    ).fetchone()
+    assert tuple(req) == ("proposed", start, end)
+    assert not conn.execute(
+        "SELECT 1 FROM allocations WHERE request_id = ? AND status = 'confirmed'", (rid,)
+    ).fetchone()
+
+
+def test_b3_legacy_proposal_requires_new_matching_after_schema_upgrade(b3_option) -> None:
+    conn, rid, option = b3_option
+    proposal = propose_plan_for_request(conn, request_id=rid, plan_dict=option)
+    # Recreate the previous schema on the isolated in-memory database.
+    conn.execute("ALTER TABLE staffing_plans DROP COLUMN requested_start_date")
+    conn.execute("ALTER TABLE staffing_plans DROP COLUMN requested_end_date")
+    init_schema(conn)
+    init_schema(conn)
+    with pytest.raises(ConflictError, match="Stale"):
+        confirm_plan(conn, plan_id=proposal["plan_id"], force_staff_approval=True)
+    refreshed = generate_staffing_plans(conn, rid)["plans"]
+    new_shift = next(p for p in refreshed if p["strategy"] == "date_shift")
+    new_proposal = propose_plan_for_request(conn, request_id=rid, plan_dict=new_shift)
+    result = confirm_plan(conn, plan_id=new_proposal["plan_id"], force_staff_approval=True)
+    assert result["status"] == "confirmed"
+
+
+def test_b3_current_option_preserves_duration_and_updates_contract_dates(b3_option) -> None:
+    conn, rid, option = b3_option
+    shortened = {**option, "proposed_end_date": "2026-04-30"}
+    with pytest.raises(ConflictError, match="duration"):
+        propose_plan_for_request(conn, request_id=rid, plan_dict=shortened)
+    proposal = propose_plan_for_request(conn, request_id=rid, plan_dict=option)
+    confirm_plan(conn, plan_id=proposal["plan_id"], force_staff_approval=True)
+    row = conn.execute(
+        """SELECT sr.status, sr.start_date, sr.end_date, p.contract_start_date, p.contract_end_date
+           FROM staffing_requests sr JOIN projects p ON p.id = sr.project_id WHERE sr.id = ?""",
+        (rid,),
+    ).fetchone()
+    shifted = (option["proposed_start_date"], option["proposed_end_date"])
+    assert tuple(row) == ("confirmed", *shifted, *shifted)
 
 
 def test_variant_1c_hard_onsite_paris_excludes_non_paris_and_cross_region() -> None:

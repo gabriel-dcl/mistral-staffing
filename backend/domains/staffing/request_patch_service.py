@@ -62,12 +62,17 @@ def _validate_and_resolve_dates(
 ) -> tuple[str | None, str | None, str | None]:
     start_date = updates["start_date"] if "start_date" in updates else req["start_date"]
     end_date = updates["end_date"] if "end_date" in updates else req["end_date"]
+    dates_actually_changed = (
+        ("start_date" in updates and (updates["start_date"] or None) != (req["start_date"] or None))
+        or ("end_date" in updates and (updates["end_date"] or None) != (req["end_date"] or None))
+    )
     if "workshop_datetime_iso" in updates:
         ws_dt = updates["workshop_datetime_iso"]
-    elif "start_date" in updates or "end_date" in updates:
-        # Caller explicitly patched start_date/end_date on a workshop -> do not snap back to stale workshop_datetime_utc!
+    elif dates_actually_changed:
+        # Caller genuinely changed start_date/end_date on a workshop -> do not snap back to stale workshop_datetime_utc!
         ws_dt = None
     else:
+        # Preserve exact workshop timestamp when only unrelated fields (e.g. region/customer) were submitted (P1.4)
         ws_dt = req["workshop_datetime_utc"]
 
     if ws_dt:
@@ -190,26 +195,48 @@ def patch_staffing_request(
 
     skills_summary = str(req["skills_summary"] or "")
     exp = json.loads(req["search_expansion_json"] or "{}")
+    skills_changed = False
     if "primary_skill_slugs" in updates and updates["primary_skill_slugs"] is not None:
-        norm_skills = [normalize_slug(s) for s in updates["primary_skill_slugs"] if normalize_slug(s)]
-        canonical_prim = [s for s in norm_skills if s in CANONICAL_SKILL_SLUGS]
-        emerging_prim = [s for s in norm_skills if s not in CANONICAL_SKILL_SLUGS]
-        conn.execute(
-            "DELETE FROM request_skills WHERE request_id = ?",
+        norm_skills = list(dict.fromkeys(normalize_slug(s) for s in updates["primary_skill_slugs"] if normalize_slug(s)))
+        existing_skill_rows = conn.execute(
+            """
+            SELECT s.slug, COALESCE(rs.weight, 1.0) AS weight
+            FROM request_skills rs JOIN skills s ON s.id = rs.skill_id
+            WHERE rs.request_id = ? AND rs.requirement_type = 'must_have'
+            """,
             (request_id,),
-        )
-        for sk in norm_skills:
-            sk_id = ensure_skill_id(conn, sk)
+        ).fetchall()
+        existing_weights = {str(r["slug"]): float(r["weight"]) for r in existing_skill_rows}
+        existing_summary_set = {
+            normalize_slug(s) for s in skills_summary.split(",") if normalize_slug(s)
+        }
+        existing_skill_set = set(existing_weights.keys()) | existing_summary_set
+        if set(norm_skills) != existing_skill_set:
+            skills_changed = True
+            canonical_prim = [s for s in norm_skills if s in CANONICAL_SKILL_SLUGS]
+            emerging_prim = [s for s in norm_skills if s not in CANONICAL_SKILL_SLUGS]
+            prev_weighted = dict(exp.get("weighted_skills") or {})
             conn.execute(
-                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'must_have', 1.0)",
-                (request_id, sk_id),
+                "DELETE FROM request_skills WHERE request_id = ?",
+                (request_id,),
             )
-        exp["explicit_primary_skills"] = canonical_prim
-        exp["emerging_skills"] = emerging_prim
-        exp["weighted_skills"] = {sk: 1.0 for sk in canonical_prim}
-        exp["expanded_from_jobs"] = []
-        skills_summary = ", ".join(norm_skills)
+            new_weighted: dict[str, float] = {}
+            for sk in norm_skills:
+                sk_id = ensure_skill_id(conn, sk)
+                w = float(existing_weights.get(sk, prev_weighted.get(sk, 1.0)))
+                conn.execute(
+                    "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'must_have', ?)",
+                    (request_id, sk_id, w),
+                )
+                if sk in CANONICAL_SKILL_SLUGS:
+                    new_weighted[sk] = w
+            exp["explicit_primary_skills"] = canonical_prim
+            exp["emerging_skills"] = emerging_prim
+            exp["weighted_skills"] = new_weighted
+            exp["expanded_from_jobs"] = []
+            skills_summary = ", ".join(norm_skills)
 
+    languages_changed = False
     if "required_languages" in updates and updates["required_languages"] is not None:
         validated_langs: list[tuple[str, str]] = []
         for lg in updates["required_languages"]:
@@ -222,12 +249,38 @@ def patch_staffing_request(
             if level not in ("conversational", "fluent", "native"):
                 raise DomainValidationError(f"Invalid language min_level '{level}'.")
             validated_langs.append((code, level))
-        conn.execute("DELETE FROM request_languages WHERE request_id = ?", (request_id,))
-        for code, level in validated_langs:
-            conn.execute(
-                "INSERT OR IGNORE INTO request_languages (request_id, language_code, min_level) VALUES (?, ?, ?)",
-                (request_id, code, level),
-            )
+        existing_langs = sorted(
+            (str(r["language_code"]).strip().lower(), str(r["min_level"]).strip().lower())
+            for r in conn.execute(
+                "SELECT language_code, min_level FROM request_languages WHERE request_id = ?", (request_id,)
+            ).fetchall()
+        )
+        if sorted(set(validated_langs)) != existing_langs:
+            languages_changed = True
+            conn.execute("DELETE FROM request_languages WHERE request_id = ?", (request_id,))
+            for code, level in validated_langs:
+                conn.execute(
+                    "INSERT OR IGNORE INTO request_languages (request_id, language_code, min_level) VALUES (?, ?, ?)",
+                    (request_id, code, level),
+                )
+
+    structural_changed = any(
+        [
+            headcount != int(req["headcount_needed"]),
+            abs(fte - float(req["fte_per_slot"] or 0.0)) > 1e-6,
+            abs(adhoc_hours - float(req["adhoc_hours"] or 0.0)) > 1e-6,
+            (start_date or None) != (req["start_date"] or None),
+            (end_date or None) != (req["end_date"] or None),
+            (ws_dt or None) != (req["workshop_datetime_utc"] or None),
+            (str(region).upper() if region else None) != (str(req["region"]).upper() if req["region"] else None),
+            (str(city).lower() if city else None) != (str(req["city"]).lower() if req["city"] else None),
+            (work_mode or None) != (req["work_mode"] or None),
+            (min_seniority or None) != (req["min_seniority"] or None),
+            bool(exclusive_focus) != bool(req["exclusive_focus"]),
+            skills_changed,
+            languages_changed,
+        ]
+    )
 
     missing = _compute_missing_blocking_fields(
         kind=kind,
@@ -244,7 +297,7 @@ def patch_staffing_request(
     new_status = cur_status
     if cur_status in ("needs_info", "ready", "unfilled"):
         new_status = "needs_info" if missing else "ready"
-    elif cur_status == "proposed" and request_fields_touched:
+    elif cur_status == "proposed" and structural_changed:
         _supersede_request_active_plans(conn, request_id, now_iso)
         restored = _restore_request_status_after_proposal_cleared(conn, request_id, now_iso)
         new_status = "needs_info" if (missing and restored == "ready") else restored

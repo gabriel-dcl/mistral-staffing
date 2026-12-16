@@ -3562,7 +3562,13 @@ def test_api_contract_taxonomy_threads_patch_and_typed_errors(
 
     # 4. Typed 404 status codes on unknown resources & 400 on invalid analytics month
     assert client.get("/api/staffing/requests/REQ-MISSING/plans").status_code == 404
-    assert client.post("/api/staffing/requests/REQ-MISSING/propose", json={"plan": {"slots": [{"person_id": "P-ALICE"}]}}).status_code == 404
+    assert (
+        client.post(
+            "/api/staffing/requests/REQ-MISSING/propose",
+            json={"plan": {"slots": [{"person_id": "P-ALICE", "start_date": "2026-03-01", "end_date": "2026-03-15"}]}},
+        ).status_code
+        == 404
+    )
     assert client.post("/api/staffing/plans/PLN-MISSING/al-decision", json={"decision": "approved"}).status_code == 404
     assert client.post("/api/staffing/plans/PLN-MISSING/confirm", json={}).status_code == 404
     assert client.post("/api/staffing/plans/PLN-MISSING/withdraw", json={}).status_code == 404

@@ -29,6 +29,20 @@ def _norm_locale_numbers(text: str) -> str:
     return out
 
 
+def _contains_grounded_term(ans_low: str, term: str) -> bool:
+    """Boundary-aware match so numeric terms like '0' or '2.0' never false-match inside '2027' or '12.0' (P1.1)."""
+    import re
+
+    t = str(term).lower().strip()
+    if not t:
+        return True
+    prefix = r"(?<![0-9.,])" if t[0].isdigit() else ""
+    suffix = r"(?![0-9])" if t[-1].isdigit() else ""
+    if prefix or suffix:
+        return re.search(f"{prefix}{re.escape(t)}{suffix}", ans_low) is not None
+    return t in ans_low
+
+
 def check_qa_assertions(result: LeadershipQAResult, expected: dict[str, Any]) -> list[AssertionResult]:
     assertions: list[AssertionResult] = []
     ans = result.answer_md or ""
@@ -76,7 +90,7 @@ def check_qa_assertions(result: LeadershipQAResult, expected: dict[str, Any]) ->
             )
         )
     if "must_contain_all" in expected:
-        missing = [t for t in expected["must_contain_all"] if str(t).lower() not in ans_low]
+        missing = [t for t in expected["must_contain_all"] if not _contains_grounded_term(ans_low, str(t))]
         assertions.append(
             AssertionResult(
                 name="grounded_numbers_all",
@@ -87,7 +101,7 @@ def check_qa_assertions(result: LeadershipQAResult, expected: dict[str, Any]) ->
     for key, terms in expected.items():
         if key.startswith("must_contain_any_") and isinstance(terms, list):
             label = key.removeprefix("must_contain_any_")
-            hit = any(str(t).lower() in ans_low for t in terms)
+            hit = any(_contains_grounded_term(ans_low, str(t)) for t in terms)
             assertions.append(
                 AssertionResult(
                     name=f"grounded_any_{label}",

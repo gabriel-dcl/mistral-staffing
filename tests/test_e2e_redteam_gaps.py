@@ -17,7 +17,9 @@ from fastapi.testclient import TestClient
 
 from backend.core.config import get_settings
 from backend.core.db import connect
+from backend.core.exceptions import DomainValidationError
 from backend.core.seed import seed_database
+from backend.domains.analytics.kpis import get_unfilled_demand
 from backend.domains.briefs.agent import BriefAgent, BriefRunTrace
 from backend.domains.briefs.schemas import EvaluatedBriefResult
 from backend.domains.briefs.service import generate_and_persist_project_briefs
@@ -29,12 +31,17 @@ from backend.domains.intake.schemas import (
     LLMIntakeExtraction,
     PatchOperation,
 )
+from backend.domains.staffing.coverage import evaluate_request_coverage
 from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent, ChangeOfPlanRunTrace
 from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
 from backend.domains.staffing.cutover.schemas import (
     ActionParam,
     LLMChangeAction,
     LLMChangeOfPlanExtraction,
+)
+from backend.domains.staffing.cutover.service import (
+    assign_slot_replacement,
+    describe_partial_cutover,
 )
 from backend.domains.talent.capacity import compute_person_window_availability
 from backend.main import app
@@ -644,7 +651,7 @@ def test_e2e_t2_headcount_drop_respects_named_specialist(
     )
     conn = connect(db_file)
     s1, s2 = conn.execute(
-        "SELECT a.id, p.full_name FROM allocations a JOIN people p ON p.id=a.person_id WHERE a.request_id=? ORDER BY a.slot_index",
+        "SELECT a.id, a.person_id, p.full_name FROM allocations a JOIN people p ON p.id=a.person_id WHERE a.request_id=? ORDER BY a.slot_index",
         (rid,),
     ).fetchall()
     conn.close()
@@ -668,17 +675,67 @@ def test_e2e_t2_headcount_drop_respects_named_specialist(
             )
         ],
     )
-    client.post(
+    response = client.post(
         f"/api/intake/threads/{tid}/message",
         json={"message": f"Drop {s1['full_name']} starting March 20, keep {s2['full_name']}", "reference_date": "2026-03-10"},
-    ).raise_for_status()
+    )
+    response.raise_for_status()
+    assert response.json()["applied"]["preserved_allocation_ids"] == [s2["id"]]
 
     conn = connect(db_file)
     st1 = conn.execute("SELECT status, end_date FROM allocations WHERE id=?", (s1["id"],)).fetchone()
-    st2 = conn.execute("SELECT status, end_date FROM allocations WHERE id=?", (s2["id"],)).fetchone()
+    st2 = conn.execute(
+        "SELECT status, slot_index, start_date, end_date FROM allocations WHERE id=?", (s2["id"],)
+    ).fetchone()
+    req = conn.execute("SELECT status, headcount_needed FROM staffing_requests WHERE id=?", (rid,)).fetchone()
+    cov = evaluate_request_coverage(conn, rid)
+    april = get_unfilled_demand(conn, month="2026-04")
     conn.close()
     assert st1["status"] == "completed" and st1["end_date"] == "2026-03-19"
     assert st2["status"] == "confirmed" and st2["end_date"] == "2026-04-30"
+    assert st2["slot_index"] == 2 and st2["start_date"] == "2026-03-02"
+    assert req["headcount_needed"] == 1 and req["status"] == "confirmed"
+    assert cov.fully_covered_slots == 1 and not cov.gaps and cov.prorated_open_fte == 0
+    assert rid not in {row["request_id"] for row in april["open_requests"]}
+
+    # A later expansion must open a new position, without reviving #1 or displacing #2.
+    _install_scripted_t2(monkeypatch, [
+        LLMChangeOfPlanExtraction(
+            intent="change_of_plan",
+            actions=[
+                LLMChangeAction(
+                    action_type="change_headcount",
+                    params=[
+                        ActionParam(key="target_req_id", value=rid),
+                        ActionParam(key="new_headcount", value="2"),
+                        ActionParam(key="effective_date", value="2026-04-01"),
+                    ],
+                )
+            ],
+        )
+    ])
+    client.post(
+        f"/api/intake/threads/{tid}/message",
+        json={"message": "Add a second engineer from April 1", "reference_date": "2026-03-25"},
+    ).raise_for_status()
+    conn = connect(db_file)
+    try:
+        gap = describe_partial_cutover(conn, rid)
+        assert gap and gap["slot_index"] == 3 and gap["cutover_date"] == "2026-04-01"
+        assert gap["reason"] == "headcount_expansion" and gap["remaining_gaps_count"] == 1
+        assignment = {
+            "request_id": rid,
+            "person_id": s1["person_id"],
+            "start_date": "2026-04-01",
+            "end_date": "2026-04-30",
+        }
+        with pytest.raises(DomainValidationError, match="slot_index"):
+            assign_slot_replacement(conn, slot_index=1, **assignment)
+        result = assign_slot_replacement(conn, slot_index=3, **assignment)
+        assert result["request_status"] == "confirmed"
+        assert evaluate_request_coverage(conn, rid).fully_covered_slots == 2
+    finally:
+        conn.close()
 
 
 # -----------------------------------------------------------------------------

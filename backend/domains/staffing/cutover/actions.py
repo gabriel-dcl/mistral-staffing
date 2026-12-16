@@ -15,10 +15,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from backend.core.db import ensure_skill_id
+from backend.core.exceptions import ConflictError
 from backend.core.taxonomy import CANONICAL_JOBS_BY_SLUG, CANONICAL_SKILL_SLUGS
 from backend.domains.staffing.coverage import (
     derive_request_status_from_coverage,
     evaluate_request_coverage,
+    required_slot_indices,
     sync_project_contract_bounds,
 )
 from backend.domains.staffing.cutover.schemas import (
@@ -537,80 +539,103 @@ def _apply_change_contract_value(ctx: CutoverContext, act: EvaluatedChangeAction
     )
 
 
+def _reduce_slots(
+    ctx: CutoverContext,
+    act: EvaluatedChangeAction,
+    slots: list[int],
+    new_hc: int,
+) -> list[int]:
+    """Retire the named slot first, then the last slots, without renumbering survivors."""
+    cut_d, day_before = _action_cutover(ctx, act)
+    allocs = ctx.conn.execute(
+        """
+        SELECT a.*, p.full_name FROM allocations a JOIN people p ON p.id = a.person_id
+        WHERE a.request_id = ? AND a.status IN ('confirmed', 'proposed')
+        """,
+        (act.target_req_id,),
+    ).fetchall()
+    if act.target_person_name:
+        named = {
+            int(a["slot_index"])
+            for a in allocs
+            if a["full_name"].casefold() == act.target_person_name.casefold()
+            and a["role_in_slot"] != "senior_advisor"
+            and a["end_date"] >= cut_d.isoformat()
+            and a["slot_index"] in slots
+        }
+        if len(named) != 1:
+            raise ConflictError(
+                f"Cannot identify one active slot for {act.target_person_name} on {act.target_req_id}."
+            )
+        slots = [idx for idx in slots if idx not in named]
+
+    kept = slots[:new_hc]
+    # A retired slot may also have an incoming relay. Freeze every segment at the same boundary.
+    for a in allocs:
+        if a["slot_index"] not in kept:
+            _r7_release_or_split_allocation(
+                ctx.conn,
+                a,
+                cutover_d=cut_d,
+                day_before=day_before,
+                now_iso=ctx.now_iso,
+                completed_ids=ctx.completed_ids,
+                released_ids=ctx.released_ids,
+            )
+    return kept
+
+
 def _apply_change_headcount(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
     if not act.target_req_id or act.new_headcount is None:
         return
     conn = ctx.conn
-    cut_d, day_before = _action_cutover(ctx, act)
+    rid = act.target_req_id
     new_hc = int(act.new_headcount)
-    cur_req = conn.execute(
+    req = conn.execute(
         "SELECT status, headcount_needed, start_date, search_expansion_json FROM staffing_requests WHERE id = ?",
-        (act.target_req_id,),
+        (rid,),
     ).fetchone()
-    old_hc = int(cur_req["headcount_needed"] or 1) if cur_req else 1
-    conn.execute(
-        "UPDATE staffing_requests SET headcount_needed = ?, updated_at = ? WHERE id = ?",
-        (new_hc, ctx.now_iso, act.target_req_id),
-    )
-    cov_before = evaluate_request_coverage(conn, act.target_req_id)
-    if cov_before.active_confirmed_allocations == 0 and not cov_before.has_completed_history:
-        if cur_req and str(cur_req["status"]) == "proposed":
-            _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
-            conn.execute(
-                "UPDATE staffing_requests SET status = 'ready', updated_at = ? WHERE id = ?",
-                (ctx.now_iso, act.target_req_id),
-            )
-        ctx.replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
-    elif new_hc > old_hc:
-        exp = json.loads((cur_req["search_expansion_json"] if cur_req else None) or "{}")
-        req_start_d = parse_date(cur_req["start_date"]) if cur_req and cur_req["start_date"] else cut_d
-        eff_iso = max(req_start_d, cut_d).isoformat()
+    if req is None:
+        return
+    slots = required_slot_indices(req)
+    old_hc = len(slots)
+    cov = evaluate_request_coverage(conn, rid)
+    if cov.active_confirmed_allocations == 0 and not cov.has_completed_history:
+        if req["status"] == "proposed":
+            _supersede_request_active_plans(conn, rid, ctx.now_iso)
+        conn.execute(
+            "UPDATE staffing_requests SET headcount_needed = ?, status = ?, updated_at = ? WHERE id = ?",
+            (new_hc, "ready" if req["status"] == "proposed" else req["status"], ctx.now_iso, rid),
+        )
+        ctx.replan_options[rid] = generate_staffing_plans(conn, rid)
+        return
+
+    exp = json.loads(req["search_expansion_json"] or "{}")
+    if new_hc > old_hc:
+        cut_d, _ = _action_cutover(ctx, act)
+        req_start = parse_date(req["start_date"]) if req["start_date"] else cut_d
+        eff_iso = max(req_start, cut_d).isoformat()
         exp["partial_cutover_effective_date"] = eff_iso
-        slot_starts = dict(exp.get("slot_effective_starts") or {})
-        for s_idx in range(old_hc + 1, new_hc + 1):
-            slot_starts[str(s_idx)] = eff_iso
-        exp["slot_effective_starts"] = slot_starts
-        conn.execute(
-            "UPDATE staffing_requests SET status = 'partial', search_expansion_json = ?, updated_at = ? WHERE id = ?",
-            (json.dumps(exp, ensure_ascii=False), ctx.now_iso, act.target_req_id),
-        )
-        ctx.replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
+        slot_starts = exp.setdefault("slot_effective_starts", {})
+        first_new = max(slots) + 1
+        for idx in range(first_new, first_new + new_hc - old_hc):
+            slots.append(idx)
+            slot_starts[str(idx)] = eff_iso
+    elif new_hc < old_hc:
+        slots = _reduce_slots(ctx, act, slots, new_hc)
+
+    if slots == list(range(1, new_hc + 1)):
+        exp.pop("active_slot_indices", None)
     else:
-        if new_hc < old_hc:
-            if act.target_person_name:
-                excess = conn.execute(
-                    """
-                    SELECT a.* FROM allocations a
-                    JOIN people p ON p.id = a.person_id
-                    WHERE a.request_id = ? AND a.status IN ('confirmed', 'proposed')
-                      AND LOWER(p.full_name) = LOWER(?)
-                    """,
-                    (act.target_req_id, act.target_person_name),
-                ).fetchall()
-            else:
-                excess = conn.execute(
-                    """
-                    SELECT * FROM allocations
-                    WHERE request_id = ? AND status IN ('confirmed', 'proposed') AND slot_index > ?
-                    ORDER BY slot_index DESC
-                    """,
-                    (act.target_req_id, new_hc),
-                ).fetchall()
-            for a in excess:
-                _r7_release_or_split_allocation(
-                    conn,
-                    a,
-                    cutover_d=cut_d,
-                    day_before=day_before,
-                    now_iso=ctx.now_iso,
-                    completed_ids=ctx.completed_ids,
-                    released_ids=ctx.released_ids,
-                )
-        next_st = derive_request_status_from_coverage(conn, act.target_req_id)
-        conn.execute(
-            "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
-            (next_st, ctx.now_iso, act.target_req_id),
-        )
+        exp["active_slot_indices"] = slots
+    conn.execute(
+        "UPDATE staffing_requests SET headcount_needed = ?, search_expansion_json = ?, updated_at = ? WHERE id = ?",
+        (new_hc, json.dumps(exp, ensure_ascii=False), ctx.now_iso, rid),
+    )
+    next_st = derive_request_status_from_coverage(conn, rid)
+    conn.execute("UPDATE staffing_requests SET status = ? WHERE id = ?", (next_st, rid))
+    if new_hc > old_hc:
+        ctx.replan_options[rid] = generate_staffing_plans(conn, rid)
 
 
 def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:

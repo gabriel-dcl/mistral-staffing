@@ -1,12 +1,16 @@
 /* Typed HTTP API client for Mistral Staffing FastAPI backend. */
 
 import type {
+  ApplyChangeResponse,
+  AssignReplacementResponse,
   ComputedPlanOption,
+  ConfirmPlanResponse,
   DemoScenario,
   HealthInfo,
   LeadershipDashboardData,
   LeadershipQAResponse,
   PatchRequestPayload,
+  PatchRequestResponse,
   PersonSummary,
   PlansResponse,
   ProjectQueueItem,
@@ -76,7 +80,7 @@ export const api = {
     return apiJson<{ projects: ProjectQueueItem[] }>(`/api/staffing/queue${qs ? `?${qs}` : ""}`);
   },
   patchRequest: (requestId: string, payload: PatchRequestPayload) =>
-    apiJson<Record<string, unknown>>(`/api/staffing/requests/${encodeURIComponent(requestId)}`, {
+    apiJson<PatchRequestResponse>(`/api/staffing/requests/${encodeURIComponent(requestId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
@@ -113,7 +117,7 @@ export const api = {
       body: JSON.stringify({ reason: reason || null }),
     }),
   confirmPlan: (planId: string, forceStaffApproval = false) =>
-    apiJson<Record<string, unknown>>(`/api/staffing/plans/${encodeURIComponent(planId)}/confirm`, {
+    apiJson<ConfirmPlanResponse>(`/api/staffing/plans/${encodeURIComponent(planId)}/confirm`, {
       method: "POST",
       body: JSON.stringify({ force_staff_approval: forceStaffApproval }),
     }),
@@ -129,17 +133,12 @@ export const api = {
     end_date: string;
     allocated_fte: number;
   }) =>
-    apiJson<Record<string, unknown>>("/api/staffing/assign-replacement", {
+    apiJson<AssignReplacementResponse>("/api/staffing/assign-replacement", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
   applyChangeOnProject: (projectId: string, message: string) =>
-    apiJson<{
-      model: string;
-      latency_ms: number;
-      evaluated: Record<string, unknown>;
-      applied: Record<string, unknown>;
-    }>(`/api/staffing/projects/${encodeURIComponent(projectId)}/apply-change`, {
+    apiJson<ApplyChangeResponse>(`/api/staffing/projects/${encodeURIComponent(projectId)}/apply-change`, {
       method: "POST",
       body: JSON.stringify({ message }),
     }),

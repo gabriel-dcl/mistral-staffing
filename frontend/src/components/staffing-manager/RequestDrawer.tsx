@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "../../api/client";
 import type {
+  ApplyChangeResponse,
   ComputedPlanOption,
   PatchRequestPayload,
   PlansResponse,
@@ -96,7 +97,7 @@ export function RequestDrawer({
 
   // T2 Change of Plan state
   const [t2Input, setT2Input] = useState("");
-  const [t2Result, setT2Result] = useState<Record<string, unknown> | null>(null);
+  const [t2Result, setT2Result] = useState<ApplyChangeResponse | null>(null);
 
   // Briefs state
   const [briefLang, setBriefLang] = useState<"fr" | "en">("fr");
@@ -297,20 +298,58 @@ export function RequestDrawer({
   };
 
   const handleSavePatch = async () => {
+    const payload: PatchRequestPayload = {};
+    const origCustomer = (project.customer_name || "").trim();
+    if (pCustomer.trim() && pCustomer.trim() !== origCustomer) {
+      payload.customer_name = pCustomer.trim();
+    }
+    const origStart = (request.start_date || "").slice(0, 10);
+    if ((pStart || "") !== origStart) {
+      payload.start_date = pStart || null;
+    }
+    const origEnd = (request.end_date || "").slice(0, 10);
+    if ((pEnd || "") !== origEnd) {
+      payload.end_date = pEnd || null;
+    }
+    if (pHc !== (request.headcount_needed || 1)) {
+      payload.headcount_needed = pHc;
+    }
+    if (request.kind === "workshop") {
+      if (Math.abs(pAdhocHours - (request.adhoc_hours || 1)) > 1e-4) {
+        payload.adhoc_hours = pAdhocHours;
+      }
+    } else if (Math.abs(pFte - (request.fte_per_slot ?? 1)) > 1e-4) {
+      payload.fte_per_slot = pFte;
+    }
+    if ((pRegion || "") !== (request.region || "")) {
+      payload.region = (pRegion || null) as RegionCode | null;
+    }
+    if ((pMode || "") !== (request.work_mode || "")) {
+      payload.work_mode = (pMode || null) as WorkMode | null;
+    }
+    const nextCity = pMode === "remote_ok" ? "" : pCity.trim();
+    if (nextCity !== (request.city || "")) {
+      payload.city = nextCity || null;
+    }
+    const origSkills = (request.skills_summary || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (
+      pSkills.length !== origSkills.length ||
+      pSkills.some((sk, idx) => sk !== origSkills[idx])
+    ) {
+      payload.primary_skill_slugs = pSkills;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setIsPatchDirty(false);
+      onToast("Aucune modification à enregistrer.");
+      return;
+    }
+
     setBusyAction("patch");
     try {
-      const payload: PatchRequestPayload = {
-        customer_name: pCustomer.trim() || undefined,
-        start_date: pStart || null,
-        end_date: pEnd || null,
-        headcount_needed: pHc,
-        fte_per_slot: pFte,
-        adhoc_hours: request.kind === "workshop" ? pAdhocHours : undefined,
-        region: (pRegion || null) as RegionCode | null,
-        work_mode: (pMode || null) as WorkMode | null,
-        city: pMode === "remote_ok" ? null : pCity.trim() || null,
-        primary_skill_slugs: pSkills,
-      };
       await api.patchRequest(request.id, payload);
       setIsPatchDirty(false);
       onToast("Demande mise à jour !");
@@ -329,9 +368,8 @@ export function RequestDrawer({
       const res = await api.applyChangeOnProject(project.id, t2Input.trim());
       setT2Result(res);
       setT2Input("");
-      const ev = (res.evaluated || {}) as Record<string, unknown>;
-      const appObj = (res.applied || null) as Record<string, unknown> | null;
-      const didApply = Boolean(appObj && appObj.applied === true);
+      const ev = res.evaluated;
+      const didApply = Boolean(res.applied?.applied === true);
       if (didApply) {
         onToast("Changement de plan appliqué (historique passé préservé) !");
       } else if (ev.overall_status === "needs_info" || ev.clarification_question) {
@@ -1130,16 +1168,18 @@ export function RequestDrawer({
               </div>
 
               {t2Result && (() => {
-                const ev = (t2Result.evaluated || {}) as Record<string, unknown>;
-                const applied = (t2Result.applied || null) as Record<string, unknown> | null;
-                const actions = Array.isArray(ev.actions) ? (ev.actions as Array<Record<string, unknown>>) : [];
-                const warnings = Array.isArray(ev.warnings) ? (ev.warnings as string[]) : [];
-                const clarification = typeof ev.clarification_question === "string" ? ev.clarification_question : null;
-                const assistantReply = typeof ev.assistant_reply === "string" ? ev.assistant_reply : null;
-                const intent = String(ev.intent || "change_of_plan");
-                const regime = String(ev.timing_regime || "—");
-                const cutover = String(ev.cutover_date || "immédiat");
-                const isApplied = Boolean(applied && applied.applied === true);
+                const ev = t2Result.evaluated;
+                const applied = t2Result.applied;
+                const actions = (ev.actions || []) as unknown as Array<Record<string, unknown>>;
+                const warnings = Array.isArray((ev as unknown as { warnings?: string[] }).warnings)
+                  ? ((ev as unknown as { warnings?: string[] }).warnings as string[])
+                  : [];
+                const clarification = ev.clarification_question || null;
+                const assistantReply = ev.assistant_reply || null;
+                const intent = ev.intent || "change_of_plan";
+                const regime = ev.timing_regime || "—";
+                const cutover = ev.cutover_date || "immédiat";
+                const isApplied = Boolean(applied?.applied === true);
 
                 const formatActionDetails = (act: Record<string, unknown>): string => {
                   const detailKeys = [

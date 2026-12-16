@@ -321,7 +321,7 @@
     "user_message": "Great news — Customer X wants to add a 3rd Time Series engineer starting April 1 until April 30, bringing the contract to $450k.",
     "expected": {
       "expected_intent": "change_of_plan",
-      "action_types_must_include": ["change_headcount", "change_contract_value"],
+      "action_types": ["change_headcount", "change_contract_value"],
       "new_headcount": 3,
       "new_contract_value_usd": 450000,
       "cutover_date": "2026-04-01",
@@ -616,7 +616,7 @@
     "user_message": "yo team, Acme veut prolonger jusqu'au 29 mai et passer le deal à 240k$, toujours avec Elena en remote",
     "expected": {
       "expected_intent": "change_of_plan",
-      "action_types_must_include": ["extend_end_date", "change_contract_value"],
+      "action_types": ["extend_end_date", "change_contract_value"],
       "new_end_date": "2026-05-29",
       "new_contract_value_usd": 240000,
       "timing_regime": "mid_flight_cutover",
@@ -708,7 +708,7 @@
     "user_message": "Triple update for Customer X: Claire is out starting April 1 so we need a replacement for her slot, the client is extending delivery through May 15 (keep Alice through May 15), and budget goes up to $440k.",
     "expected": {
       "expected_intent": "change_of_plan",
-      "action_types_must_include": ["replace_specialist", "extend_end_date", "change_contract_value"],
+      "action_types": ["replace_specialist", "extend_end_date", "change_contract_value"],
       "target_person_name": "Claire Moreau",
       "cutover_date": "2026-04-01",
       "new_end_date": "2026-05-15",
@@ -1415,6 +1415,7 @@
     "expected": {
       "expected_intent": "change_of_plan",
       "action_types_must_include": ["convert_request_kind"],
+      "allowed_action_types": ["convert_request_kind", "change_skills", "reschedule_workshop"],
       "new_kind": "workshop",
       "new_adhoc_hours": 3.0,
       "replaced_job_slug": "fde",
@@ -1480,7 +1481,7 @@
     "user_message": "Merci infiniment à Bruno pour son super boulot cette semaine ! Par contre le client arrête finalement le projet à partir de vendredi 20 mars.",
     "expected": {
       "expected_intent": "change_of_plan",
-      "action_types_must_include": ["cancel_project"],
+      "action_types": ["cancel_project"],
       "cutover_date": "2026-03-20"
     }
   },

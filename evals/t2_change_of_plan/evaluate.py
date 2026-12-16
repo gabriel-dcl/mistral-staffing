@@ -90,6 +90,17 @@ def check_change_assertions(
             )
         )
 
+    if "allowed_action_types" in expected:
+        allowed_set = set(expected["allowed_action_types"])
+        unexpected_types = [t for t in got_types if t not in allowed_set]
+        assertions.append(
+            AssertionResult(
+                name="no_unexpected_extra_actions",
+                passed=len(unexpected_types) == 0,
+                details=f"got={got_types}, unexpected={unexpected_types}",
+            )
+        )
+
     if "must_not_contain_action_types" in expected:
         forbidden = [t for t in expected["must_not_contain_action_types"] if t in got_types]
         assertions.append(

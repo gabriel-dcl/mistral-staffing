@@ -435,6 +435,19 @@ def evaluate_change_of_plan(
                     for a in allocations:
                         if req_id is None or a.get("req_id") == req_id:
                             explicitly_continuing_alloc_ids.append(str(a["alloc_id"]))
+                elif new_headcount < cur_hc and person_allocs:
+                    # The outgoing specialist and any relay on that slot are affected together.
+                    removed_slots = {
+                        a["slot_index"] for a in person_allocs
+                        if a.get("req_id") == req_id and a.get("slot_index") is not None
+                    }
+                    for a in allocations:
+                        if a.get("req_id") != req_id:
+                            continue
+                        if a in person_allocs or a.get("slot_index") in removed_slots:
+                            replaced_or_cancelled_alloc_ids.append(str(a["alloc_id"]))
+                        else:
+                            explicitly_continuing_alloc_ids.append(str(a["alloc_id"]))
 
         elif act.action_type == "change_fte":
             if req_id is None:

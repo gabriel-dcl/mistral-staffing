@@ -8,7 +8,7 @@ from typing import Any
 
 from backend.adapters.channel import get_thread_messages, post_thread_message
 from backend.core.db import db_session
-from backend.core.exceptions import DomainError, NotFoundError
+from backend.core.exceptions import ConflictError, DomainError, NotFoundError
 from backend.domains.intake.agent import IntakeAgent
 from backend.domains.intake.persistence import (
     build_prior_state_from_db,
@@ -16,6 +16,7 @@ from backend.domains.intake.persistence import (
     project_has_confirmed_staffing,
 )
 from backend.domains.intake.responder import compose_natural_thread_reply
+from backend.domains.staffing.coverage import compute_project_state_version
 from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
 from backend.domains.staffing.cutover.service import apply_cutover_change
 from backend.domains.staffing.read_models import build_active_plan_dict
@@ -72,6 +73,7 @@ def process_intake_thread_message(
         )
 
         is_t2_route = bool(project_id and project_has_confirmed_staffing(conn, project_id))
+        snapshot_version = compute_project_state_version(conn, project_id) if project_id else ""
         active_plan: dict[str, Any] | None = None
         prior_state: dict[str, Any] | None = None
         if is_t2_route and project_id:
@@ -98,7 +100,12 @@ def process_intake_thread_message(
         ev = trace.evaluated
         applied = None
         if ev.overall_status == "ready_for_replan":
-            with db_session() as conn:
+            with db_session(immediate=True) as conn:
+                if snapshot_version and compute_project_state_version(conn, project_id) != snapshot_version:
+                    raise ConflictError(
+                        "Project state changed concurrently while AI inference was running "
+                        "(another user updated the request or staffing plan). Please retry on the latest state."
+                    )
                 applied = apply_cutover_change(conn, project_id=project_id, evaluated=ev, reference_date=ref)
 
         responder_ms = 0.0
@@ -203,7 +210,23 @@ def process_intake_thread_message(
 
     ev = trace.evaluated
     persisted = None
-    with db_session() as conn:
+    will_mutate_existing = bool(
+        project_id
+        and (
+            ev.overall_status == "cancelled"
+            or (
+                ev.overall_status != "no_action"
+                and ev.requests
+                and "no_op_confirmation" not in ev.policy_or_contradiction_flags
+            )
+        )
+    )
+    with db_session(immediate=will_mutate_existing) as conn:
+        if will_mutate_existing and snapshot_version and compute_project_state_version(conn, project_id) != snapshot_version:
+            raise ConflictError(
+                "Project state changed concurrently while AI inference was running "
+                "(another user updated the request or staffing plan). Please retry on the latest state."
+            )
         if ev.overall_status == "cancelled" and project_id:
             persisted = persist_intake_result(
                 conn,
