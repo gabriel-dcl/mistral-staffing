@@ -44,8 +44,8 @@ from backend.domains.staffing.cutover.service import (
 )
 from backend.domains.staffing.plan_b import generate_staffing_plans
 from backend.domains.staffing.plan_service import confirm_plan, propose_plan_for_request
+from backend.domains.staffing.read_models import build_active_plan_dict
 from backend.domains.staffing.request_patch_service import patch_staffing_request
-from backend.domains.talent.router import _build_active_plan_dict
 
 
 def _make_scoping_plus_delivery_extraction() -> LLMIntakeExtraction:
@@ -316,7 +316,7 @@ def test_p05_extend_end_date_without_capacity_transitions_to_partial_and_surface
             (staffed_pid,),
         )
 
-        active = _build_active_plan_dict(conn, pid)
+        active = build_active_plan_dict(conn, pid)
         ev = evaluate_change_of_plan(
             LLMChangeOfPlanExtraction(
                 intent="change_of_plan",
@@ -382,7 +382,7 @@ def test_p05_midflight_shift_and_invalid_replacement_and_partial_hc_drop_guards(
         confirm_plan(conn, plan_id=prop["plan_id"], force_staff_approval=True)
 
         # 1. Mid-flight shift_dates (Mar 20) trying to push start_date forward to Apr 1 -> clamped to Mar 2!
-        active = _build_active_plan_dict(conn, pid)
+        active = build_active_plan_dict(conn, pid)
         ev_shift = evaluate_change_of_plan(
             LLMChangeOfPlanExtraction(
                 intent="change_of_plan",
@@ -421,7 +421,7 @@ def test_p05_midflight_shift_and_invalid_replacement_and_partial_hc_drop_guards(
                     )
                 ],
             ),
-            active_plan=_build_active_plan_dict(conn, pid),
+            active_plan=build_active_plan_dict(conn, pid),
             reference_date=dt.date(2026, 3, 25),
         )
         apply_cutover_change(conn, project_id=pid, evaluated=ev_rep, reference_date=dt.date(2026, 3, 25))
@@ -465,7 +465,7 @@ def test_p05_midflight_shift_and_invalid_replacement_and_partial_hc_drop_guards(
                     )
                 ],
             ),
-            active_plan=_build_active_plan_dict(conn, pid),
+            active_plan=build_active_plan_dict(conn, pid),
             reference_date=dt.date(2026, 3, 25),
         )
         apply_cutover_change(conn, project_id=pid, evaluated=ev_hc, reference_date=dt.date(2026, 3, 25))

@@ -25,27 +25,27 @@ from backend.domains.staffing.coverage import (
 from backend.domains.staffing.cutover.actions import (
     ACTION_HANDLERS,
     CutoverContext,
-    _find_replacement_candidates_for_window,
-    _insert_cutover_lineage_allocation,
-    _normalize_time_off_reason,
-    _r7_release_or_split_allocation,
+    find_replacement_candidates_for_window,
+    insert_cutover_lineage_allocation,
+    normalize_time_off_reason,
+    r7_release_or_split_allocation,
 )
 from backend.domains.staffing.cutover.schemas import EvaluatedChangeOfPlanResult
-from backend.domains.staffing.plan_service import (
-    _close_open_alerts_for_request,
-    _supersede_competing_soft_holds_for_confirmed,
+from backend.domains.staffing.plans.lifecycle_helpers import (
+    close_open_alerts_for_request,
+    supersede_competing_soft_holds_for_confirmed,
 )
 from backend.domains.talent.capacity import compute_person_window_availability, parse_date
 
 __all__ = [
-    "_find_replacement_candidates_for_window",
-    "_insert_cutover_lineage_allocation",
-    "_normalize_time_off_reason",
-    "_r7_release_or_split_allocation",
     "apply_cutover_change",
     "assign_slot_replacement",
     "describe_partial_cutover",
+    "find_replacement_candidates_for_window",
     "get_partial_replacement_candidates",
+    "insert_cutover_lineage_allocation",
+    "normalize_time_off_reason",
+    "r7_release_or_split_allocation",
 ]
 
 
@@ -127,7 +127,7 @@ def get_partial_replacement_candidates(conn: sqlite3.Connection, request_id: str
     if cutover.get("outgoing_person_id"):
         excluded_pids.add(str(cutover["outgoing_person_id"]))
 
-    candidates = _find_replacement_candidates_for_window(
+    candidates = find_replacement_candidates_for_window(
         conn,
         request_id,
         start_date=parse_date(cutover["cutover_date"]),
@@ -263,7 +263,7 @@ def assign_slot_replacement(
     winner_exclusive = bool(req["exclusive_focus"] or req["project_exclusive"])
     superseded_collisions: list[dict[str, Any]] = []
     if (not is_remote_ws and allocated_fte > 0.0) or winner_exclusive:
-        superseded_collisions = _supersede_competing_soft_holds_for_confirmed(
+        superseded_collisions = supersede_competing_soft_holds_for_confirmed(
             conn,
             winner_req_id=request_id,
             winner_customer=str(req["customer_name"]),
@@ -280,7 +280,7 @@ def assign_slot_replacement(
         (new_req_status, now_iso, request_id),
     )
     if new_req_status == "confirmed":
-        _close_open_alerts_for_request(conn, request_id, f"Resolved by mid-flight replacement {aid}")
+        close_open_alerts_for_request(conn, request_id, f"Resolved by mid-flight replacement {aid}")
 
     log_activity(
         conn,

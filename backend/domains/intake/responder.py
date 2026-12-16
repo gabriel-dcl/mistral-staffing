@@ -121,7 +121,7 @@ _CLIENT_MENTION_PATTERN = re.compile(
 )
 
 
-def _enforce_missing_fields_grounding(text: str, verified_state: dict[str, Any], latest_user_message: str) -> str:
+def enforce_missing_fields_grounding(text: str, verified_state: dict[str, Any], latest_user_message: str) -> str:
     """Deterministic R3 safety net: never let the natural responder silently hide a blocking missing field."""
     all_missing: list[str] = []
     for f in verified_state.get("missing_blocking_fields") or []:
@@ -217,7 +217,7 @@ def compose_natural_thread_reply(
         content = resp.choices[0].message.content
         text = str(content).strip() if content else ""
         if text:
-            text = _enforce_missing_fields_grounding(text, verified_state, latest_user_message)
+            text = enforce_missing_fields_grounding(text, verified_state, latest_user_message)
         latency_ms = (time.perf_counter() - t0) * 1000.0
         return (text or fallback_text), latency_ms
     except Exception:  # noqa: BLE001

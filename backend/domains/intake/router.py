@@ -12,10 +12,6 @@ from backend.adapters.channel import create_thread, get_thread_messages
 from backend.core.db import db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.domains.intake.agent import IntakeAgent
-from backend.domains.intake.persistence import (
-    build_prior_state_from_db,
-    project_has_confirmed_staffing,
-)
 from backend.domains.intake.responder import compose_natural_thread_reply
 from backend.domains.intake.schemas import EvaluatedIntakeResult, ThreadMessage
 from backend.domains.intake.service import (
@@ -23,10 +19,6 @@ from backend.domains.intake.service import (
     AgentInferenceError,
     process_intake_thread_message,
 )
-
-# Backwards-compatible aliases for tests referencing internal helper names
-_build_prior_state_from_db = build_prior_state_from_db
-_project_has_confirmed_staffing = project_has_confirmed_staffing
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 

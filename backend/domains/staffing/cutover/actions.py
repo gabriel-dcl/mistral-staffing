@@ -29,11 +29,11 @@ from backend.domains.staffing.cutover.schemas import (
 )
 from backend.domains.staffing.matcher import match_candidates_for_request
 from backend.domains.staffing.plan_b import generate_staffing_plans
-from backend.domains.staffing.plan_service import (
-    _close_open_alerts_for_request,
-    _restore_request_status_after_proposal_cleared,
-    _supersede_competing_soft_holds_for_confirmed,
-    _supersede_request_active_plans,
+from backend.domains.staffing.plans.lifecycle_helpers import (
+    close_open_alerts_for_request,
+    restore_request_status_after_proposal_cleared,
+    supersede_competing_soft_holds_for_confirmed,
+    supersede_request_active_plans,
 )
 from backend.domains.talent.capacity import compute_person_window_availability, parse_date
 
@@ -67,7 +67,7 @@ class CutoverContext:
     replan_options: dict[str, Any] = field(default_factory=dict)
 
 
-def _normalize_time_off_reason(raw: str | None) -> str:
+def normalize_time_off_reason(raw: str | None) -> str:
     """Map free-text or enum unavailability reason safely into schema.sql's CHECK constraint."""
     if not raw:
         return "unavailable"
@@ -83,7 +83,7 @@ def _normalize_time_off_reason(raw: str | None) -> str:
     return "unavailable"
 
 
-def _insert_cutover_lineage_allocation(
+def insert_cutover_lineage_allocation(
     conn: sqlite3.Connection,
     alloc: sqlite3.Row,
     *,
@@ -121,7 +121,7 @@ def _insert_cutover_lineage_allocation(
     return new_id
 
 
-def _find_replacement_candidates_for_window(
+def find_replacement_candidates_for_window(
     conn: sqlite3.Connection,
     request_id: str,
     *,
@@ -154,7 +154,7 @@ def _find_replacement_candidates_for_window(
     return candidates
 
 
-def _r7_release_or_split_allocation(
+def r7_release_or_split_allocation(
     conn: sqlite3.Connection,
     alloc: sqlite3.Row,
     *,
@@ -178,7 +178,7 @@ def _r7_release_or_split_allocation(
             (day_before, now_iso, alloc["id"]),
         )
         completed_ids.append(str(alloc["id"]))
-        rel_id = _insert_cutover_lineage_allocation(
+        rel_id = insert_cutover_lineage_allocation(
             conn, alloc, start_date=cutover_d.isoformat(), end_date=str(alloc["end_date"]), status="released"
         )
         released_ids.append(rel_id)
@@ -216,7 +216,7 @@ def _apply_cancel_action(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
             (rid,),
         ).fetchall()
         for a in allocs:
-            _r7_release_or_split_allocation(
+            r7_release_or_split_allocation(
                 conn,
                 a,
                 cutover_d=cut_d,
@@ -225,12 +225,12 @@ def _apply_cancel_action(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
                 completed_ids=ctx.completed_ids,
                 released_ids=ctx.released_ids,
             )
-        _supersede_request_active_plans(conn, rid, ctx.now_iso)
+        supersede_request_active_plans(conn, rid, ctx.now_iso)
         conn.execute(
             "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE id = ?",
             (ctx.now_iso, rid),
         )
-        _close_open_alerts_for_request(conn, rid, "Request cancelled via change of plan")
+        close_open_alerts_for_request(conn, rid, "Request cancelled via change of plan")
     _resync_project_contract_bounds(conn, ctx.project_id, ctx.now_iso)
 
 
@@ -264,7 +264,7 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
             (ctx.project_id, act.target_person_name),
         ).fetchall()
 
-    unavail_reason = _normalize_time_off_reason(act.reason_summary)
+    unavail_reason = normalize_time_off_reason(act.reason_summary)
     for a in target_allocs:
         a_s, a_e = parse_date(a["start_date"]), parse_date(a["end_date"])
         req_end_d = parse_date(a["req_end_date"]) if a["req_end_date"] else a_e
@@ -295,9 +295,9 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
             )
 
         if str(a["status"]) == "proposed":
-            _supersede_request_active_plans(conn, str(a["request_id"]), ctx.now_iso)
+            supersede_request_active_plans(conn, str(a["request_id"]), ctx.now_iso)
             ctx.released_ids.append(str(a["id"]))
-            _restore_request_status_after_proposal_cleared(conn, str(a["request_id"]), ctx.now_iso)
+            restore_request_status_after_proposal_cleared(conn, str(a["request_id"]), ctx.now_iso)
             ctx.replan_options[str(a["request_id"])] = generate_staffing_plans(conn, str(a["request_id"]))
             continue
 
@@ -307,7 +307,7 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
                 (day_before, ctx.now_iso, a["id"]),
             )
             ctx.completed_ids.append(str(a["id"]))
-            rel_id = _insert_cutover_lineage_allocation(
+            rel_id = insert_cutover_lineage_allocation(
                 conn, a, start_date=cut_d.isoformat(), end_date=repl_end_iso, status="released"
             )
             ctx.released_ids.append(rel_id)
@@ -326,7 +326,7 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
             ).fetchall()
         }
         continuing_pids.add(str(a["person_id"]))
-        repl_list = _find_replacement_candidates_for_window(
+        repl_list = find_replacement_candidates_for_window(
             conn,
             str(a["request_id"]),
             start_date=eff_cutover_d,
@@ -419,8 +419,8 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
     )
 
     if was_proposed:
-        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
-        _restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
+        supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
     elif is_trim and effective_new_end:
         eff_new_end_d = parse_date(effective_new_end)
         next_day_iso = (eff_new_end_d + dt.timedelta(days=1)).isoformat()
@@ -446,7 +446,7 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                 )
                 if new_status == "completed":
                     ctx.completed_ids.append(str(a["id"]))
-                rel_id = _insert_cutover_lineage_allocation(
+                rel_id = insert_cutover_lineage_allocation(
                     conn, a, start_date=next_day_iso, end_date=str(a["end_date"]), status="released"
                 )
                 ctx.released_ids.append(rel_id)
@@ -505,7 +505,7 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                         (effective_new_end, ctx.now_iso, a["id"]),
                     )
                     if fte_a > 0.0 or winner_ex:
-                        _supersede_competing_soft_holds_for_confirmed(
+                        supersede_competing_soft_holds_for_confirmed(
                             conn,
                             winner_req_id=act.target_req_id,
                             winner_customer=winner_cust,
@@ -573,7 +573,7 @@ def _reduce_slots(
     # A retired slot may also have an incoming relay. Freeze every segment at the same boundary.
     for a in allocs:
         if a["slot_index"] not in kept:
-            _r7_release_or_split_allocation(
+            r7_release_or_split_allocation(
                 ctx.conn,
                 a,
                 cutover_d=cut_d,
@@ -602,7 +602,7 @@ def _apply_change_headcount(ctx: CutoverContext, act: EvaluatedChangeAction) -> 
     cov = evaluate_request_coverage(conn, rid)
     if cov.active_confirmed_allocations == 0 and not cov.has_completed_history:
         if req["status"] == "proposed":
-            _supersede_request_active_plans(conn, rid, ctx.now_iso)
+            supersede_request_active_plans(conn, rid, ctx.now_iso)
         conn.execute(
             "UPDATE staffing_requests SET headcount_needed = ?, status = ?, updated_at = ? WHERE id = ?",
             (new_hc, "ready" if req["status"] == "proposed" else req["status"], ctx.now_iso, rid),
@@ -674,8 +674,8 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
     proposed_superseded = False
     if req_meta and str(req_meta["status"]) == "proposed":
         # Supersede stale PROPOSED plans cleanly on FTE changes so stale capacity/approval cannot be confirmed (P0.6)
-        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
-        _restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
+        supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
         target_allocs = [a for a in target_allocs if str(a["status"]) == "confirmed"]
         proposed_superseded = True
 
@@ -716,7 +716,7 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                 (fte_day_before, ctx.now_iso, a["id"]),
             )
             ctx.completed_ids.append(str(a["id"]))
-            _insert_cutover_lineage_allocation(
+            insert_cutover_lineage_allocation(
                 conn,
                 a,
                 start_date=fte_cut.isoformat(),
@@ -726,7 +726,7 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
             )
             any_updated = True
         if is_raise:
-            _supersede_competing_soft_holds_for_confirmed(
+            supersede_competing_soft_holds_for_confirmed(
                 conn,
                 winner_req_id=act.target_req_id,
                 winner_customer=winner_cust,
@@ -885,8 +885,8 @@ def _apply_change_skills(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
     if not changed:
         return
     if cur_row and str(cur_row["status"]) == "proposed":
-        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
-        _restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
+        supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
     elif cur_row and str(cur_row["status"]) == "confirmed" and (act.replaced_job_slug or act.replaced_skills):
         # Full role/skill pivot on a confirmed request -> R7 release & reopen for matching!
         cut_d, day_before = _action_cutover(ctx, act)
@@ -895,7 +895,7 @@ def _apply_change_skills(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
             (act.target_req_id,),
         ).fetchall()
         for a in allocs:
-            _r7_release_or_split_allocation(
+            r7_release_or_split_allocation(
                 conn,
                 a,
                 cutover_d=cut_d,
@@ -904,7 +904,7 @@ def _apply_change_skills(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
                 completed_ids=ctx.completed_ids,
                 released_ids=ctx.released_ids,
             )
-        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
         conn.execute(
             "UPDATE staffing_requests SET status = 'ready', updated_at = ? WHERE id = ?",
             (ctx.now_iso, act.target_req_id),
@@ -922,7 +922,7 @@ def _apply_convert_request_kind(ctx: CutoverContext, act: EvaluatedChangeAction)
         (act.target_req_id,),
     ).fetchall()
     for a in old_allocs:
-        _r7_release_or_split_allocation(
+        r7_release_or_split_allocation(
             conn,
             a,
             cutover_d=cut_d,
@@ -931,7 +931,7 @@ def _apply_convert_request_kind(ctx: CutoverContext, act: EvaluatedChangeAction)
             completed_ids=ctx.completed_ids,
             released_ids=ctx.released_ids,
         )
-    _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+    supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
 
     new_start = act.new_start_date or (act.new_workshop_datetime_iso[:10] if act.new_workshop_datetime_iso else None)
     new_end = act.new_end_date or new_start
@@ -1030,8 +1030,8 @@ def _apply_change_work_mode_or_location(ctx: CutoverContext, act: EvaluatedChang
         )
 
     if cur_wm_row and str(cur_wm_row["status"]) == "proposed":
-        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
-        _restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
+        supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
     elif cur_wm_row and str(cur_wm_row["status"]) == "confirmed":
         # Check hard location compliance for currently confirmed specialists
         updated_req = conn.execute(
@@ -1059,7 +1059,7 @@ def _apply_change_work_mode_or_location(ctx: CutoverContext, act: EvaluatedChang
                 non_compliant.append(a)
         if non_compliant:
             for a in non_compliant:
-                _r7_release_or_split_allocation(
+                r7_release_or_split_allocation(
                     conn,
                     a,
                     cutover_d=cut_d,
@@ -1129,7 +1129,7 @@ def _apply_reschedule_workshop(ctx: CutoverContext, act: EvaluatedChangeAction) 
                 (ctx.now_iso, a["id"]),
             )
             ctx.released_ids.append(str(a["id"]))
-        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
         conn.execute(
             "UPDATE staffing_requests SET status = 'ready', updated_at = ? WHERE id = ?",
             (ctx.now_iso, act.target_req_id),
@@ -1202,7 +1202,7 @@ def _apply_toggle_exclusive_focus(ctx: CutoverContext, act: EvaluatedChangeActio
             eff_e = str(a["end_date"])
             if eff_e < eff_s:
                 continue
-            _supersede_competing_soft_holds_for_confirmed(
+            supersede_competing_soft_holds_for_confirmed(
                 conn,
                 winner_req_id=str(a["request_id"]),
                 winner_customer=winner_cust,

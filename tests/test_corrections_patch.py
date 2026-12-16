@@ -449,7 +449,7 @@ def test_patch_delivery_to_flexible_workshop_and_global_remote() -> None:
 
 def test_responder_deterministic_grounding_guard_catches_omitted_dates() -> None:
     """Never allow natural responder prose to hide missing_blocking_fields still required in DB."""
-    from backend.domains.intake.responder import _enforce_missing_fields_grounding
+    from backend.domains.intake.responder import enforce_missing_fields_grounding
 
     verified_state = {
         "overall_status": "needs_info",
@@ -461,7 +461,7 @@ def test_responder_deterministic_grounding_guard_catches_omitted_dates() -> None
         ],
     }
     hallucinated_reply = "Top, c'est noté pour 1h d'audit UX/UI en full remote sur EDF ! Il me manque juste la région pour finaliser."
-    guarded = _enforce_missing_fields_grounding(
+    guarded = enforce_missing_fields_grounding(
         hallucinated_reply,
         verified_state,
         "Full remote, la boite est elle même full remote",
@@ -472,7 +472,7 @@ def test_responder_deterministic_grounding_guard_catches_omitted_dates() -> None
     # When all fields are already mentioned, guard returns text untouched!
     complete_reply = "Top ! Il me manque encore les dates de début et fin ainsi que la région pour lancer la recherche."
     assert (
-        _enforce_missing_fields_grounding(complete_reply, verified_state, "Salut")
+        enforce_missing_fields_grounding(complete_reply, verified_state, "Salut")
         == complete_reply
     )
 

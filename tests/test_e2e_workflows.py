@@ -3363,7 +3363,7 @@ def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
 ) -> None:
     """_build_prior_state_from_db exposes AL-safe `live_staffing_status` (awaiting SM final confirm,
     proposed specialist names) while strictly hiding private specialist decline feedback (R9)."""
-    from backend.domains.intake.router import _build_prior_state_from_db
+    from backend.domains.intake.persistence import build_prior_state_from_db
 
     client, db_file = e2e_env
     _install_scripted_intake(
@@ -3422,7 +3422,7 @@ def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
     ).raise_for_status()
 
     conn = connect(db_file)
-    prior = _build_prior_state_from_db(conn, proj_id)
+    prior = build_prior_state_from_db(conn, proj_id)
     conn.close()
     assert prior is not None and len(prior["requests"]) == 2
     st0 = prior["requests"][0]["live_staffing_status"]

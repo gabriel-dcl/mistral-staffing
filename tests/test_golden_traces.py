@@ -622,10 +622,10 @@ def test_weighted_skill_dot_product_ranks_fde_plus_data_without_hr_title_bias() 
     and an 'Applied AI Engineer' with identical skills ranks identically to an 'FDE' (100% pure skills!)."""
     conn = connect(":memory:")
     seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
-    from backend.core.seed import _insert_person
+    from backend.core.seed import insert_person
 
     # Seed 3 controlled Paris candidates free in Mar 2026 with deliberately different HR titles!
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-TEST-HYBRID-AIE",
         full_name="Camille Hybrid",
@@ -648,7 +648,7 @@ def test_weighted_skill_dot_product_ranks_fde_plus_data_without_hr_title_bias() 
         },
         languages=[("en", "fluent"), ("fr", "native")],
     )
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-TEST-DATA-ONLY",
         full_name="Lucas DataOnly",
@@ -663,7 +663,7 @@ def test_weighted_skill_dot_product_ranks_fde_plus_data_without_hr_title_bias() 
         skills={"sql_analytics": 5, "data_pipelines": 5, "python": 4},
         languages=[("en", "fluent"), ("fr", "native")],
     )
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-TEST-FDE-NODATA",
         full_name="Hugo FdeNoData",

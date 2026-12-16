@@ -276,7 +276,7 @@ def test_t2_change_skills_separates_canonical_vs_emerging_and_mixed_project_no_d
 
 
 def test_replace_jobs_clears_stale_emerging_and_responder_pushes_client_name() -> None:
-    from backend.domains.intake.responder import _enforce_missing_fields_grounding
+    from backend.domains.intake.responder import enforce_missing_fields_grounding
     from backend.domains.intake.rules import apply_correction_patch
     from backend.domains.intake.schemas import LLMCorrectionPatch, PatchOperation
 
@@ -303,7 +303,7 @@ def test_replace_jobs_clears_stale_emerging_and_responder_pushes_client_name() -
     assert merged.requests[0].emerging_skills == []
 
     # Responder safeguard MUST push for client name in FR when customer_name_missing is True!
-    nudged = _enforce_missing_fields_grounding(
+    nudged = enforce_missing_fields_grounding(
         "Top, tout est prêt dans le cockpit !",
         {"customer_name_missing": True, "requests": [{"missing_blocking_fields": []}]},
         "EMEA",

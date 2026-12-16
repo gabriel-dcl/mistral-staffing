@@ -22,9 +22,9 @@ from backend.core.utils import (
     parse_iso_date,
 )
 from backend.domains.staffing.coverage import sync_project_contract_bounds
-from backend.domains.staffing.plan_service import (
-    _restore_request_status_after_proposal_cleared,
-    _supersede_request_active_plans,
+from backend.domains.staffing.plans.lifecycle_helpers import (
+    restore_request_status_after_proposal_cleared,
+    supersede_request_active_plans,
 )
 
 
@@ -298,8 +298,8 @@ def patch_staffing_request(
     if cur_status in ("needs_info", "ready", "unfilled"):
         new_status = "needs_info" if missing else "ready"
     elif cur_status == "proposed" and structural_changed:
-        _supersede_request_active_plans(conn, request_id, now_iso)
-        restored = _restore_request_status_after_proposal_cleared(conn, request_id, now_iso)
+        supersede_request_active_plans(conn, request_id, now_iso)
+        restored = restore_request_status_after_proposal_cleared(conn, request_id, now_iso)
         new_status = "needs_info" if (missing and restored == "ready") else restored
 
     ready_at_sql = "COALESCE(ready_at, ?)" if new_status == "ready" else "ready_at"

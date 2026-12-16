@@ -35,12 +35,12 @@ from backend.domains.staffing.cutover.schemas import (
     LLMChangeOfPlanExtraction,
 )
 from backend.domains.staffing.cutover.service import apply_cutover_change
+from backend.domains.staffing.read_models import build_active_plan_dict
 from backend.domains.talent.capacity import (
     compute_person_window_availability,
     iter_working_days,
     parse_date,
 )
-from backend.domains.talent.router import _build_active_plan_dict
 from backend.main import app
 
 
@@ -654,7 +654,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op == "t2_shorten_dates":
                     p, r = rng.choice(conf_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     new_e = (parse_date(r["end_date"]) - dt.timedelta(days=7)).isoformat()
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
@@ -675,7 +675,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op == "t2_change_fte_down":
                     p, r = rng.choice(conf_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
                         actions=[
@@ -695,7 +695,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op == "t2_change_skills_proposed":
                     p, r = rng.choice(prop_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
                         actions=[
@@ -715,7 +715,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op == "t2_change_wm_proposed":
                     p, r = rng.choice(prop_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
                         actions=[
@@ -738,7 +738,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op == "t2_shift_dates":
                     p, r = rng.choice(conf_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     new_s = (parse_date(r["start_date"]) + dt.timedelta(days=7)).isoformat()
                     new_e = (parse_date(r["end_date"]) + dt.timedelta(days=7)).isoformat()
                     raw = LLMChangeOfPlanExtraction(
@@ -763,7 +763,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op in ("t2_cancel_req", "t2_cancel_req_proposed"):
                     p, r = rng.choice(conf_reqs if op == "t2_cancel_req" else prop_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
                         actions=[
@@ -783,7 +783,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op == "t2_cancel_project":
                     p, _r = rng.choice(conf_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
                         actions=[
@@ -804,7 +804,7 @@ def test_state_machine_fuzzer_global_invariants(
                     new_hc = int(r["headcount_needed"]) + 1 if op == "t2_change_hc_up" else max(1, int(r["headcount_needed"]) - 1)
                     if new_hc != int(r["headcount_needed"]):
                         c_write = connect(db_file)
-                        active = _build_active_plan_dict(c_write, p["id"])
+                        active = build_active_plan_dict(c_write, p["id"])
                         raw = LLMChangeOfPlanExtraction(
                             intent="change_of_plan",
                             actions=[
@@ -824,7 +824,7 @@ def test_state_machine_fuzzer_global_invariants(
                 elif op in ("t2_convert_kind_proposed", "t2_convert_kind_confirmed"):
                     p, r = rng.choice(prop_reqs if op == "t2_convert_kind_proposed" else conf_reqs)
                     c_write = connect(db_file)
-                    active = _build_active_plan_dict(c_write, p["id"])
+                    active = build_active_plan_dict(c_write, p["id"])
                     raw = LLMChangeOfPlanExtraction(
                         intent="change_of_plan",
                         actions=[
@@ -1002,7 +1002,7 @@ def test_audit_p0_hardening_regressions(tmp_path: Path, monkeypatch: pytest.Monk
 
         # Attempt T2 change_fte raising A from 0.5 -> 1.0 FTE (would overbook to 1.5 FTE!) -> MUST BE BLOCKED BY R5!
         c_w = connect(db_file)
-        active_a = _build_active_plan_dict(c_w, pid_a)
+        active_a = build_active_plan_dict(c_w, pid_a)
         raw_fte = LLMChangeOfPlanExtraction(
             intent="change_of_plan",
             actions=[

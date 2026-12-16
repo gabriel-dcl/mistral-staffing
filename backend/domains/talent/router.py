@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-import sqlite3
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
@@ -33,14 +32,6 @@ class ReportUnavailabilityRequest(BaseModel):
     effective_date: str = Field(description="YYYY-MM-DD first day unavailable")
     reason: Literal["pto", "sick", "training", "unavailable"] = "unavailable"
     reference_date: dt.date | None = None
-
-
-def _build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[str, Any]:
-    """Backwards-compatible wrapper over `backend.domains.staffing.read_models.build_active_plan_dict`."""
-    try:
-        return build_active_plan_dict(conn, project_id)
-    except DomainError as exc:
-        raise_http_for_domain_error(exc)
 
 
 @router.get("/people")

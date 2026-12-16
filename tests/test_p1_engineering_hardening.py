@@ -566,3 +566,30 @@ def test_p15_idempotent_migration_adds_bypassed_by_sm_to_existing_db(tmp_path: P
         assert [(r["id"], r["al_approval_status"]) for r in rows] == [("PL1", "approved"), ("PL2", "bypassed_by_sm")]
     finally:
         conn.close()
+
+
+def test_p2_modular_boundaries_and_zero_cross_module_private_imports() -> None:
+    """P2.1/P2.2/P2.3 guard: zero cross-module `_private` imports in backend/ and modular drawer/plan_service."""
+    import ast
+
+    repo_root = Path(__file__).resolve().parent.parent
+    violations: list[str] = []
+    for py_file in sorted((repo_root / "backend").rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("backend"):
+                for alias in node.names:
+                    if alias.name.startswith("_"):
+                        rel = py_file.relative_to(repo_root)
+                        violations.append(f"{rel}:{node.lineno}: from {node.module} import {alias.name}")
+    assert violations == [], f"Cross-module private imports found: {violations}"
+
+    # Verify P2.1 (RequestDrawer.tsx) and P2.2 (plan_service.py) stay cleanly decomposed
+    drawer_lines = len(
+        (repo_root / "frontend/src/components/staffing-manager/RequestDrawer.tsx").read_text(encoding="utf-8").splitlines()
+    )
+    plan_service_lines = len(
+        (repo_root / "backend/domains/staffing/plan_service.py").read_text(encoding="utf-8").splitlines()
+    )
+    assert drawer_lines < 350, f"RequestDrawer.tsx grew monolithic again ({drawer_lines} lines)"
+    assert plan_service_lines < 100, f"plan_service.py facade grew monolithic again ({plan_service_lines} lines)"

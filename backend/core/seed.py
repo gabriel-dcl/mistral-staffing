@@ -177,7 +177,7 @@ def _seed_taxonomies(conn: sqlite3.Connection) -> None:
     )
 
 
-def _insert_person(
+def insert_person(
     conn: sqlite3.Connection,
     *,
     person_id: str,
@@ -232,7 +232,7 @@ def _insert_person(
 
 def _seed_golden_personas(conn: sqlite3.Connection, scenario: str) -> None:
     # 5 Golden Trace Personas from docs/fake-cases.md
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-ALICE",
         full_name="Alice Martin",
@@ -258,7 +258,7 @@ def _seed_golden_personas(conn: sqlite3.Connection, scenario: str) -> None:
         },
         languages=[("en", "fluent"), ("fr", "native")],
     )
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-BRUNO",
         full_name="Bruno Rossi",
@@ -282,7 +282,7 @@ def _seed_golden_personas(conn: sqlite3.Connection, scenario: str) -> None:
         },
         languages=[("en", "fluent"), ("it", "native")],
     )
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-CLAIRE",
         full_name="Claire Chen",
@@ -305,7 +305,7 @@ def _seed_golden_personas(conn: sqlite3.Connection, scenario: str) -> None:
         },
         languages=[("en", "native"), ("fr", "conversational")],
     )
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-DAVID",
         full_name="David Kim",
@@ -328,7 +328,7 @@ def _seed_golden_personas(conn: sqlite3.Connection, scenario: str) -> None:
         },
         languages=[("en", "native")],
     )
-    _insert_person(
+    insert_person(
         conn,
         person_id="P-ELENA",
         full_name="Elena Vance",
@@ -486,7 +486,7 @@ def _seed_415_workforce(conn: sqlite3.Connection, scenario: str) -> None:
             bio = f"{sen.title()} {arch['title']} based in {city} ({region}). {arch['bio']} Domain experience: {domain_skill.replace('_', ' ')}."
             open_to_adhoc = 1 if rng.random() < 0.78 else 0
 
-            _insert_person(
+            insert_person(
                 conn,
                 person_id=pid,
                 full_name=full_name,

@@ -20,10 +20,10 @@ from backend.core.db import ensure_skill_id, log_activity
 from backend.core.events import event_bus
 from backend.domains.intake.schemas import EvaluatedIntakeResult
 from backend.domains.staffing.coverage import sync_project_contract_bounds
-from backend.domains.staffing.cutover.actions import _r7_release_or_split_allocation
-from backend.domains.staffing.plan_service import (
-    _close_open_alerts_for_request,
-    _supersede_request_active_plans,
+from backend.domains.staffing.cutover.actions import r7_release_or_split_allocation
+from backend.domains.staffing.plans.lifecycle_helpers import (
+    close_open_alerts_for_request,
+    supersede_request_active_plans,
 )
 
 
@@ -281,7 +281,7 @@ def persist_intake_result(
             for ca in conn.execute(
                 "SELECT * FROM allocations WHERE request_id = ? AND status = 'confirmed'", (rid,)
             ).fetchall():
-                _r7_release_or_split_allocation(
+                r7_release_or_split_allocation(
                     conn,
                     ca,
                     cutover_d=cutover_d,
@@ -290,12 +290,12 @@ def persist_intake_result(
                     completed_ids=[],
                     released_ids=[],
                 )
-            _supersede_request_active_plans(conn, rid, now_iso)
+            supersede_request_active_plans(conn, rid, now_iso)
             conn.execute(
                 "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE id = ?",
                 (now_iso, rid),
             )
-            _close_open_alerts_for_request(conn, rid, "Request cancelled in intake")
+            close_open_alerts_for_request(conn, rid, "Request cancelled in intake")
         log_activity(
             conn,
             entity_type="project",
@@ -420,21 +420,21 @@ def persist_intake_result(
                 else:
                     conn.execute("DELETE FROM staffing_requests WHERE id = ?", (er["id"],))
             elif er["status"] in ("proposed", "unfilled", "partial"):
-                _supersede_request_active_plans(conn, str(er["id"]), now_iso)
+                supersede_request_active_plans(conn, str(er["id"]), now_iso)
                 if er["status"] == "partial":
                     cutover_d = reference_date or dt.date.today()
                     day_before = (cutover_d - dt.timedelta(days=1)).isoformat()
                     for ca in conn.execute(
                         "SELECT * FROM allocations WHERE request_id = ? AND status = 'confirmed'", (er["id"],)
                     ).fetchall():
-                        _r7_release_or_split_allocation(
+                        r7_release_or_split_allocation(
                             conn, ca, cutover_d=cutover_d, day_before=day_before, now_iso=now_iso, completed_ids=[], released_ids=[]
                         )
                 conn.execute(
                     "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE id = ?",
                     (now_iso, er["id"]),
                 )
-                _close_open_alerts_for_request(conn, str(er["id"]), "Superseded by updated intake request")
+                close_open_alerts_for_request(conn, str(er["id"]), "Superseded by updated intake request")
                 log_activity(
                     conn,
                     entity_type="request",
