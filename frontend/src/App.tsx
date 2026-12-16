@@ -30,7 +30,9 @@ export default function App() {
   const [projects, setProjects] = useState<ProjectQueueItem[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [resetCounter, setResetCounter] = useState(0);
   const [resetting, setResetting] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const refreshAll = useCallback(() => {
     apiJson<HealthInfo>("/api/health").then(setHealth).catch(() => setHealth(null));
@@ -60,13 +62,30 @@ export default function App() {
 
   const handleReset = async (scenario: "golden_1b" | "golden_1a" | "golden_2b") => {
     setResetting(true);
+    setResetError(null);
     try {
       await apiJson(`/api/demo/reset?scenario=${scenario}`, { method: "POST" });
+      setResetCounter((c) => c + 1);
       refreshAll();
+    } catch (e) {
+      setResetError(e instanceof Error ? e.message : String(e));
     } finally {
       setResetting(false);
     }
   };
+
+  const smActionCount = projects
+    .filter((p) => !["PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA"].includes(p.id) && p.commercial_stage !== "cancelled")
+    .flatMap((p) => p.requests)
+    .reduce((acc, r) => {
+      let n = 0;
+      if ((r.status === "ready" || r.status === "unfilled") && (r.declined_allocations?.length ?? 0) > 0) n += 1;
+      if (r.status === "partial") n += 1;
+      if (r.status === "ready" && Boolean(r.latest_rejected_plan)) n += 1;
+      if (r.status === "ready" && Boolean(r.collision_superseded_notice)) n += 1;
+      if (Boolean(r.dates_out_of_sync)) n += 1;
+      return acc + n;
+    }, 0);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -121,6 +140,11 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-7xl px-6 py-5">
+        {resetError && (
+          <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
+            Reset failed: {resetError}
+          </div>
+        )}
         <nav className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {TABS.map((tab) => {
             const Icon = tab.icon;
@@ -137,8 +161,15 @@ export default function App() {
                 }`}
               >
                 <Icon className={`mt-0.5 h-5 w-5 ${isActive ? "text-orange-600" : "text-slate-400"}`} />
-                <div>
-                  <div className="text-sm font-semibold text-slate-900">{tab.label}</div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900">{tab.label}</span>
+                    {tab.id === "staffing_manager" && smActionCount > 0 && (
+                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                        {smActionCount} {smActionCount === 1 ? "action" : "actions"}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-slate-500">{tab.subtitle}</div>
                 </div>
               </button>
@@ -146,10 +177,16 @@ export default function App() {
           })}
         </nav>
 
-        {activeTab === "account_lead" && <AccountLeadView projects={projects} onRefresh={refreshAll} />}
-        {activeTab === "staffing_manager" && <StaffingManagerView projects={projects} onRefresh={refreshAll} />}
-        {activeTab === "specialist" && <SpecialistInboxView onRefresh={refreshAll} refreshTick={refreshTick} />}
-        {activeTab === "leadership" && <LeadershipView refreshTick={refreshTick} />}
+        {activeTab === "account_lead" && (
+          <AccountLeadView projects={projects} onRefresh={refreshAll} refreshTick={refreshTick} resetCounter={resetCounter} />
+        )}
+        {activeTab === "staffing_manager" && (
+          <StaffingManagerView projects={projects} onRefresh={refreshAll} refreshTick={refreshTick} resetCounter={resetCounter} />
+        )}
+        {activeTab === "specialist" && (
+          <SpecialistInboxView onRefresh={refreshAll} refreshTick={refreshTick} resetCounter={resetCounter} />
+        )}
+        {activeTab === "leadership" && <LeadershipView refreshTick={refreshTick} resetCounter={resetCounter} />}
       </main>
     </div>
   );

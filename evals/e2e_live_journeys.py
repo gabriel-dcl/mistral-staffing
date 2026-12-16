@@ -449,15 +449,49 @@ def j11_apac_singapore_mlops_and_reject_decline_loop(client: TestClient, db_file
         _check(checks, "al_reject_released_request", rej["al_approval_status"] == "rejected", str(rej))
 
         p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pls[0]}).json()
+        declined_pid = pls[0]["slots"][0]["person_id"]
+        declined_name = pls[0]["slots"][0]["person_name"]
         dec = client.post(
             f"/api/staffing/allocations/{p2['allocation_ids'][0]}/staff-checkin",
             json={"decision": "declined_with_constraint", "feedback": "Conference travel"},
         ).json()
-        _check(checks, "staff_decline_recorded", dec["staff_approval_status"] == "declined_with_constraint", str(dec))
+        _check(
+            checks,
+            "staff_decline_supersedes_and_returns_ready",
+            dec["staff_approval_status"] == "declined_with_constraint"
+            and dec.get("plan_superseded") is True
+            and dec.get("request_status") == "ready",
+            str(dec),
+        )
+        stale_conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True})
+        _check(checks, "declined_plan_confirm_blocked", stale_conf.status_code == 409, str(stale_conf.status_code))
 
-        client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
-        conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True})
-        _check(checks, "confirmed_after_negotiation", conf.status_code == 200, str(conf.status_code))
+        pls2 = client.get(f"/api/staffing/requests/{rid}/plans").json()
+        _check(
+            checks,
+            "declined_specialist_excluded_in_rematch",
+            declined_name in pls2.get("excluded_declined_names", [])
+            and all(c["person_id"] != declined_pid for c in pls2.get("candidates", [])),
+            f"excluded={pls2.get('excluded_declined_names')} plans={len(pls2['plans'])} unfilled={pls2.get('is_unfilled')}",
+        )
+        if pls2["plans"]:
+            p3 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pls2["plans"][0]}).json()
+            client.post(f"/api/staffing/plans/{p3['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+            conf = client.post(f"/api/staffing/plans/{p3['plan_id']}/confirm", json={"force_staff_approval": True})
+            _check(checks, "resolved_after_decline_loop", conf.status_code == 200, str(conf.status_code))
+        else:
+            esc = client.post(
+                f"/api/staffing/requests/{rid}/escalate-unfilled",
+                params={"reason": pls2.get("unfilled_reason") or "0 viable after decline"},
+            )
+            _check(
+                checks,
+                "resolved_after_decline_loop",
+                pls2.get("is_unfilled") is True
+                and esc.status_code == 200
+                and esc.json().get("status") == "unfilled",
+                f"unfilled={pls2.get('is_unfilled')} esc={esc.status_code} body={esc.text[:120]}",
+            )
 
     return JourneyResult("e2e_11", "APAC Singapore MLOps + AL Reject & Specialist Decline Loop", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
 
@@ -699,21 +733,27 @@ def j18_consultant_declines_while_proposed_sm_pivots_to_alternate(client: TestCl
     _check(checks, "at_least_2_candidates_for_pivot", len(cands) >= 2 and len(data["plans"]) >= 1, f"full_cands={len(cands)}")
     if len(cands) >= 2 and data["plans"]:
         p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": data["plans"][0]}).json()
+        first_pid = data["plans"][0]["slots"][0]["person_id"]
         dec = client.post(
             f"/api/staffing/allocations/{p1['allocation_ids'][0]}/staff-checkin",
             json={"decision": "declined_with_constraint", "feedback": "Indisponible sur site ces semaines-là"},
         ).json()
-        _check(checks, "first_specialist_declined", dec["staff_approval_status"] == "declined_with_constraint", str(dec))
+        _check(
+            checks,
+            "first_specialist_declined",
+            dec["staff_approval_status"] == "declined_with_constraint" and dec.get("plan_superseded") is True,
+            str(dec),
+        )
 
-        # SM builds alternate plan with candidate #2
-        alt = cands[1]
-        alt_plan = dict(data["plans"][0])
-        alt_plan["title"] = f"Plan A (Pivot): {alt['full_name']}"
-        alt_slot = dict(data["plans"][0]["slots"][0])
-        alt_slot["person_id"] = alt["person_id"]
-        alt_slot["person_name"] = alt["full_name"]
-        alt_plan["slots"] = [alt_slot]
-        p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": alt_plan}).json()
+        # Reactive rematch automatically excludes first specialist and promotes candidate #2 to Plan A #1
+        rematch = client.get(f"/api/staffing/requests/{rid}/plans").json()
+        _check(
+            checks,
+            "rematch_auto_excludes_declined",
+            bool(rematch["plans"]) and all(s["person_id"] != first_pid for s in rematch["plans"][0]["slots"]),
+            f"excluded={rematch.get('excluded_declined_names')}",
+        )
+        p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": rematch["plans"][0]}).json()
         client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
         client.post(f"/api/staffing/allocations/{p2['allocation_ids'][0]}/staff-checkin", json={"decision": "approved"}).raise_for_status()
         conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": False})
@@ -1918,6 +1958,341 @@ def j50_router_stress_greeting_injection_casual_r9_compound(client: TestClient, 
     return JourneyResult("e2e_50", "Router Stress (Greeting+Injection + Mid-Casual + R9 TJM Probe + Compound 410k & 2x)", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
 
 
+def j51_sm_withdraws_proposal_and_pivots_to_plan_b(client: TestClient, db_file: Path) -> JourneyResult:
+    """SM proposes Plan A -> changes mind & withdraws -> AL queue & Specialist inbox clear (specialist NOT excluded!) -> SM pivots & confirms."""
+    t0 = time.perf_counter()
+    checks: list[tuple[str, bool, str]] = []
+    tr: list[dict[str, Any]] = []
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+
+    r1 = _send(
+        client,
+        tid,
+        "On a besoin d'1 AI Engineer en remote EMEA pour Carrefour du 13 avril au 22 mai 2026 (220k€, RAG + Python).",
+        tr,
+        ref="2026-03-10",
+    )
+    rid = r1["persisted"]["request_ids"][0]
+    plans1 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    _check(checks, "initial_plans_found", len(plans1) >= 1, f"plans={len(plans1)}")
+    if plans1:
+        first_pid = plans1[0]["slots"][0]["person_id"]
+        p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": plans1[0]}).json()
+
+        # SM changes mind and withdraws proposal
+        wd = client.post(f"/api/staffing/plans/{p1['plan_id']}/withdraw", json={"reason": "Checking alternative option"})
+        _check(checks, "sm_withdraw_succeeded", wd.status_code == 200 and wd.json().get("request_status") == "ready", str(wd.status_code))
+
+        # Specialist inbox no longer holds cancelled option, AL has 0 sent_to_al plans, and specialist is NOT excluded!
+        inbox = client.get(f"/api/talent/people/{first_pid}/inbox").json()
+        _check(checks, "specialist_inbox_cleared_after_withdraw", all(a["id"] != p1["allocation_ids"][0] for a in inbox["allocations"]), str(len(inbox["allocations"])))
+        rematch = client.get(f"/api/staffing/requests/{rid}/plans").json()
+        _check(
+            checks,
+            "specialist_still_matchable_after_sm_withdraw",
+            rematch["excluded_declined_names"] == [] and any(c["person_id"] == first_pid for c in rematch["candidates"]),
+            f"excluded={rematch['excluded_declined_names']}",
+        )
+
+        # SM picks alternate plan (or Plan A again) -> AL approves + Staff accepts -> Confirm cleanly!
+        chosen_plan = rematch["plans"][1] if len(rematch["plans"]) > 1 else rematch["plans"][0]
+        p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": chosen_plan}).json()
+        client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+        client.post(f"/api/staffing/allocations/{p2['allocation_ids'][0]}/staff-checkin", json={"decision": "approved"}).raise_for_status()
+        conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": False})
+        _check(checks, "re_proposed_plan_confirmed", conf.status_code == 200, str(conf.status_code))
+    return JourneyResult("e2e_51", "SM Withdraws Proposal -> Inbox & AL Clear -> Re-Match & Confirm", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
+
+
+def j52_r5_collision_supersedes_loser_plan_no_al_ghost_and_alerts_sm(client: TestClient, db_file: Path) -> JourneyResult:
+    """2 competing live threads -> confirm winner -> loser plan superseded (0 AL ghost!), queue shows collision notice -> loser rematches & confirms."""
+    t0 = time.perf_counter()
+    checks: list[tuple[str, bool, str]] = []
+    tr: list[dict[str, Any]] = []
+    t_win = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    t_los = client.post("/api/intake/threads", json={}).json()["thread_id"]
+
+    r_win = _send(client, t_win, "Need 1 RAG + Python Engineer remote EMEA for MegaBank from April 6 to May 15 2026 ($520k).", tr, ref="2026-03-10")
+    r_los = _send(client, t_los, "Need 2 RAG + Python Engineers remote EMEA for QuickShop from April 6 to May 15 2026 ($190k).", tr, ref="2026-03-10")
+    rid_win = r_win["persisted"]["request_ids"][0]
+    rid_los = r_los["persisted"]["request_ids"][0]
+
+    win_plans = client.get(f"/api/staffing/requests/{rid_win}/plans").json()["plans"]
+    los_plans = client.get(f"/api/staffing/requests/{rid_los}/plans").json()["plans"]
+    contested_pid = win_plans[0]["slots"][0]["person_id"]
+    contested_name = win_plans[0]["slots"][0]["person_name"]
+    p_win = client.post(f"/api/staffing/requests/{rid_win}/propose", json={"plan": win_plans[0]}).json()
+    p_los = client.post(f"/api/staffing/requests/{rid_los}/propose", json={"plan": los_plans[0]}).json()
+    _check(checks, "collision_detected_on_propose", len(p_los["collisions_detected"]) >= 1, str(len(p_los["collisions_detected"])))
+
+    # Confirm winner -> loser plan MUST be superseded with 0 AL ghost and collision notice in SM queue!
+    conf_w = client.post(f"/api/staffing/plans/{p_win['plan_id']}/confirm", json={"force_staff_approval": True})
+    _check(checks, "winner_confirmed_and_collision_superseded", conf_w.status_code == 200 and bool(conf_w.json().get("superseded_collisions")), str(conf_w.status_code))
+    _check(checks, "loser_al_ghost_blocked_400", client.post(f"/api/staffing/plans/{p_los['plan_id']}/al-decision", json={"decision": "approved"}).status_code == 400, "expected 400")
+
+    q = client.get("/api/staffing/queue").json()["projects"]
+    los_q = next(r for prj in q for r in prj["requests"] if r["id"] == rid_los)
+    col_notice = los_q.get("collision_superseded_notice") or {}
+    _check(
+        checks,
+        "sm_queue_collision_notice_and_zero_ghost",
+        los_q["status"] == "ready"
+        and all(pl["al_approval_status"] != "sent_to_al" for pl in los_q["plans"])
+        and col_notice.get("person_name") == contested_name,
+        f"status={los_q['status']} notice={col_notice}",
+    )
+
+    # Re-match loser -> contested person no longer assigned -> confirm replacement team!
+    los_rep = client.get(f"/api/staffing/requests/{rid_los}/plans").json()["plans"]
+    _check(checks, "loser_rematch_excludes_booked_winner", bool(los_rep) and all(s["person_id"] != contested_pid for s in los_rep[0]["slots"]), f"plans={len(los_rep)}")
+    if los_rep:
+        p_los2 = client.post(f"/api/staffing/requests/{rid_los}/propose", json={"plan": los_rep[0]}).json()
+        _check(checks, "loser_confirmed_cleanly", client.post(f"/api/staffing/plans/{p_los2['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 200, "200")
+    return JourneyResult("e2e_52", "R5 Collision Supersedes Loser Plan (0 AL Ghost) + SM Collision Notice & Rematch", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
+
+
+def j53_double_consecutive_specialist_decline_chain_to_third(client: TestClient, db_file: Path) -> JourneyResult:
+    """Specialist #1 declines -> matcher promotes #2 -> Specialist #2 ALSO declines -> matcher excludes BOTH & promotes #3 -> Confirm!"""
+    t0 = time.perf_counter()
+    checks: list[tuple[str, bool, str]] = []
+    tr: list[dict[str, Any]] = []
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+
+    r1 = _send(
+        client,
+        tid,
+        "Il nous faut 1 Solutions Architect / FDE en remote EMEA pour AXA du 13 avril au 22 mai 2026 (260k€, RAG + Python).",
+        tr,
+        ref="2026-03-10",
+    )
+    rid = r1["persisted"]["request_ids"][0]
+    pl1 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    pid1, name1 = pl1[0]["slots"][0]["person_id"], pl1[0]["slots"][0]["person_name"]
+    prop1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pl1[0]}).json()
+    d1 = client.post(
+        f"/api/staffing/allocations/{prop1['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Conflit vacances"},
+    ).json()
+    _check(checks, "decline_1_superseded", d1.get("plan_superseded") is True and d1.get("request_status") == "ready", str(d1))
+
+    # Rematch #1 -> #2 promoted -> propose #2 -> #2 ALSO declines!
+    rem1 = client.get(f"/api/staffing/requests/{rid}/plans").json()
+    pid2, name2 = rem1["plans"][0]["slots"][0]["person_id"], rem1["plans"][0]["slots"][0]["person_name"]
+    _check(checks, "rematch_1_excluded_first", pid2 != pid1 and name1 in rem1["excluded_declined_names"], f"p1={name1} p2={name2}")
+    prop2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": rem1["plans"][0]}).json()
+    d2 = client.post(
+        f"/api/staffing/allocations/{prop2['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Déplacement conférence"},
+    ).json()
+    _check(checks, "decline_2_superseded", d2.get("plan_superseded") is True, str(d2))
+
+    # Rematch #2 -> BOTH #1 and #2 excluded -> #3 promoted and confirmed!
+    rem2 = client.get(f"/api/staffing/requests/{rid}/plans").json()
+    pid3 = rem2["plans"][0]["slots"][0]["person_id"]
+    _check(
+        checks,
+        "rematch_2_excluded_both_and_promoted_third",
+        name1 in rem2["excluded_declined_names"]
+        and name2 in rem2["excluded_declined_names"]
+        and pid3 not in (pid1, pid2),
+        f"excluded={rem2['excluded_declined_names']} p3={rem2['plans'][0]['slots'][0]['person_name']}",
+    )
+    prop3 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": rem2["plans"][0]}).json()
+    client.post(f"/api/staffing/plans/{prop3['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+    client.post(f"/api/staffing/allocations/{prop3['allocation_ids'][0]}/staff-checkin", json={"decision": "approved"}).raise_for_status()
+    conf3 = client.post(f"/api/staffing/plans/{prop3['plan_id']}/confirm", json={"force_staff_approval": False})
+    _check(checks, "third_candidate_confirmed_cleanly", conf3.status_code == 200, str(conf3.status_code))
+    return JourneyResult("e2e_53", "Double Consecutive Specialist Decline Chain (#1 -> #2 -> #3 Confirmed)", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
+
+
+def j54_specialist_inbox_1e_unavailability_to_sm_1click_replacement(client: TestClient, db_file: Path) -> JourneyResult:
+    """2-person delivery confirmed -> Specialist #2 triggers Variant 1E from Inbox -> SM queue shows partial_cutover -> 1-click /replacement-candidates & /assign-replacement!"""
+    t0 = time.perf_counter()
+    checks: list[tuple[str, bool, str]] = []
+    tr: list[dict[str, Any]] = []
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+
+    r1 = _send(
+        client,
+        tid,
+        "We need 2 Applied AI Engineers remote EMEA for Allianz from April 6 to May 22 2026 ($380k contract, RAG + Python).",
+        tr,
+        ref="2026-03-10",
+    )
+    proj_id = r1["persisted"]["project_id"]
+    rid = r1["persisted"]["request_ids"][0]
+    pl = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pl[0]}).json()
+    client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
+
+    slot1_pid = pl[0]["slots"][0]["person_id"]
+    slot2_pid = pl[0]["slots"][1]["person_id"]
+    slot2_name = pl[0]["slots"][1]["person_name"]
+
+    # Specialist #2 reports unexpected unavailability mid-flight from Specialist Inbox!
+    unav = client.post(
+        f"/api/talent/people/{slot2_pid}/unavailability",
+        json={"project_id": proj_id, "effective_date": "2026-04-27", "reference_date": "2026-04-27"},
+    )
+    _check(checks, "specialist_1e_cutover_applied", unav.status_code == 200 and bool(unav.json()["applied"]["completed_allocation_ids"]), str(unav.status_code))
+
+    # SM queue shows partial + partial_cutover metadata
+    q = client.get("/api/staffing/queue").json()["projects"]
+    rq = next(r for prj in q for r in prj["requests"] if r["id"] == rid)
+    pc = rq.get("partial_cutover") or {}
+    _check(
+        checks,
+        "sm_queue_partial_cutover_alert",
+        rq["status"] == "partial" and pc.get("slot_index") == 2 and pc.get("cutover_date") == "2026-04-27" and pc.get("outgoing_person_name") == slot2_name,
+        f"status={rq['status']} pc={pc}",
+    )
+
+    # SM loads 1-click replacement candidates (must exclude Slot 1 continuing teammate + outgoing Slot 2)
+    rep = client.get(f"/api/staffing/requests/{rid}/replacement-candidates").json()
+    cand_ids = {c["person_id"] for c in rep.get("candidates", [])}
+    _check(checks, "replacement_candidates_clean", bool(cand_ids) and slot1_pid not in cand_ids and slot2_pid not in cand_ids, f"count={len(cand_ids)}")
+
+    # 1-click confirm replacement -> request returns cleanly to confirmed!
+    chosen = rep["candidates"][0]
+    assigned = client.post(
+        "/api/staffing/assign-replacement",
+        json={
+            "request_id": rid,
+            "slot_index": rep["slot_index"],
+            "person_id": chosen["person_id"],
+            "start_date": rep["cutover_date"],
+            "end_date": rep["end_date"],
+            "allocated_fte": rep["allocated_fte"],
+        },
+    )
+    _check(checks, "1click_replacement_restored_confirmed", assigned.status_code == 200 and assigned.json().get("request_status") == "confirmed", str(assigned.text[:120]))
+    return JourneyResult("e2e_54", "Specialist Inbox 1E Unavailability -> SM Partial Cutover Alert -> 1-Click Replacement", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
+
+
+def j55_al_reject_reason_alert_plan_b_pivot_and_t2_date_drift_upgrade(client: TestClient, db_file: Path) -> JourneyResult:
+    """AL rejects proposed plan with reason -> SM queue surfaces rejection alert -> SM pivots & confirms -> AL shifts dates via T2 -> dates_out_of_sync flagged -> SM re-scans & confirms upgrade!"""
+    t0 = time.perf_counter()
+    checks: list[tuple[str, bool, str]] = []
+    tr: list[dict[str, Any]] = []
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+
+    r1 = _send(
+        client,
+        tid,
+        "On a besoin d'1 Data Engineer remote EMEA pour Veolia du 13 avril au 22 mai 2026 (240k€, Python + Data Pipelines).",
+        tr,
+        ref="2026-03-10",
+    )
+    rid = r1["persisted"]["request_ids"][0]
+    pls1 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pls1[0]}).json()
+
+    # AL rejects with explicit business feedback
+    rej = client.post(
+        f"/api/staffing/plans/{p1['plan_id']}/al-decision",
+        json={"decision": "rejected", "reason": "Besoin d'un profil plus senior sur les pipelines temps réel"},
+    )
+    _check(checks, "al_rejection_recorded", rej.status_code == 200, str(rej.status_code))
+
+    # SM queue shows latest_rejected_plan with exact AL reason
+    q1 = client.get("/api/staffing/queue").json()["projects"]
+    rq1 = next(r for prj in q1 for r in prj["requests"] if r["id"] == rid)
+    _check(
+        checks,
+        "sm_queue_al_rejection_reason_surfaced",
+        rq1["status"] == "ready"
+        and rq1.get("latest_rejected_plan") is not None
+        and "senior" in str(rq1["latest_rejected_plan"].get("al_rejection_reason", "")).lower(),
+        str(rq1.get("latest_rejected_plan")),
+    )
+
+    # SM pivots to alternate plan & confirms
+    alt_plan = pls1[1] if len(pls1) > 1 else pls1[0]
+    p2 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": alt_plan}).json()
+    client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
+
+    # Now AL shifts kickoff by +2 weeks in natural French via T2 -> SM queue flags dates_out_of_sync!
+    r2 = _send(
+        client,
+        tid,
+        "Finalement Veolia décale le kickoff de 2 semaines (même durée, du 27 avril au 5 juin).",
+        tr,
+        ref="2026-03-20",
+    )
+    _check(checks, "t2_date_shift_applied", r2["evaluated"]["overall_status"] == "ready_for_replan", str(r2["evaluated"]["overall_status"]))
+
+    q2 = client.get("/api/staffing/queue").json()["projects"]
+    rq2 = next(r for prj in q2 for r in prj["requests"] if r["id"] == rid)
+    _check(checks, "sm_queue_dates_out_of_sync_flagged", rq2.get("dates_out_of_sync") is True, f"drift={rq2.get('dates_out_of_sync')} start={rq2.get('start_date')}")
+
+    # SM clicks Re-Scan / Upgrade -> proposes & confirms -> old confirmed alloc released & drift clears!
+    up_plans = client.get(f"/api/staffing/requests/{rid}/plans?upgrade=true").json()["plans"]
+    p3 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": up_plans[0]}).json()
+    conf3 = client.post(f"/api/staffing/plans/{p3['plan_id']}/confirm", json={"force_staff_approval": True})
+    q3 = client.get("/api/staffing/queue").json()["projects"]
+    rq3 = next(r for prj in q3 for r in prj["requests"] if r["id"] == rid)
+    _check(
+        checks,
+        "upgrade_reconfirm_released_old_and_cleared_drift",
+        conf3.status_code == 200 and bool(conf3.json().get("released_old_ids")) and rq3.get("dates_out_of_sync") is False,
+        f"code={conf3.status_code} rel={conf3.json().get('released_old_ids')} drift={rq3.get('dates_out_of_sync')}",
+    )
+    return JourneyResult("e2e_55", "AL Reject Reason Alert -> Pivot -> T2 Date Shift Out-of-Sync -> Upgrade Reconfirm", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
+
+
+def j56_part_time_delivery_05_fte_and_t1b_live_staffing_status_qa(client: TestClient, db_file: Path) -> JourneyResult:
+    """Real BNP scenario: '1 AI Engineer full time et un data analytics part time' -> 1.0 FTE + 0.5 FTE -> propose + AL/Staff approve -> T1b Q&A 'c'est staffé là nan ?' names specialists & awaiting SM confirm!"""
+    t0 = time.perf_counter()
+    checks: list[tuple[str, bool, str]] = []
+    tr: list[dict[str, Any]] = []
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+
+    r1 = _send(
+        client,
+        tid,
+        "Nouveau staffing pls ! 1 AI Engineer full time et un data analytics part time pour BNP à Berlin en hybride du 1er avril au 30 juin 2026.",
+        tr,
+        ref="2026-03-10",
+    )
+    reqs1 = r1["evaluated"]["requests"]
+    ftes = sorted([float(x["fte_per_slot"]) for x in reqs1])
+    _check(
+        checks,
+        "t1_fulltime_and_parttime_05_fte",
+        r1["evaluated"]["overall_status"] == "ready" and len(reqs1) == 2 and ftes == [0.5, 1.0],
+        f"status={r1['evaluated']['overall_status']} ftes={ftes}",
+    )
+
+    rids = r1["persisted"]["request_ids"]
+    proposed_names: list[str] = []
+    for rid in rids:
+        pls = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+        if pls:
+            pr = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": pls[0]}).json()
+            proposed_names.append(pls[0]["slots"][0]["person_name"])
+            client.post(f"/api/staffing/plans/{pr['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+            client.post(
+                f"/api/staffing/allocations/{pr['allocation_ids'][0]}/staff-checkin",
+                json={"decision": "approved"},
+            ).raise_for_status()
+
+    # Still in T1b (waiting for final SM confirmation) -> AL asks "c'est staffé là nan ?"
+    r2 = _send(client, tid, "Okep, je crois que c'est staffé là nan ?", tr, ref="2026-03-10")
+    reply2 = str(r2.get("assistant_reply") or r2.get("reply") or (tr[-1].get("bot") if tr else "") or "")
+    names_mentioned = any(n.split()[0].lower() in reply2.lower() for n in proposed_names)
+    mentions_sm_confirm = any(
+        kw in reply2.lower() for kw in ("staffing manager", "confirmation", "confirmer", "proposé", "proposed", "final")
+    )
+    no_snake_jargon = "awaiting_next_step" not in reply2 and "specialist_accepted" not in reply2
+    _check(
+        checks,
+        "t1b_qa_grounded_in_live_staffing_status",
+        r2["evaluated"]["overall_status"] == "no_action" and names_mentioned and mentions_sm_confirm and no_snake_jargon,
+        f"names={proposed_names} reply={reply2[:220]}",
+    )
+    return JourneyResult("e2e_56", "Full-Time + Part-Time (0.5 FTE) Extraction & T1b Live Staffing Status Q&A", all(c[1] for c in checks), (time.perf_counter() - t0) * 1000, len(tr), checks, tr)
+
+
 ALL_JOURNEYS = [
     ("e2e_01", j01_applied_ai_2m_noop_and_headcount_bump),
     ("e2e_02", j02_edf_ux_1h_audit_global_remote),
@@ -1969,6 +2344,12 @@ ALL_JOURNEYS = [
     ("e2e_48", j48_parallel_role_addition_and_single_role_cancel),
     ("e2e_49", j49_t2_multilingual_skill_additions_and_emerging_hygiene),
     ("e2e_50", j50_router_stress_greeting_injection_casual_r9_compound),
+    ("e2e_51", j51_sm_withdraws_proposal_and_pivots_to_plan_b),
+    ("e2e_52", j52_r5_collision_supersedes_loser_plan_no_al_ghost_and_alerts_sm),
+    ("e2e_53", j53_double_consecutive_specialist_decline_chain_to_third),
+    ("e2e_54", j54_specialist_inbox_1e_unavailability_to_sm_1click_replacement),
+    ("e2e_55", j55_al_reject_reason_alert_plan_b_pivot_and_t2_date_drift_upgrade),
+    ("e2e_56", j56_part_time_delivery_05_fte_and_t1b_live_staffing_status_qa),
 ]
 
 

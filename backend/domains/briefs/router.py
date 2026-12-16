@@ -84,19 +84,22 @@ def generate_project_briefs(project_id: str, payload: ProjectBriefsRequest | Non
         if proj is None:
             raise HTTPException(status_code=404, detail=f"Project not found: {project_id}")
 
-        reqs = conn.execute("SELECT * FROM staffing_requests WHERE project_id = ?", (project_id,)).fetchall()
+        reqs = conn.execute(
+            "SELECT * FROM staffing_requests WHERE project_id = ? AND status != 'cancelled' ORDER BY created_at ASC",
+            (project_id,),
+        ).fetchall()
         allocs = conn.execute(
             """
             SELECT a.*, p.full_name, p.role_title, sr.kind, sr.region, sr.work_mode, sr.city, sr.skills_summary
             FROM allocations a
             JOIN people p ON p.id = a.person_id
             JOIN staffing_requests sr ON sr.id = a.request_id
-            WHERE sr.project_id = ? AND a.status IN ('proposed', 'confirmed')
+            WHERE sr.project_id = ? AND sr.status != 'cancelled' AND a.status IN ('proposed', 'confirmed')
             ORDER BY a.slot_index ASC, a.start_date ASC
             """,
             (project_id,),
         ).fetchall()
-        if not allocs:
+        if not allocs or not reqs:
             raise HTTPException(status_code=400, detail="No proposed or confirmed allocations exist yet for this project.")
 
         main_req = next((r for r in reqs if r["kind"] == "delivery"), reqs[0])
@@ -163,6 +166,7 @@ def generate_project_briefs(project_id: str, payload: ProjectBriefsRequest | Non
                 continue
             seen_people.add(pid)
             teammates = [str(x["full_name"]) for x in allocs if str(x["person_id"]) != pid]
+            alloc_skills = [s.strip() for s in str(a["skills_summary"] or "").split(",") if s.strip()] or skills
             m_ctx = {
                 "recipient_name": a["full_name"],
                 "customer_name": proj["customer_name"],
@@ -176,7 +180,7 @@ def generate_project_briefs(project_id: str, payload: ProjectBriefsRequest | Non
                 "work_mode": a["work_mode"],
                 "city": a["city"],
                 "exclusive_focus": bool(proj["exclusive_focus"]),
-                "skills": skills,
+                "skills": alloc_skills,
                 "teammates": list(dict.fromkeys(teammates)),
                 "free_text_notes": notes,
             }
@@ -201,9 +205,26 @@ def generate_project_briefs(project_id: str, payload: ProjectBriefsRequest | Non
                     }
                 )
 
-        # 3. Handover Brief if relay outgoing + incoming exist on the same slot!
-        outgoing = next((a for a in allocs if a["role_in_slot"] == "relay_outgoing"), None)
-        incoming = next((a for a in allocs if a["role_in_slot"] == "relay_incoming"), None)
+        # 3. Handover Brief if relay outgoing + incoming exist on the SAME (request_id, slot_index)!
+        outgoing = None
+        incoming = None
+        for out_cand in allocs:
+            if out_cand["role_in_slot"] != "relay_outgoing":
+                continue
+            inc_match = next(
+                (
+                    a
+                    for a in allocs
+                    if a["role_in_slot"] == "relay_incoming"
+                    and a["request_id"] == out_cand["request_id"]
+                    and a["slot_index"] == out_cand["slot_index"]
+                ),
+                None,
+            )
+            if inc_match is not None:
+                outgoing = out_cand
+                incoming = inc_match
+                break
         if outgoing and incoming:
             continuing = [
                 str(a["full_name"])

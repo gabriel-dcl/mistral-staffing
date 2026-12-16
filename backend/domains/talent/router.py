@@ -44,6 +44,18 @@ def _build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[s
     ).fetchall()
     is_plan_b = any(
         str(r["role_in_slot"]) in ("relay_outgoing", "relay_incoming", "senior_advisor") for r in allocs
+    ) or bool(
+        conn.execute(
+            """
+            SELECT 1 FROM staffing_plans sp
+            JOIN staffing_requests sr ON sr.id = sp.request_id
+            WHERE sr.project_id = ?
+              AND sp.al_approval_status IN ('approved', 'sent_to_al')
+              AND sp.strategy IN ('relay', 'senior_advisor', 'complementary_pair', 'date_shift', 'cross_region')
+            LIMIT 1
+            """,
+            (project_id,),
+        ).fetchone()
     )
     req_dicts: list[dict[str, Any]] = []
     for r in reqs:
@@ -212,6 +224,25 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
             ).fetchall()
         ]
 
+        recent_declines = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT a.id, a.request_id, a.plan_id, a.slot_index, a.start_date, a.end_date,
+                       a.allocated_fte, a.adhoc_hours, a.status, a.staff_approval_status, a.staff_feedback, a.updated_at,
+                       sr.kind, sr.work_mode, sr.city, sr.region, sr.project_id,
+                       pr.customer_name, pr.title AS project_title
+                FROM allocations a
+                JOIN staffing_requests sr ON sr.id = a.request_id
+                JOIN projects pr ON pr.id = sr.project_id
+                WHERE a.person_id = ? AND a.staff_approval_status = 'declined_with_constraint'
+                ORDER BY a.updated_at DESC
+                LIMIT 10
+                """,
+                (person_id,),
+            ).fetchall()
+        ]
+
         today = dt.date.today()
         m_start = dt.date(today.year, today.month, 1).isoformat()
         m_end = dt.date(today.year, today.month, calendar.monthrange(today.year, today.month)[1]).isoformat()
@@ -226,6 +257,7 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
                 "has_exclusive_focus": av_cur.has_exclusive_focus_conflict,
             },
             "allocations": items,
+            "recent_declines": recent_declines,
             "briefs": briefs,
         }
 
@@ -238,7 +270,7 @@ def report_specialist_unavailability(person_id: str, payload: ReportUnavailabili
         if person is None:
             raise HTTPException(status_code=404, detail=f"Person not found: {person_id}")
 
-        ref = payload.reference_date or dt.date(2026, 3, 20)
+        ref = payload.reference_date or dt.date.today()
         active_plan = _build_active_plan_dict(conn, payload.project_id)
         raw = LLMChangeOfPlanExtraction(
             intent="change_of_plan",

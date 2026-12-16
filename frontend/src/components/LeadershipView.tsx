@@ -74,21 +74,32 @@ const QA_PRESETS = [
   "Which individual Staffing Manager is the slowest at closing requests? Rank them.",
 ];
 
-export default function LeadershipView({ refreshTick }: { refreshTick: number }) {
+export default function LeadershipView({ refreshTick, resetCounter }: { refreshTick: number; resetCounter: number }) {
   const [month, setMonth] = useState(MONTH_OPTIONS[0].value);
   const [region, setRegion] = useState("");
   const [data, setData] = useState<DashboardSnapshot | null>(null);
   const [qaInput, setQaInput] = useState("");
   const [qaMsgs, setQaMsgs] = useState<QAMessage[]>([]);
   const [qaLoading, setQaLoading] = useState(false);
+  const [busyAlertId, setBusyAlertId] = useState<string | null>(null);
   const [directiveNotes, setDirectiveNotes] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQaMsgs([]);
+    setDirectiveNotes({});
+    setError(null);
+  }, [resetCounter]);
 
   const loadDashboard = () => {
     const q = new URLSearchParams({ month });
     if (region) q.set("region", region);
     apiJson<DashboardSnapshot>(`/api/analytics/dashboard?${q.toString()}`)
-      .then(setData)
-      .catch(() => {});
+      .then((d) => {
+        setData(d);
+        setError(null);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   };
 
   useEffect(() => {
@@ -96,6 +107,7 @@ export default function LeadershipView({ refreshTick }: { refreshTick: number })
   }, [month, region, refreshTick]);
 
   const askQA = async (overrideQ?: string) => {
+    if (qaLoading) return;
     const question = (overrideQ ?? qaInput).trim();
     if (!question) return;
     setQaMsgs((prev) => [...prev, { role: "user", content: question }]);
@@ -135,16 +147,30 @@ export default function LeadershipView({ refreshTick }: { refreshTick: number })
   };
 
   const handleDirective = async (alertId: string) => {
-    const note = (directiveNotes[alertId] || "Approved external contractor budget + APAC hiring priority").trim();
-    await apiJson(`/api/analytics/alerts/${alertId}/directive`, {
-      method: "POST",
-      body: JSON.stringify({ status: "actioned", directive_note: note }),
-    });
-    loadDashboard();
+    if (busyAlertId) return;
+    setBusyAlertId(alertId);
+    setError(null);
+    try {
+      const note =
+        (directiveNotes[alertId] ?? "").trim() || "Approved external contractor budget + APAC hiring priority";
+      await apiJson(`/api/analytics/alerts/${alertId}/directive`, {
+        method: "POST",
+        body: JSON.stringify({ status: "actioned", directive_note: note }),
+      });
+      loadDashboard();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAlertId(null);
+    }
   };
 
   if (!data) {
-    return <div className="p-6 text-sm text-slate-500">Loading Leadership KPIs...</div>;
+    return (
+      <div className="p-6 text-sm text-slate-500">
+        {error ? <span className="text-red-700">Failed to load Leadership KPIs: {error}</span> : "Loading Leadership KPIs..."}
+      </div>
+    );
   }
 
   const k = data.staffing_kpis;
@@ -153,6 +179,9 @@ export default function LeadershipView({ refreshTick }: { refreshTick: number })
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>
+      )}
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
         <div className="flex items-center gap-2">
@@ -292,8 +321,9 @@ export default function LeadershipView({ refreshTick }: { refreshTick: number })
                       />
                       <button
                         type="button"
+                        disabled={busyAlertId !== null}
                         onClick={() => handleDirective(al.id)}
-                        className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800"
+                        className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
                       >
                         Action
                       </button>
@@ -375,9 +405,9 @@ export default function LeadershipView({ refreshTick }: { refreshTick: number })
               value={qaInput}
               onChange={(e) => setQaInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !qaLoading) {
                   e.preventDefault();
-                  askQA();
+                  void askQA();
                 }
               }}
               placeholder="Ask Leadership KPIs (e.g. utilization, unfilled demand, bottlenecks)..."

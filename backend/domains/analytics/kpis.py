@@ -220,6 +220,7 @@ def get_unfilled_demand(
 
     total_unfilled_fte = 0.0
     by_region: dict[str, dict[str, Any]] = {}
+    by_region_seen_projects: dict[str, dict[str, float]] = {}
     by_skill: dict[str, dict[str, Any]] = {}
     open_requests: list[dict[str, Any]] = []
     seen_projects_risk: dict[str, float] = {}
@@ -231,12 +232,17 @@ def get_unfilled_demand(
         if skill_slug and skill_slug.lower() not in [s.lower() for s in slugs]:
             continue
 
-        # Subtract already confirmed FTE on this request (for 'partial')
-        conf_row = conn.execute(
-            "SELECT COALESCE(SUM(allocated_fte), 0.0) FROM allocations WHERE request_id = ? AND status = 'confirmed'",
+        # Subtract confirmed FTE per slot (MAX per slot so 2 sequential relay segments never sum to 2.0 FTE!)
+        slot_rows = conn.execute(
+            """
+            SELECT slot_index, MAX(allocated_fte) AS slot_fte
+            FROM allocations
+            WHERE request_id = ? AND status = 'confirmed'
+            GROUP BY slot_index
+            """,
             (rid,),
-        ).fetchone()
-        confirmed_fte = float(conf_row[0] if conf_row else 0.0)
+        ).fetchall()
+        confirmed_fte = sum(float(sr["slot_fte"] or 0.0) for sr in slot_rows)
         requested_fte = float(r["headcount_needed"]) * float(r["fte_per_slot"])
         open_fte = round(max(0.0, requested_fte - confirmed_fte), 2)
         if open_fte <= 0.0:
@@ -244,13 +250,16 @@ def get_unfilled_demand(
 
         reg = str(r["region"] or "UNSPECIFIED")
         val = float(r["contract_value_usd"]) if r["contract_value_usd"] is not None else 0.0
+        pid_str = str(r["project_id"])
         total_unfilled_fte += open_fte
-        seen_projects_risk[str(r["project_id"])] = max(seen_projects_risk.get(str(r["project_id"]), 0.0), val)
+        seen_projects_risk[pid_str] = max(seen_projects_risk.get(pid_str, 0.0), val)
 
         rb = by_region.setdefault(reg, {"region": reg, "unfilled_fte": 0.0, "open_requests": 0, "revenue_at_risk_usd": 0.0})
         rb["unfilled_fte"] = round(rb["unfilled_fte"] + open_fte, 2)
         rb["open_requests"] += 1
-        rb["revenue_at_risk_usd"] = round(rb["revenue_at_risk_usd"] + val, 2)
+        reg_proj_map = by_region_seen_projects.setdefault(reg, {})
+        reg_proj_map[pid_str] = max(reg_proj_map.get(pid_str, 0.0), val)
+        rb["revenue_at_risk_usd"] = round(sum(reg_proj_map.values()), 2)
 
         for sl, cat in req_skills or [("unspecified", "Other")]:
             sb = by_skill.setdefault(sl, {"skill_slug": sl, "category": cat, "unfilled_fte": 0.0, "open_requests": 0})

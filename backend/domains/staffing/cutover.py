@@ -328,6 +328,8 @@ def evaluate_change_of_plan(
 
         elif act.action_type == "shift_dates":
             requires_replan = True
+            if req_id is None:
+                act_missing.append("target_req_id")
             ns_dt = _parse_iso_date(new_start_str)
             ne_dt = _parse_iso_date(new_end_str)
             if ns_dt is None:
@@ -348,6 +350,8 @@ def evaluate_change_of_plan(
                         modified_alloc_ids.append(str(a["alloc_id"]))
 
         elif act.action_type in ("extend_end_date", "shorten_end_date"):
+            if req_id is None:
+                act_missing.append("target_req_id")
             ne_dt = _parse_iso_date(new_end_str)
             if ne_dt is None:
                 act_missing.append("new_end_date")
@@ -364,14 +368,19 @@ def evaluate_change_of_plan(
 
         elif act.action_type == "reschedule_workshop":
             requires_replan = True
-            if not new_ws_iso:
+            if req_id is None:
+                act_missing.append("target_req_id")
+            if not new_ws_iso or _parse_iso_date(new_ws_iso) is None:
                 act_missing.append("new_workshop_datetime_iso")
+                new_ws_iso = None
             if req_id:
                 for a in allocations:
                     if a.get("req_id") == req_id:
                         modified_alloc_ids.append(str(a["alloc_id"]))
 
         elif act.action_type == "change_headcount":
+            if req_id is None:
+                act_missing.append("target_req_id")
             if new_headcount is None:
                 act_missing.append("new_headcount")
             elif new_headcount < 1:
@@ -387,6 +396,8 @@ def evaluate_change_of_plan(
                             explicitly_continuing_alloc_ids.append(str(a["alloc_id"]))
 
         elif act.action_type == "change_fte":
+            if req_id is None:
+                act_missing.append("target_req_id")
             if new_fte is None:
                 act_missing.append("new_fte")
             elif new_fte > 1.0 or new_fte <= 0.0:
@@ -401,8 +412,13 @@ def evaluate_change_of_plan(
 
         elif act.action_type == "change_work_mode_or_location":
             requires_replan = True
-            effective_city = new_city or (req_obj.get("city") if req_obj else None)
-            if new_work_mode in ("hard_onsite", "hybrid") and not effective_city:
+            if req_id is None:
+                act_missing.append("target_req_id")
+            cur_region = str(req_obj.get("region") or "").upper() if req_obj else ""
+            region_changed = bool(new_region and cur_region and new_region.upper() != cur_region)
+            eff_wm = new_work_mode or (req_obj.get("work_mode") if req_obj else None)
+            effective_city = new_city or (None if region_changed else (req_obj.get("city") if req_obj else None))
+            if eff_wm in ("hard_onsite", "hybrid") and not effective_city:
                 act_missing.append("city")
             if new_work_mode == "remote_ok":
                 new_city = None
@@ -415,12 +431,16 @@ def evaluate_change_of_plan(
 
         elif act.action_type == "change_skills":
             requires_replan = True
+            if req_id is None:
+                act_missing.append("target_req_id")
 
         elif act.action_type == "toggle_exclusive_focus" and new_exclusive is None:
             act_missing.append("new_exclusive_focus")
 
         elif act.action_type == "convert_request_kind":
             requires_replan = True
+            if req_id is None:
+                act_missing.append("target_req_id")
             if new_kind is None:
                 act_missing.append("new_kind")
             elif new_kind == "workshop":
@@ -431,19 +451,30 @@ def evaluate_change_of_plan(
                 eff_wm = new_work_mode or (req_obj.get("work_mode") if req_obj else None)
                 if new_fte is None:
                     new_fte = 0.5 if eff_wm == "hard_onsite" else 0.0
+                elif new_fte < 0.0 or new_fte > 1.0:
+                    flags.append("invalid_fte_over_100")
+                    act_missing.append("new_fte")
                 if new_work_mode == "remote_ok":
                     new_city = None
-                if not new_ws_iso and not (new_start_str and new_end_str):
+                if new_ws_iso and _parse_iso_date(new_ws_iso) is None:
+                    act_missing.append("new_workshop_datetime_iso")
+                    new_ws_iso = None
+                elif not new_ws_iso and not (_parse_iso_date(new_start_str) and _parse_iso_date(new_end_str)):
                     act_missing.append("new_workshop_datetime_iso")
                 elif new_ws_iso and not new_start_str:
-                    new_start_str = new_ws_iso[:10]
-                    new_end_str = new_ws_iso[:10]
+                    ws_d = _parse_iso_date(new_ws_iso)
+                    if ws_d:
+                        new_start_str = ws_d.isoformat()
+                        new_end_str = ws_d.isoformat()
             elif new_kind in ("delivery", "scoping"):
                 if new_commercial_scope is None:
                     new_commercial_scope = "pre_sales" if new_kind == "scoping" else "customer_contract"
                 new_adhoc_hours = 0.0
                 if new_fte is None:
                     new_fte = 0.25 if new_kind == "scoping" else 1.0
+                elif new_fte <= 0.0 or new_fte > 1.0:
+                    flags.append("invalid_fte_over_100")
+                    act_missing.append("new_fte")
                 ns_dt = _parse_iso_date(new_start_str)
                 ne_dt = _parse_iso_date(new_end_str)
                 if ns_dt is None:

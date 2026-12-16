@@ -178,6 +178,8 @@ def generate_staffing_plans(
     ).fetchone()
     if req is None:
         raise ValueError(f"Staffing request not found: {request_id}")
+    if str(req["status"]) == "cancelled":
+        raise ValueError(f"Staffing request {request_id} is cancelled and cannot be matched.")
 
     kind = str(req["kind"])
     headcount = int(req["headcount_needed"] or 1)
@@ -562,7 +564,26 @@ def generate_staffing_plans(
                         )
                     )
 
+    excluded_declined_names = [
+        str(r["full_name"])
+        for r in conn.execute(
+            """
+            SELECT DISTINCT p.full_name
+            FROM allocations a
+            JOIN people p ON p.id = a.person_id
+            WHERE a.request_id = ? AND a.staff_approval_status = 'declined_with_constraint'
+            ORDER BY p.full_name ASC
+            """,
+            (request_id,),
+        ).fetchall()
+    ]
+
     is_unfilled = len(plans) == 0
+    declined_suffix = (
+        f"; excluded declined specialist(s): {', '.join(excluded_declined_names)}"
+        if excluded_declined_names
+        else ""
+    )
     return {
         "request_id": request_id,
         "customer_name": str(req["customer_name"]),
@@ -570,10 +591,11 @@ def generate_staffing_plans(
         "headcount_needed": headcount,
         "requested_start_date": req_start.isoformat(),
         "requested_end_date": req_end.isoformat(),
+        "excluded_declined_names": excluded_declined_names,
         "is_unfilled": is_unfilled,
         "unfilled_reason": (
             f"0 mathematically viable plans under hard constraints (region={req['region']}, "
-            f"work_mode={work_mode}, city={req['city']}, skills={req['skills_summary']}). Escalate to Leadership."
+            f"work_mode={work_mode}, city={req['city']}, skills={req['skills_summary']}{declined_suffix}). Escalate to Leadership."
             if is_unfilled
             else None
         ),

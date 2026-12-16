@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Calendar, CheckCircle2, XCircle, AlertTriangle, ExternalLink, Download, FileText } from "lucide-react";
-import { AllocationItem, apiJson, BriefRecord, PersonSummary } from "../api";
+import { AllocationItem, apiJson, BriefRecord, PersonSummary, StaffCheckinResponse } from "../api";
 
 interface InboxData {
   person: PersonSummary & { bio_experience: string };
@@ -12,12 +12,14 @@ interface InboxData {
     has_exclusive_focus: boolean;
   };
   allocations: AllocationItem[];
+  recent_declines?: AllocationItem[];
   briefs: (BriefRecord & { customer_name?: string })[];
 }
 
 interface Props {
   onRefresh: () => void;
   refreshTick: number;
+  resetCounter: number;
 }
 
 function offsetTodayIso(days = 0): string {
@@ -26,14 +28,24 @@ function offsetTodayIso(days = 0): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
+export default function SpecialistInboxView({ onRefresh, refreshTick, resetCounter }: Props) {
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string>("P-ALICE");
   const [inbox, setInbox] = useState<InboxData | null>(null);
   const [unavailDate, setUnavailDate] = useState(() => offsetTodayIso(7));
   const [unavailProjectId, setUnavailProjectId] = useState("");
+  const [declineReason, setDeclineReason] = useState<Record<string, string>>({});
+  const [busyAllocId, setBusyAllocId] = useState<string | null>(null);
+  const [reportingUnavail, setReportingUnavail] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setStatusMsg(null);
+    setError(null);
+    setDeclineReason({});
+  }, [selectedId, resetCounter]);
 
   useEffect(() => {
     const q = new URLSearchParams({ limit: "15" });
@@ -48,9 +60,12 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
       .then((d) => {
         setInbox(d);
         const firstConf = d.allocations.find((a) => a.status === "confirmed" && a.project_id);
-        if (firstConf?.project_id) setUnavailProjectId(firstConf.project_id);
+        setUnavailProjectId(firstConf?.project_id ?? "");
       })
-      .catch(() => setInbox(null));
+      .catch((e) => {
+        setInbox(null);
+        setError(e instanceof Error ? e.message : String(e));
+      });
   };
 
   useEffect(() => {
@@ -58,38 +73,71 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
   }, [selectedId, refreshTick]);
 
   const handleCheckin = async (allocId: string, decision: "approved" | "declined_with_constraint") => {
+    if (busyAllocId) return;
     setStatusMsg(null);
-    await apiJson(`/api/staffing/allocations/${allocId}/staff-checkin`, {
-      method: "POST",
-      body: JSON.stringify({
-        decision,
-        feedback: decision === "approved" ? "Confirmed by specialist" : "Schedule conflict flagged by specialist",
-      }),
-    });
-    loadInbox();
-    onRefresh();
+    setError(null);
+    setBusyAllocId(allocId);
+    try {
+      const reasonText =
+        decision === "approved"
+          ? "Confirmed by specialist"
+          : (declineReason[allocId] || "").trim() || "Schedule conflict flagged by specialist";
+      const res = await apiJson<StaffCheckinResponse>(`/api/staffing/allocations/${allocId}/staff-checkin`, {
+        method: "POST",
+        body: JSON.stringify({
+          decision,
+          feedback: reasonText,
+        }),
+      });
+      if (decision === "declined_with_constraint") {
+        const repSummary = res.top_replacement
+          ? ` Replacement ready for Staffing Manager: ${res.top_replacement.person_names.join(" + ")} (Fit ${res.top_replacement.fit_score}/100).`
+          : " No remaining internal replacement — Staffing Manager alerted to escalate.";
+        setStatusMsg(
+          `Declined option ("${reasonText}") — soft-hold released & plan withdrawn from Account Lead.${repSummary}`
+        );
+      } else {
+        setStatusMsg("Option accepted — Staffing Manager notified to confirm.");
+      }
+      loadInbox();
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAllocId(null);
+    }
   };
 
   const handleReportUnavailability = async () => {
-    if (!unavailProjectId) return;
+    if (!unavailProjectId || reportingUnavail) return;
     setStatusMsg(null);
-    const res = await apiJson<{ applied: { cutover_date: string; completed_allocation_ids: string[] } }>(
-      `/api/talent/people/${selectedId}/unavailability`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          project_id: unavailProjectId,
-          effective_date: unavailDate,
-          reference_date: offsetTodayIso(0),
-        }),
-      }
-    );
-    setStatusMsg(
-      `R7 Cutover executed at ${res.applied.cutover_date}: past work frozen as completed (${res.applied.completed_allocation_ids.length} alloc), future released & replacement scan sent to Staffing Manager.`
-    );
-    loadInbox();
-    onRefresh();
+    setError(null);
+    setReportingUnavail(true);
+    try {
+      const res = await apiJson<{ applied: { cutover_date: string; completed_allocation_ids: string[] } }>(
+        `/api/talent/people/${selectedId}/unavailability`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            project_id: unavailProjectId,
+            effective_date: unavailDate,
+            reference_date: offsetTodayIso(0),
+          }),
+        }
+      );
+      setStatusMsg(
+        `R7 Cutover executed at ${res.applied.cutover_date}: past work frozen as completed (${res.applied.completed_allocation_ids.length} alloc), future released & replacement alert sent to Staffing Manager.`
+      );
+      loadInbox();
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setReportingUnavail(false);
+    }
   };
+
+  const currentMonthLabel = new Date().toLocaleDateString("en-US", { month: "short" });
 
   return (
     <div className="space-y-5">
@@ -124,7 +172,7 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
               </span>
               {(p.pending_options_count ?? 0) > 0 && (
                 <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-900">
-                  {p.pending_options_count} option
+                  {p.pending_options_count} {(p.pending_options_count ?? 0) === 1 ? "option" : "options"}
                 </span>
               )}
             </button>
@@ -132,6 +180,9 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
         </div>
       </div>
 
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>
+      )}
       {statusMsg && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800">
           {statusMsg}
@@ -152,7 +203,7 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
                 </div>
                 <div className="flex gap-2 text-[11px]">
                   <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
-                    Mar Max Load: {Math.round(inbox.march_availability.max_booked_fte * 100)}% FTE
+                    {currentMonthLabel} Max Load: {Math.round(inbox.march_availability.max_booked_fte * 100)}% FTE
                   </span>
                   <span
                     className={`rounded-full px-2.5 py-1 font-medium ${
@@ -199,29 +250,40 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
                       {a.city ? ` (${a.city})` : ""}
                     </div>
 
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <div className="mt-2.5 space-y-2">
                       {a.status === "proposed" && (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => handleCheckin(a.id, "approved")}
-                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Accept Option
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleCheckin(a.id, "declined_with_constraint")}
-                            className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700"
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Decline / Flag Constraint
-                          </button>
-                          <span className="text-[11px] text-slate-500">Status: {a.staff_approval_status}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={busyAllocId !== null}
+                              onClick={() => handleCheckin(a.id, "approved")}
+                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Accept Option
+                            </button>
+                            <input
+                              type="text"
+                              value={declineReason[a.id] ?? ""}
+                              onChange={(e) => setDeclineReason((prev) => ({ ...prev, [a.id]: e.target.value }))}
+                              placeholder="Optional constraint reason (internal SM only)..."
+                              className="min-w-[190px] flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] focus:border-red-400 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyAllocId !== null}
+                              onClick={() => handleCheckin(a.id, "declined_with_constraint")}
+                              className="inline-flex items-center gap-1 rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                            >
+                              <XCircle className="h-3.5 w-3.5" /> Decline / Flag Constraint
+                            </button>
+                            <span className="text-[11px] text-slate-500">Status: {a.staff_approval_status}</span>
+                          </div>
                         </>
                       )}
 
                       {a.status === "confirmed" && a.ics_url && (
-                        <>
+                        <div className="flex flex-wrap items-center gap-2">
                           <a
                             href={a.ics_url}
                             className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
@@ -238,12 +300,37 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
                               <Calendar className="h-3 w-3" /> Google Calendar <ExternalLink className="h-3 w-3" />
                             </a>
                           )}
-                        </>
+                        </div>
                       )}
                     </div>
                   </div>
                 ))}
               </div>
+
+              {inbox.recent_declines && inbox.recent_declines.length > 0 && (
+                <div className="mt-4 border-t border-slate-200 pt-3">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Declined Options — Staffing Manager Notified ({inbox.recent_declines.length})
+                  </h4>
+                  <div className="mt-2 space-y-2">
+                    {inbox.recent_declines.map((d) => (
+                      <div key={d.id} className="rounded-lg border border-red-100 bg-red-50/40 px-3 py-2 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-slate-800">
+                            {d.customer_name} — {d.project_title} ({d.start_date} → {d.end_date})
+                          </span>
+                          <span className="rounded-full bg-red-100 px-2 py-0.5 font-mono text-[10px] font-semibold text-red-700">
+                            DECLINED · HOLD RELEASED
+                          </span>
+                        </div>
+                        {d.staff_feedback && (
+                          <div className="mt-0.5 text-[11px] text-slate-600">Reason: &ldquo;{d.staff_feedback}&rdquo;</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -281,11 +368,11 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
                   />
                   <button
                     type="button"
-                    disabled={!unavailProjectId}
+                    disabled={!unavailProjectId || reportingUnavail}
                     onClick={handleReportUnavailability}
                     className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
                   >
-                    Trigger R7 Cutover
+                    {reportingUnavail ? "Cutting over..." : "Trigger R7 Cutover"}
                   </button>
                 </div>
               </div>

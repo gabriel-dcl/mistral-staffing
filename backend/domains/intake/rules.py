@@ -729,11 +729,16 @@ def evaluate_intake(
         if req.kind == "workshop":
             if not workshop_dt and not start_str:
                 missing.append("workshop_datetime_iso")
-            elif workshop_dt and not start_str:
+            elif workshop_dt:
                 parsed_ws = _parse_iso_date(workshop_dt)
                 if parsed_ws:
                     start_str = parsed_ws.isoformat()
                     end_str = parsed_ws.isoformat()
+                else:
+                    workshop_dt = None
+                    start_str = None
+                    end_str = None
+                    missing.append("workshop_datetime_iso")
             elif start_str:
                 start_dt = _parse_iso_date(start_str)
                 end_dt = _parse_iso_date(end_str) if end_str else start_dt
@@ -885,8 +890,8 @@ def evaluate_intake(
                 commercial_scope=commercial_scope,
                 status=req_status,  # type: ignore[arg-type]
                 headcount_needed=headcount,
-                fte_per_slot=round(fte, 2),
-                adhoc_hours=round(adhoc_hours, 2),
+                fte_per_slot=round(max(0.0, min(1.0, fte)), 2),
+                adhoc_hours=round(max(0.0, adhoc_hours), 2),
                 start_date=start_str,
                 end_date=end_str,
                 workshop_datetime_iso=workshop_dt,

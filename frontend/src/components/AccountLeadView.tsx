@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Send, Plus, CheckCircle2, XCircle, FileText, Copy, Sparkles, Loader2 } from "lucide-react";
 import { apiJson, ProjectQueueItem, ThreadItem } from "../api";
 
 interface Props {
   projects: ProjectQueueItem[];
   onRefresh: () => void;
+  refreshTick: number;
+  resetCounter: number;
 }
 
 function todayIso(): string {
@@ -38,49 +40,67 @@ const QUICK_PROMPTS = [
   },
 ];
 
-export default function AccountLeadView({ projects, onRefresh }: Props) {
+export default function AccountLeadView({ projects, onRefresh, refreshTick, resetCounter }: Props) {
   const [threads, setThreads] = useState<ThreadItem[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [creatingThread, setCreatingThread] = useState(false);
+  const [decidingPlanId, setDecidingPlanId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [genBriefLoading, setGenBriefLoading] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const loadThreads = async () => {
     try {
       const data = await apiJson<{ threads: ThreadItem[] }>("/api/intake/threads");
       setThreads(data.threads);
-      if (!activeThreadId && data.threads.length > 0) {
-        setActiveThreadId(data.threads[0].id);
-      }
+      setActiveThreadId((curr) =>
+        curr && data.threads.some((t) => t.id === curr) ? curr : (data.threads[0]?.id ?? null)
+      );
     } catch {
       /* ignore transient */
     }
   };
 
   useEffect(() => {
-    loadThreads();
-  }, [projects.length]);
+    void loadThreads();
+  }, [refreshTick]);
+
+  useEffect(() => {
+    setActiveThreadId(null);
+    setError(null);
+    setRejectReason({});
+  }, [resetCounter]);
 
   const handleNewThread = async () => {
+    if (creatingThread) return;
     setError(null);
-    const res = await apiJson<{ thread_id: string }>("/api/intake/threads", {
-      method: "POST",
-      body: JSON.stringify({ account_lead_name: "Gabriel (Account Lead)" }),
-    });
-    await loadThreads();
-    setActiveThreadId(res.thread_id);
+    setCreatingThread(true);
+    try {
+      const res = await apiJson<{ thread_id: string }>("/api/intake/threads", {
+        method: "POST",
+        body: JSON.stringify({ account_lead_name: "Gabriel (Account Lead)" }),
+      });
+      await loadThreads();
+      setActiveThreadId(res.thread_id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCreatingThread(false);
+    }
   };
 
   const handleSend = async (overrideText?: string) => {
+    if (sending) return;
     const text = (overrideText ?? input).trim();
     if (!text) return;
     setError(null);
     setSending(true);
     try {
-      let tid = activeThreadId;
+      let tid = activeThreadId && threads.some((t) => t.id === activeThreadId) ? activeThreadId : null;
       if (!tid) {
         const created = await apiJson<{ thread_id: string }>("/api/intake/threads", {
           method: "POST",
@@ -98,28 +118,35 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
         }),
       });
       setInput("");
-      await loadThreads();
       onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      await loadThreads();
       setSending(false);
     }
   };
 
   const handleAlDecision = async (planId: string, decision: "approved" | "rejected") => {
+    if (decidingPlanId) return;
     setError(null);
+    setDecidingPlanId(planId);
     try {
       await apiJson(`/api/staffing/plans/${planId}/al-decision`, {
         method: "POST",
         body: JSON.stringify({
           decision,
-          reason: decision === "rejected" ? rejectReason[planId] || "Firm client deadline" : "Approved by Account Lead",
+          reason:
+            decision === "rejected"
+              ? (rejectReason[planId] ?? "").trim() || "Firm client deadline"
+              : "Approved by Account Lead",
         }),
       });
       onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDecidingPlanId(null);
     }
   };
 
@@ -140,12 +167,19 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
   };
 
   const activeThread = threads.find((t) => t.id === activeThreadId) || null;
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [activeThread?.id, activeThread?.messages.length]);
+
   const pendingPlans = projects.flatMap((p) =>
-    p.requests.flatMap((r) =>
-      r.plans
-        .filter((pl) => pl.al_approval_status === "sent_to_al")
-        .map((pl) => ({ project: p, request: r, plan: pl }))
-    )
+    p.requests
+      .filter((r) => r.status !== "cancelled")
+      .flatMap((r) =>
+        r.plans
+          .filter((pl) => pl.al_approval_status === "sent_to_al")
+          .map((pl) => ({ project: p, request: r, plan: pl }))
+      )
   );
   const clientBriefs = projects.flatMap((p) =>
     p.briefs
@@ -168,8 +202,9 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
           </div>
           <button
             type="button"
+            disabled={creatingThread}
             onClick={handleNewThread}
-            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" /> New Thread
           </button>
@@ -271,6 +306,7 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
               );
             })
           )}
+          <div ref={messagesEndRef} />
         </div>
 
         {/* Quick demo chips */}
@@ -299,9 +335,9 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !sending) {
                 e.preventDefault();
-                handleSend();
+                void handleSend();
               }
             }}
             placeholder="Type a staffing request, clarification, Q&A question, or change of plan..."
@@ -344,8 +380,9 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
                   <div className="mt-2.5 flex items-center gap-2">
                     <button
                       type="button"
+                      disabled={decidingPlanId !== null}
                       onClick={() => handleAlDecision(plan.id, "approved")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                     </button>
@@ -358,8 +395,9 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
                     />
                     <button
                       type="button"
+                      disabled={decidingPlanId !== null}
                       onClick={() => handleAlDecision(plan.id, "rejected")}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
                     >
                       <XCircle className="h-3.5 w-3.5" /> Reject
                     </button>
@@ -381,7 +419,16 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
           {/* Quick generate buttons for projects with active allocations */}
           <div className="mt-3 space-y-2">
             {projects
-              .filter((p) => p.requests.some((r) => r.allocations.length > 0) && !["PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA"].includes(p.id))
+              .filter(
+                (p) =>
+                  p.commercial_stage !== "cancelled" &&
+                  !["PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA"].includes(p.id) &&
+                  p.requests.some(
+                    (r) =>
+                      r.status !== "cancelled" &&
+                      r.allocations.some((a) => a.status === "proposed" || a.status === "confirmed")
+                  )
+              )
               .map((p) => (
                 <div key={p.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">
                   <span className="font-medium text-slate-800">{p.customer_name}</span>
@@ -419,6 +466,9 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-xs font-semibold text-slate-900">
                       {project.customer_name} · <span className="text-emerald-700">external_safe draft</span>
+                      {brief.created_at && (
+                        <span className="ml-1.5 font-normal text-[10px] text-slate-400">{brief.created_at.slice(0, 16)}</span>
+                      )}
                     </span>
                     <button
                       type="button"

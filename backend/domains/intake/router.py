@@ -72,6 +72,80 @@ def _build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dic
             "SELECT language_code, min_level FROM request_languages WHERE request_id = ?", (r["id"],)
         ).fetchall()
         exp = json.loads(r["search_expansion_json"] or "{}")
+        # Read-only AL-safe (R9) live staffing status so T1b can accurately answer "Is it staffed?" / "Who's proposed?"
+        # Strictly omits private specialist decline feedback, daily rates, PTO, and other-client R5 collisions!
+        active_plan_row = conn.execute(
+            """
+            SELECT strategy, title, al_approval_status, proposed_start_date, proposed_end_date
+            FROM staffing_plans
+            WHERE request_id = ? AND al_approval_status NOT IN ('superseded', 'rejected')
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (r["id"],),
+        ).fetchone()
+        active_alloc_rows = conn.execute(
+            """
+            SELECT p.full_name, a.role_in_slot, a.status, a.allocated_fte, a.start_date, a.end_date, a.staff_approval_status
+            FROM allocations a JOIN people p ON p.id = a.person_id
+            WHERE a.request_id = ? AND a.status IN ('proposed', 'confirmed')
+            ORDER BY a.slot_index ASC, a.start_date ASC
+            """,
+            (r["id"],),
+        ).fetchall()
+        req_status = str(r["status"])
+        al_approved = bool(active_plan_row and str(active_plan_row["al_approval_status"]) == "approved")
+        all_staff_accepted = bool(active_alloc_rows) and all(
+            str(a["staff_approval_status"]) == "approved" for a in active_alloc_rows
+        )
+        if req_status == "needs_info":
+            next_step = "missing_intake_info"
+        elif req_status == "ready":
+            next_step = "staffing_manager_matching_and_proposal"
+        elif req_status == "proposed":
+            if al_approved and all_staff_accepted:
+                next_step = "staffing_manager_final_confirmation"
+            elif not al_approved and not all_staff_accepted:
+                next_step = "account_lead_and_specialist_approval"
+            elif not al_approved:
+                next_step = "account_lead_approval"
+            else:
+                next_step = "specialist_check_in"
+        elif req_status == "confirmed":
+            next_step = "confirmed_staffed"
+        elif req_status == "partial":
+            next_step = "midflight_slot_replacement_in_progress"
+        elif req_status == "unfilled":
+            next_step = "leadership_unfilled_escalation"
+        else:
+            next_step = req_status
+
+        live_staffing_status = {
+            "request_status": req_status,
+            "awaiting_next_step": next_step,
+            "active_plan": (
+                {
+                    "strategy": str(active_plan_row["strategy"]),
+                    "title": str(active_plan_row["title"]),
+                    "al_approval_status": str(active_plan_row["al_approval_status"]),
+                    "proposed_start_date": active_plan_row["proposed_start_date"],
+                    "proposed_end_date": active_plan_row["proposed_end_date"],
+                }
+                if active_plan_row
+                else None
+            ),
+            "assigned_people": [
+                {
+                    "full_name": str(a["full_name"]),
+                    "role_in_slot": str(a["role_in_slot"]),
+                    "allocation_status": str(a["status"]),
+                    "allocated_fte": float(a["allocated_fte"]),
+                    "start_date": str(a["start_date"]),
+                    "end_date": str(a["end_date"]),
+                    "specialist_accepted": str(a["staff_approval_status"]) == "approved",
+                }
+                for a in active_alloc_rows
+            ],
+        }
         reqs_list.append(
             {
                 "kind": r["kind"],
@@ -99,6 +173,7 @@ def _build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dic
                 "adjacent_skill_slugs": exp.get("adjacent_skill_slugs", []),
                 "emerging_skills": exp.get("emerging_skills", []),
                 "bio_keywords": exp.get("bio_keywords", []),
+                "live_staffing_status": live_staffing_status,
             }
         )
     raw_cust = proj["customer_name"]
@@ -131,11 +206,13 @@ def _project_has_confirmed_staffing(conn: sqlite3.Connection, project_id: str) -
     ).fetchall()
     if not rows:
         return False
-    has_confirmed_delivery = any(r["kind"] == "delivery" and int(r["conf_cnt"] or 0) > 0 for r in rows)
+    has_confirmed_delivery = any(
+        r["kind"] == "delivery" and (int(r["conf_cnt"] or 0) > 0 or str(r["status"]) == "partial") for r in rows
+    )
     if has_confirmed_delivery:
         return True
     has_incomplete_draft = any(r["status"] == "needs_info" for r in rows)
-    has_any_confirmed = any(int(r["conf_cnt"] or 0) > 0 for r in rows)
+    has_any_confirmed = any(int(r["conf_cnt"] or 0) > 0 or str(r["status"]) == "partial" for r in rows)
     return has_any_confirmed and not has_incomplete_draft
 
 
@@ -336,6 +413,28 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
         persisted = None
         if ev.overall_status == "cancelled" and project_id:
             now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+            from backend.domains.staffing.service import _r7_release_or_split_allocation
+
+            # Apply R7 immutability to any confirmed allocations on mixed projects (zero confirmed leak on cancelled reqs!)
+            conf_allocs = conn.execute(
+                """
+                SELECT a.* FROM allocations a
+                JOIN staffing_requests sr ON sr.id = a.request_id
+                WHERE sr.project_id = ? AND a.status = 'confirmed'
+                """,
+                (project_id,),
+            ).fetchall()
+            day_before = (ref - dt.timedelta(days=1)).isoformat()
+            for ca in conf_allocs:
+                _r7_release_or_split_allocation(
+                    conn,
+                    ca,
+                    cutover_d=ref,
+                    day_before=day_before,
+                    now_iso=now_iso,
+                    completed_ids=[],
+                    released_ids=[],
+                )
             conn.execute(
                 "UPDATE projects SET commercial_stage = 'cancelled', updated_at = ? WHERE id = ?",
                 (now_iso, project_id),

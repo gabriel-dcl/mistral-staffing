@@ -257,6 +257,18 @@ def match_candidates_for_request(
         ).fetchall()
         continuity_people = {str(r["person_id"]) for r in prev_rows}
 
+    # Exclude specialists who explicitly declined this specific request (reactive decline loop)
+    declined_people: set[str] = {
+        str(r["person_id"])
+        for r in conn.execute(
+            """
+            SELECT DISTINCT person_id FROM allocations
+            WHERE request_id = ? AND staff_approval_status = 'declined_with_constraint'
+            """,
+            (request_id,),
+        ).fetchall()
+    }
+
     # Fetch active people with hard location & seniority filters
     people_rows = conn.execute("SELECT * FROM people WHERE is_active = 1").fetchall()
     person_skills_map: dict[str, dict[str, int]] = {}
@@ -283,6 +295,8 @@ def match_candidates_for_request(
     matches: list[CandidateMatch] = []
     for p in people_rows:
         pid = str(p["id"])
+        if pid in declined_people:
+            continue
         p_region = str(p["region"])
         p_city = str(p["city"])
         p_tz = float(p["timezone_offset_utc"])
@@ -376,8 +390,10 @@ def match_candidates_for_request(
         max_adhoc = float(p["max_adhoc_hours_per_week"] or 4.0)
 
         if is_remote_workshop:
-            # Variant 2A / 2B rules: exclusive_focus HARD BLOCKS, weekly adhoc cap HARD BLOCKS
+            # Variant 2A / 2B rules: exclusive_focus HARD BLOCKS, weekly adhoc cap & full-day PTO HARD BLOCK
             if av.has_exclusive_focus_conflict:
+                continue
+            if av.max_pto_fte >= 1.0 - 1e-6:
                 continue
             if av.weekly_adhoc_hours + adhoc_hours > max_adhoc:
                 continue

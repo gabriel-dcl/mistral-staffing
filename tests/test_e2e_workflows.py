@@ -709,22 +709,64 @@ def test_e2e_r5_collision_decline_reject_unavailability_ics_and_thread_isolation
     assert rej.status_code == 200
     assert rej.json()["al_approval_status"] == "rejected"
 
-    # SM reproposes + Specialist declines -> check-in status recorded cleanly
+    # SM reproposes + Specialist declines -> reactive decline loop withdraws plan, frees soft-hold, excludes specialist!
     p2 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": cy_plans["plans"][0]}).json()
+    declined_person_id = cy_plans["plans"][0]["slots"][0]["person_id"]
+    declined_person_name = cy_plans["plans"][0]["slots"][0]["person_name"]
     dec = client.post(
         f"/api/staffing/allocations/{p2['allocation_ids'][0]}/staff-checkin",
         json={"decision": "declined_with_constraint", "feedback": "Family travel constraint"},
     )
     assert dec.status_code == 200
-    assert dec.json()["staff_approval_status"] == "declined_with_constraint"
+    dec_body = dec.json()
+    assert dec_body["staff_approval_status"] == "declined_with_constraint"
+    assert dec_body["plan_superseded"] is True
+    assert dec_body["request_status"] == "ready"
+    assert dec_body["replacement_plans_count"] >= 1
+    assert dec_body["top_replacement"] is not None
+    assert declined_person_name not in dec_body["top_replacement"]["person_names"]
 
-    # Approving + confirming Customer Y with force_staff_approval=True -> check .ics download!
-    client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
-    conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True})
+    # Obsolete declined plan CANNOT be AL-approved (400) or confirmed even with force_staff_approval=True (409)
+    stale_al = client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"})
+    assert stale_al.status_code == 400
+    stale_conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True})
+    assert stale_conf.status_code == 409
+
+    # Queue surfaces declined_allocations for SM alert banner while withdrawing superseded plan from AL queue
+    queue_after = client.get("/api/staffing/queue").json()["projects"]
+    cy_req = next(
+        r for prj in queue_after for r in prj["requests"] if r["id"] == "REQ-CUST-Y"
+    )
+    assert cy_req["status"] == "ready"
+    assert len(cy_req["declined_allocations"]) == 1
+    assert cy_req["declined_allocations"][0]["person_name"] == declined_person_name
+    assert cy_req["declined_allocations"][0]["staff_feedback"] == "Family travel constraint"
+    assert all(pl["al_approval_status"] != "sent_to_al" for pl in cy_req["plans"])
+
+    # Specialist inbox moves declined option out of active allocations and into recent_declines
+    inbox_after = client.get(f"/api/talent/people/{declined_person_id}/inbox").json()
+    assert all(a["id"] != p2["allocation_ids"][0] for a in inbox_after["allocations"])
+    assert any(d["id"] == p2["allocation_ids"][0] for d in inbox_after["recent_declines"])
+
+    # Re-matching REQ-CUST-Y automatically excludes the declined specialist and promotes candidate #2 to Plan A #1!
+    cy_plans_rep = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()
+    assert cy_plans_rep["plans"]
+    assert declined_person_name in cy_plans_rep["excluded_declined_names"]
+    assert all(c["person_id"] != declined_person_id for c in cy_plans_rep["candidates"])
+    assert all(s["person_id"] != declined_person_id for s in cy_plans_rep["plans"][0]["slots"])
+
+    # SM proposes replacement plan -> AL approves -> replacement specialist confirms -> check .ics download!
+    p3 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": cy_plans_rep["plans"][0]}).json()
+    client.post(f"/api/staffing/plans/{p3['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+    client.post(
+        f"/api/staffing/allocations/{p3['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "approved"},
+    ).raise_for_status()
+    conf = client.post(f"/api/staffing/plans/{p3['plan_id']}/confirm", json={"force_staff_approval": False})
     assert conf.status_code == 200
 
     # Test real .ics export endpoint
-    ics_resp = client.get(f"/api/briefs/allocations/{p2['allocation_ids'][0]}/ics")
+    ics_resp = client.get(f"/api/briefs/allocations/{p3['allocation_ids'][0]}/ics")
     assert ics_resp.status_code == 200
     assert "BEGIN:VCALENDAR" in ics_resp.text
 
@@ -732,7 +774,7 @@ def test_e2e_r5_collision_decline_reject_unavailability_ics_and_thread_isolation
     conn = connect(db_file)
     alloc_row = conn.execute(
         "SELECT a.person_id, sr.project_id FROM allocations a JOIN staffing_requests sr ON sr.id=a.request_id WHERE a.id = ?",
-        (p2["allocation_ids"][0],),
+        (p3["allocation_ids"][0],),
     ).fetchone()
     conn.close()
     unav = client.post(
@@ -1118,11 +1160,18 @@ def test_e2e_r5_hard_overbooking_blocked_and_soft_collision_detected(
     client.post(f"/api/staffing/plans/{prop1['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
     assert client.post(f"/api/staffing/plans/{prop1['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 200
 
-    # Try confirming Beta on the SAME 1.0 FTE specialist -> MUST be blocked (R5 0% overbooking)!
-    client.post(f"/api/staffing/plans/{prop2['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
-    blocked = client.post(f"/api/staffing/plans/{prop2['plan_id']}/confirm", json={"force_staff_approval": True})
-    assert blocked.status_code in (400, 409)
-    assert ("Overbooking" in blocked.text) or ("No proposed allocations" in blocked.text)
+    # Beta's losing plan was superseded cleanly (no AL ghost!): stale AL approve (400) & confirm (409) are blocked!
+    stale_al = client.post(f"/api/staffing/plans/{prop2['plan_id']}/al-decision", json={"decision": "approved"})
+    assert stale_al.status_code == 400
+    blocked_sup = client.post(f"/api/staffing/plans/{prop2['plan_id']}/confirm", json={"force_staff_approval": True})
+    assert blocked_sup.status_code == 409
+    assert "superseded" in blocked_sup.text.lower()
+
+    # Even if SM forces a brand-new proposal with that already-confirmed 1.0 FTE specialist -> R5 blocks Overbooking!
+    prop3 = client.post(f"/api/staffing/requests/{rid2}/propose", json={"plan": plan_alpha}).json()
+    blocked_r5 = client.post(f"/api/staffing/plans/{prop3['plan_id']}/confirm", json={"force_staff_approval": True})
+    assert blocked_r5.status_code == 409
+    assert "Overbooking" in blocked_r5.text
 
 
 # =============================================================================
@@ -2709,6 +2758,684 @@ def test_e2e_mixed_project_confirmed_scoping_plus_incomplete_delivery_stays_in_t
     r2 = client.post(f"/api/intake/threads/{tid}/message", json={"message": "Delivery is Mar 9 - Apr 24 remote EMEA"}).json()
     assert r2["route"] == "t1b_intake_patch"
     assert r2["evaluated"]["overall_status"] == "ready"
+
+
+def test_reactive_decline_multi_slot_releases_siblings_even_after_al_approval_and_scopes_exclusion_per_request(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Slot 1 declines on a 2-slot plan (even after AL already approved it), ALL sibling soft-holds are released,
+    the plan is superseded & unconfirmable, and exclusion is strictly scoped to THAT request (not global!)."""
+    client, db_file = e2e_env
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="DualSlotBank",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=2,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-01",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    )
+                ],
+            ),
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="OtherClientCo",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-01",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    )
+                ],
+            ),
+        ],
+    )
+    t1 = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r1 = client.post(f"/api/intake/threads/{t1}/message", json={"message": "Need 2 RAG engineers for DualSlotBank"}).json()
+    req1_id = r1["persisted"]["request_ids"][0]
+
+    t2 = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r2 = client.post(f"/api/intake/threads/{t2}/message", json={"message": "Need 1 RAG engineer for OtherClientCo"}).json()
+    req2_id = r2["persisted"]["request_ids"][0]
+
+    plans1 = client.get(f"/api/staffing/requests/{req1_id}/plans").json()
+    assert plans1["plans"] and len(plans1["plans"][0]["slots"]) >= 2
+    proposed = client.post(f"/api/staffing/requests/{req1_id}/propose", json={"plan": plans1["plans"][0]}).json()
+    assert len(proposed["allocation_ids"]) >= 2
+
+    # Account Lead approves FIRST — then Specialist on Slot 1 declines!
+    client.post(f"/api/staffing/plans/{proposed['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+    declined_pid = plans1["plans"][0]["slots"][0]["person_id"]
+    dec = client.post(
+        f"/api/staffing/allocations/{proposed['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Prior medical appointment"},
+    )
+    assert dec.status_code == 200
+    assert dec.json()["plan_superseded"] is True
+
+    # Sibling soft-hold on Slot 2 must ALSO be cancelled (no zombie soft-holds!)
+    conn = connect(db_file)
+    alloc_rows = conn.execute(
+        "SELECT id, status, staff_approval_status FROM allocations WHERE plan_id = ?",
+        (proposed["plan_id"],),
+    ).fetchall()
+    plan_row = conn.execute("SELECT al_approval_status FROM staffing_plans WHERE id = ?", (proposed["plan_id"],)).fetchone()
+    conn.close()
+    assert all(r["status"] == "cancelled" for r in alloc_rows)
+    assert plan_row["al_approval_status"] == "superseded"
+
+    # Confirming superseded plan MUST fail (409)
+    assert client.post(f"/api/staffing/plans/{proposed['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 409
+
+    # Declined specialist is excluded from DualSlotBank (req1_id), yet STILL available for OtherClientCo (req2_id)!
+    rep1 = client.get(f"/api/staffing/requests/{req1_id}/plans").json()
+    assert all(c["person_id"] != declined_pid for c in rep1["candidates"])
+    rep2 = client.get(f"/api/staffing/requests/{req2_id}/plans").json()
+    assert any(c["person_id"] == declined_pid for c in rep2["candidates"])
+
+
+def test_r5_collision_supersedes_losing_plan_and_alerts_sm_without_al_ghost(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirming Winner on a soft-hold collision MUST supersede Loser's staffing_plan (no AL ghost!),
+    cancel any sibling slots on Loser, expose `collision_superseded_notice` in SM queue, and let SM re-match Loser."""
+    client, _db_file = e2e_env
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="WinnerBank",
+                contract_value_usd=480000,
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-01",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    )
+                ],
+            ),
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="LoserRetail",
+                contract_value_usd=180000,
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=2,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-01",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    )
+                ],
+            ),
+        ],
+    )
+    t_win = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    win_req_id = client.post(f"/api/intake/threads/{t_win}/message", json={"message": "WinnerBank RAG"}).json()["persisted"]["request_ids"][0]
+    t_los = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    los_req_id = client.post(f"/api/intake/threads/{t_los}/message", json={"message": "LoserRetail 2x RAG"}).json()["persisted"]["request_ids"][0]
+
+    win_plans = client.get(f"/api/staffing/requests/{win_req_id}/plans").json()["plans"]
+    los_plans = client.get(f"/api/staffing/requests/{los_req_id}/plans").json()["plans"]
+    assert win_plans and los_plans
+    contested_pid = win_plans[0]["slots"][0]["person_id"]
+    contested_name = win_plans[0]["slots"][0]["person_name"]
+    assert any(s["person_id"] == contested_pid for s in los_plans[0]["slots"])
+
+    # Both propose plans containing the same specialist -> R5 collision detected!
+    p_win = client.post(f"/api/staffing/requests/{win_req_id}/propose", json={"plan": win_plans[0]}).json()
+    p_los = client.post(f"/api/staffing/requests/{los_req_id}/propose", json={"plan": los_plans[0]}).json()
+    assert p_los["collisions_detected"], "Expected R5 PROPOSED collision detection"
+
+    # Confirm Winner -> Loser's plan MUST become superseded (no AL ghost!), ALL sibling allocations cancelled!
+    conf_win = client.post(f"/api/staffing/plans/{p_win['plan_id']}/confirm", json={"force_staff_approval": True})
+    assert conf_win.status_code == 200
+    assert conf_win.json()["superseded_collisions"]
+
+    # Stale AL approve (400) and stale SM confirm (409) on Loser's superseded plan are BLOCKED!
+    assert client.post(f"/api/staffing/plans/{p_los['plan_id']}/al-decision", json={"decision": "approved"}).status_code == 400
+    assert client.post(f"/api/staffing/plans/{p_los['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 409
+
+    # SM queue shows Loser back in 'ready', 0 sent_to_al ghost plans, and crisp collision_superseded_notice!
+    queue = client.get("/api/staffing/queue").json()["projects"]
+    los_req = next(r for prj in queue for r in prj["requests"] if r["id"] == los_req_id)
+    assert los_req["status"] == "ready"
+    assert los_req["allocations"] == []
+    assert all(pl["al_approval_status"] != "sent_to_al" for pl in los_req["plans"])
+    assert los_req["collision_superseded_notice"] is not None
+    assert los_req["collision_superseded_notice"]["person_name"] == contested_name
+    assert los_req["collision_superseded_notice"]["winner_customer"] == "WinnerBank"
+
+    # SM re-matches Loser -> contested specialist is now booked on WinnerBank -> fresh team proposed & confirmed!
+    los_rematch = client.get(f"/api/staffing/requests/{los_req_id}/plans").json()["plans"]
+    assert los_rematch
+    assert all(s["person_id"] != contested_pid for s in los_rematch[0]["slots"])
+    p_los2 = client.post(f"/api/staffing/requests/{los_req_id}/propose", json={"plan": los_rematch[0]}).json()
+    assert client.post(f"/api/staffing/plans/{p_los2['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 200
+
+
+def test_sm_withdraws_proposed_plan_and_re_matches_without_excluding_specialist(
+    e2e_env: tuple[TestClient, Path],
+) -> None:
+    """When SM changes mind and withdraws a PROPOSED plan, soft-holds & AL queue clear cleanly,
+    request returns to `ready`, and the specialist is NOT excluded (unlike specialist decline)."""
+    client, _db_file = e2e_env
+    cy_plans = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()["plans"]
+    assert cy_plans
+    first_pid = cy_plans[0]["slots"][0]["person_id"]
+    p1 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": cy_plans[0]}).json()
+
+    # Specialist currently sees the proposed option in their inbox
+    inbox_before = client.get(f"/api/talent/people/{first_pid}/inbox").json()
+    assert any(a["id"] == p1["allocation_ids"][0] for a in inbox_before["allocations"])
+
+    # SM withdraws proposal
+    wd = client.post(f"/api/staffing/plans/{p1['plan_id']}/withdraw", json={"reason": "Want to check Plan B first"})
+    assert wd.status_code == 200
+    assert wd.json()["al_approval_status"] == "superseded"
+    assert wd.json()["request_status"] == "ready"
+
+    # Withdrawn plan cannot be confirmed (409) or withdrawn twice (400)
+    assert client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 409
+    assert client.post(f"/api/staffing/plans/{p1['plan_id']}/withdraw", json={}).status_code == 400
+
+    # Specialist inbox cleared AND AL queue cleared AND specialist still matchable!
+    inbox_after = client.get(f"/api/talent/people/{first_pid}/inbox").json()
+    assert all(a["id"] != p1["allocation_ids"][0] for a in inbox_after["allocations"])
+    cy_plans_after = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()
+    assert cy_plans_after["excluded_declined_names"] == []
+    assert any(c["person_id"] == first_pid for c in cy_plans_after["candidates"])
+
+
+def test_al_rejection_surfaces_reason_in_queue_and_clears_after_plan_b_pivot(
+    e2e_env: tuple[TestClient, Path],
+) -> None:
+    """When Account Lead rejects a proposed plan with a reason, SM queue immediately surfaces `latest_rejected_plan`,
+    confirming the rejected plan is blocked (409), and pivoting to an alternate plan clears the alert."""
+    client, _db_file = e2e_env
+    cy_plans = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()["plans"]
+    assert cy_plans
+    p1 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": cy_plans[0]}).json()
+
+    rej = client.post(
+        f"/api/staffing/plans/{p1['plan_id']}/al-decision",
+        json={"decision": "rejected", "reason": "Firm client deadline April 30 — no shift allowed"},
+    )
+    assert rej.status_code == 200
+
+    # Rejected plan cannot be confirmed
+    assert client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 409
+
+    # Queue surfaces latest_rejected_plan with exact AL feedback
+    queue = client.get("/api/staffing/queue").json()["projects"]
+    cy_req = next(r for prj in queue for r in prj["requests"] if r["id"] == "REQ-CUST-Y")
+    assert cy_req["status"] == "ready"
+    assert cy_req["latest_rejected_plan"] is not None
+    assert "April 30" in str(cy_req["latest_rejected_plan"]["al_rejection_reason"])
+
+    # SM pivots to an alternative plan -> rejection alert clears cleanly!
+    alt_plan = cy_plans[1] if len(cy_plans) > 1 else cy_plans[0]
+    p2 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": alt_plan}).json()
+    queue_after = client.get("/api/staffing/queue").json()["projects"]
+    cy_req_after = next(r for prj in queue_after for r in prj["requests"] if r["id"] == "REQ-CUST-Y")
+    assert cy_req_after["status"] == "proposed"
+    assert cy_req_after["latest_rejected_plan"] is None
+    assert client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 200
+
+
+def test_variant_1e_specialist_inbox_unavailability_surfaces_partial_cutover_and_1click_replacement(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a confirmed specialist reports mid-flight unavailability from Specialist Inbox, SM queue surfaces
+    `partial_cutover`, `/replacement-candidates` returns valid non-continuing replacements, R5 blocks overbooking,
+    and 1-click `/assign-replacement` restores the request to `confirmed` while keeping past work `completed`."""
+    client, db_file = e2e_env
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="RelayAir",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=2,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    )
+                ],
+            )
+        ],
+    )
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    res = client.post(f"/api/intake/threads/{tid}/message", json={"message": "Need 2 RAG engineers for RelayAir"}).json()
+    pid_proj = res["persisted"]["project_id"]
+    rid = res["persisted"]["request_ids"][0]
+
+    plans = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    assert plans and len(plans[0]["slots"]) >= 2
+    p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": plans[0]}).json()
+    client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
+
+    slot1_pid = plans[0]["slots"][0]["person_id"]
+    slot2_pid = plans[0]["slots"][1]["person_id"]
+    slot2_name = plans[0]["slots"][1]["person_name"]
+
+    # Slot 2 specialist triggers Variant 1E unavailability mid-flight from Specialist Inbox!
+    unav = client.post(
+        f"/api/talent/people/{slot2_pid}/unavailability",
+        json={"project_id": pid_proj, "effective_date": "2026-04-20", "reference_date": "2026-04-20"},
+    )
+    assert unav.status_code == 200
+    assert unav.json()["applied"]["completed_allocation_ids"]
+    assert unav.json()["applied"]["released_allocation_ids"]
+
+    # SM queue immediately shows `partial` + `partial_cutover` metadata!
+    queue = client.get("/api/staffing/queue").json()["projects"]
+    req_q = next(r for prj in queue for r in prj["requests"] if r["id"] == rid)
+    assert req_q["status"] == "partial"
+    assert req_q["partial_cutover"] is not None
+    assert req_q["partial_cutover"]["slot_index"] == 2
+    assert req_q["partial_cutover"]["cutover_date"] == "2026-04-20"
+    assert req_q["partial_cutover"]["outgoing_person_name"] == slot2_name
+
+    # SM fetches 1-click replacement candidates (must exclude outgoing specialist AND continuing Slot 1 teammate!)
+    rep = client.get(f"/api/staffing/requests/{rid}/replacement-candidates")
+    assert rep.status_code == 200
+    rep_body = rep.json()
+    assert rep_body["candidates"]
+    cand_ids = {c["person_id"] for c in rep_body["candidates"]}
+    assert slot1_pid not in cand_ids
+    assert slot2_pid not in cand_ids
+
+    # R5 overbooking guard: trying to assign outgoing specialist (now on time_off) MUST fail (409)!
+    bad_assign = client.post(
+        "/api/staffing/assign-replacement",
+        json={
+            "request_id": rid,
+            "slot_index": 2,
+            "person_id": slot2_pid,
+            "start_date": "2026-04-20",
+            "end_date": "2026-05-15",
+            "allocated_fte": 1.0,
+        },
+    )
+    assert bad_assign.status_code == 409
+
+    # 1-click confirm valid replacement -> request returns to `confirmed`, Slot 1 untouched, past frozen as `completed`!
+    chosen = rep_body["candidates"][0]
+    ok_assign = client.post(
+        "/api/staffing/assign-replacement",
+        json={
+            "request_id": rid,
+            "slot_index": rep_body["slot_index"],
+            "person_id": chosen["person_id"],
+            "start_date": rep_body["cutover_date"],
+            "end_date": rep_body["end_date"],
+            "allocated_fte": rep_body["allocated_fte"],
+        },
+    )
+    assert ok_assign.status_code == 200
+    assert ok_assign.json()["request_status"] == "confirmed"
+
+    conn = connect(db_file)
+    slot2_completed = conn.execute(
+        "SELECT end_date FROM allocations WHERE request_id = ? AND person_id = ? AND status = 'completed'",
+        (rid, slot2_pid),
+    ).fetchone()
+    slot1_still_confirmed = conn.execute(
+        "SELECT start_date, end_date FROM allocations WHERE request_id = ? AND person_id = ? AND status = 'confirmed'",
+        (rid, slot1_pid),
+    ).fetchone()
+    conn.close()
+    assert slot2_completed is not None and slot2_completed["end_date"] == "2026-04-19"
+    assert slot1_still_confirmed is not None and slot1_still_confirmed["start_date"] == "2026-04-06"
+
+
+def test_t2_date_shift_flags_dates_out_of_sync_and_reconfirm_releases_old_allocations(
+    e2e_env: tuple[TestClient, Path],
+) -> None:
+    """When T2 shifts dates on a confirmed request, SM queue flags `dates_out_of_sync`, and confirming a new plan
+    atomically releases the old confirmed allocations so zero ghost allocations remain."""
+    client, db_file = e2e_env
+    cy_plans = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()["plans"]
+    p1 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": cy_plans[0]}).json()
+    client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
+
+    # Apply a deterministic pre-kickoff T2 date shift on REQ-CUST-Y (Mar 2-Apr 30 -> Mar 16-May 15)
+    from backend.domains.staffing.cutover import evaluate_change_of_plan
+    from backend.domains.staffing.schemas import (
+        ActionParam,
+        LLMChangeAction,
+        LLMChangeOfPlanExtraction,
+    )
+    from backend.domains.staffing.service import apply_cutover_change
+    from backend.domains.talent.router import _build_active_plan_dict
+
+    conn = connect(db_file)
+    proj_id = str(conn.execute("SELECT project_id FROM staffing_requests WHERE id = 'REQ-CUST-Y'").fetchone()["project_id"])
+    active = _build_active_plan_dict(conn, proj_id)
+    raw = LLMChangeOfPlanExtraction(
+        intent="change_of_plan",
+        actions=[
+            LLMChangeAction(
+                action_type="shift_dates",
+                target_req_id="REQ-CUST-Y",
+                params=[
+                    ActionParam(key="new_start_date", value="2026-03-16"),
+                    ActionParam(key="new_end_date", value="2026-05-15"),
+                ],
+                reason_summary="Client shifted kickoff by 2 weeks",
+            )
+        ],
+    )
+    ev = evaluate_change_of_plan(raw, active_plan=active, reference_date=dt.date(2026, 2, 24))
+    apply_cutover_change(conn, project_id=proj_id, evaluated=ev, reference_date=dt.date(2026, 2, 24))
+    conn.commit()
+    conn.close()
+
+    # SM queue MUST flag dates_out_of_sync = True
+    queue = client.get("/api/staffing/queue").json()["projects"]
+    cy_req = next(r for prj in queue for r in prj["requests"] if r["id"] == "REQ-CUST-Y")
+    assert cy_req["dates_out_of_sync"] is True
+
+    # SM re-matches on the new window, proposes & confirms -> old confirmed allocs released & dates_out_of_sync clears!
+    new_plans = client.get("/api/staffing/requests/REQ-CUST-Y/plans?upgrade=true").json()["plans"]
+    assert new_plans
+    p2 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": new_plans[0]}).json()
+    conf2 = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True})
+    assert conf2.status_code == 200
+    assert conf2.json()["released_old_ids"], "Prior confirmed allocation on old window must be released!"
+
+    queue_after = client.get("/api/staffing/queue").json()["projects"]
+    cy_req_after = next(r for prj in queue_after for r in prj["requests"] if r["id"] == "REQ-CUST-Y")
+    assert cy_req_after["dates_out_of_sync"] is False
+
+
+def test_double_specialist_decline_chain_excludes_both_and_promotes_third(
+    e2e_env: tuple[TestClient, Path],
+) -> None:
+    """When specialist #1 declines AND then replacement #2 ALSO declines, the matcher auto-excludes BOTH
+    and promotes #3 to Plan A #1 cleanly."""
+    client, _db_file = e2e_env
+    p_init = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()["plans"]
+    assert p_init
+    pid1 = p_init[0]["slots"][0]["person_id"]
+    name1 = p_init[0]["slots"][0]["person_name"]
+    prop1 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": p_init[0]}).json()
+    client.post(
+        f"/api/staffing/allocations/{prop1['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Conflict #1"},
+    ).raise_for_status()
+
+    # Rematch #1 -> #1 excluded, #2 promoted -> propose #2 -> #2 ALSO declines!
+    rematch1 = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()
+    assert rematch1["plans"] and name1 in rematch1["excluded_declined_names"]
+    pid2 = rematch1["plans"][0]["slots"][0]["person_id"]
+    name2 = rematch1["plans"][0]["slots"][0]["person_name"]
+    assert pid2 != pid1
+    prop2 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": rematch1["plans"][0]}).json()
+    client.post(
+        f"/api/staffing/allocations/{prop2['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Conflict #2"},
+    ).raise_for_status()
+
+    # Rematch #2 -> BOTH #1 and #2 excluded -> #3 promoted and confirmed cleanly!
+    rematch2 = client.get("/api/staffing/requests/REQ-CUST-Y/plans").json()
+    assert name1 in rematch2["excluded_declined_names"]
+    assert name2 in rematch2["excluded_declined_names"]
+    assert all(c["person_id"] not in (pid1, pid2) for c in rematch2["candidates"])
+    assert rematch2["plans"]
+    pid3 = rematch2["plans"][0]["slots"][0]["person_id"]
+    assert pid3 not in (pid1, pid2)
+    prop3 = client.post("/api/staffing/requests/REQ-CUST-Y/propose", json={"plan": rematch2["plans"][0]}).json()
+    client.post(f"/api/staffing/plans/{prop3['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+    client.post(
+        f"/api/staffing/allocations/{prop3['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "approved"},
+    ).raise_for_status()
+    assert client.post(f"/api/staffing/plans/{prop3['plan_id']}/confirm", json={"force_staff_approval": False}).status_code == 200
+
+
+def test_t1b_remove_first_role_preserves_second_role_proposed_plan_and_decline_history(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When AL drops role 0 ('Oublie le premier poste') via T1b on a 2-role project:
+    1) If role 1 has an active PROPOSED plan in AL queue, role 1 keeps its request_id & sent_to_al plan untouched!
+    2) If role 1 had a specialist decline, role 1 keeps its request_id, declined_allocations alert, & matcher exclusion!"""
+    client, _db_file = e2e_env
+
+    # Scenario A: Role 1 has an active PROPOSED plan waiting in AL approval queue
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="EngieKeepProposed",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    ),
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["frontend_react", "backend_api"],
+                    ),
+                ],
+            ),
+            LLMCorrectionPatch(
+                intent="clarification_reply",
+                remove_request_indices=[0],
+            ),
+        ],
+    )
+    t1 = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r1 = client.post(f"/api/intake/threads/{t1}/message", json={"message": "2 roles for EngieKeepProposed"}).json()
+    rid0, rid1 = r1["persisted"]["request_ids"]
+
+    pl0 = client.get(f"/api/staffing/requests/{rid0}/plans").json()["plans"][0]
+    pl1 = client.get(f"/api/staffing/requests/{rid1}/plans").json()["plans"][0]
+    p0 = client.post(f"/api/staffing/requests/{rid0}/propose", json={"plan": pl0, "send_to_al": True}).json()
+    p1 = client.post(f"/api/staffing/requests/{rid1}/propose", json={"plan": pl1, "send_to_al": True}).json()
+
+    # AL removes role 0 -> role 0 cancelled & superseded, role 1 PRESERVED with same request_id + active sent_to_al plan!
+    r2 = client.post(f"/api/intake/threads/{t1}/message", json={"message": "Oublie le premier poste finalement"}).json()
+    assert r2["persisted"]["request_ids"] == [rid1]
+
+    queue = client.get("/api/staffing/queue").json()["projects"]
+    engie = next(p for p in queue if p["customer_name"] == "EngieKeepProposed")
+    req0_after = next(r for r in engie["requests"] if r["id"] == rid0)
+    req1_after = next(r for r in engie["requests"] if r["id"] == rid1)
+    assert req0_after["status"] == "cancelled"
+    assert all(pl["al_approval_status"] == "superseded" for pl in req0_after["plans"] if pl["id"] == p0["plan_id"])
+    assert req1_after["status"] == "proposed"
+    assert any(pl["id"] == p1["plan_id"] and pl["al_approval_status"] == "sent_to_al" for pl in req1_after["plans"])
+    assert len(req1_after["allocations"]) >= 1
+
+    # Scenario B: Role 1 had a specialist decline -> AL removes role 0 -> decline history & matcher exclusion MUST survive!
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="EngieKeepDecline",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    ),
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["frontend_react", "backend_api"],
+                    ),
+                ],
+            ),
+            LLMCorrectionPatch(
+                intent="clarification_reply",
+                remove_request_indices=[0],
+            ),
+        ],
+    )
+    t2 = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    rb1 = client.post(f"/api/intake/threads/{t2}/message", json={"message": "2 roles for EngieKeepDecline"}).json()
+    _b0, b1 = rb1["persisted"]["request_ids"]
+    pl_b1 = client.get(f"/api/staffing/requests/{b1}/plans").json()["plans"][0]
+    declined_pid = pl_b1["slots"][0]["person_id"]
+    declined_name = pl_b1["slots"][0]["person_name"]
+    pb1 = client.post(f"/api/staffing/requests/{b1}/propose", json={"plan": pl_b1}).json()
+    client.post(
+        f"/api/staffing/allocations/{pb1['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Schedule conflict"},
+    ).raise_for_status()
+
+    # AL drops role 0 -> role 1 MUST keep its exact request_id `b1`, its decline alert, AND exclude declined specialist!
+    rb2 = client.post(f"/api/intake/threads/{t2}/message", json={"message": "Oublie le premier poste finalement"}).json()
+    assert rb2["persisted"]["request_ids"] == [b1]
+
+    queue2 = client.get("/api/staffing/queue").json()["projects"]
+    engie2 = next(p for p in queue2 if p["customer_name"] == "EngieKeepDecline")
+    req_b1 = next(r for r in engie2["requests"] if r["id"] == b1)
+    assert req_b1["status"] == "ready"
+    assert len(req_b1["declined_allocations"]) == 1
+    assert req_b1["declined_allocations"][0]["person_name"] == declined_name
+
+    rematch = client.get(f"/api/staffing/requests/{b1}/plans").json()
+    assert declined_name in rematch["excluded_declined_names"]
+    assert all(c["person_id"] != declined_pid for c in rematch["candidates"])
+
+
+def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """_build_prior_state_from_db exposes AL-safe `live_staffing_status` (awaiting SM final confirm,
+    proposed specialist names) while strictly hiding private specialist decline feedback (R9)."""
+    from backend.domains.intake.router import _build_prior_state_from_db
+
+    client, db_file = e2e_env
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="BNPStatusCheck",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag", "python"],
+                    ),
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=0.5,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["sql_analytics", "data_pipelines"],
+                    ),
+                ],
+            )
+        ],
+    )
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r1 = client.post(f"/api/intake/threads/{tid}/message", json={"message": "1 AI full time + 1 Data part time"}).json()
+    proj_id = r1["persisted"]["project_id"]
+    rid0, rid1 = r1["persisted"]["request_ids"]
+
+    # Role 0: propose + AL approve + Staff accept -> awaiting_next_step == staffing_manager_final_confirmation!
+    pl0 = client.get(f"/api/staffing/requests/{rid0}/plans").json()["plans"][0]
+    p0 = client.post(f"/api/staffing/requests/{rid0}/propose", json={"plan": pl0}).json()
+    client.post(f"/api/staffing/plans/{p0['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
+    client.post(
+        f"/api/staffing/allocations/{p0['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "approved"},
+    ).raise_for_status()
+
+    # Role 1: propose + Specialist declines with private HR/medical reason -> MUST NOT leak into prior_state (R9)!
+    pl1 = client.get(f"/api/staffing/requests/{rid1}/plans").json()["plans"][0]
+    p1 = client.post(f"/api/staffing/requests/{rid1}/propose", json={"plan": pl1}).json()
+    client.post(
+        f"/api/staffing/allocations/{p1['allocation_ids'][0]}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Private medical surgery"},
+    ).raise_for_status()
+
+    conn = connect(db_file)
+    prior = _build_prior_state_from_db(conn, proj_id)
+    conn.close()
+    assert prior is not None and len(prior["requests"]) == 2
+    st0 = prior["requests"][0]["live_staffing_status"]
+    st1 = prior["requests"][1]["live_staffing_status"]
+
+    assert st0["request_status"] == "proposed"
+    assert st0["awaiting_next_step"] == "staffing_manager_final_confirmation"
+    assert st0["assigned_people"][0]["full_name"] == pl0["slots"][0]["person_name"]
+    assert st0["assigned_people"][0]["specialist_accepted"] is True
+
+    assert st1["request_status"] == "ready"
+    assert st1["awaiting_next_step"] == "staffing_manager_matching_and_proposal"
+    assert st1["assigned_people"] == []
+    assert "medical" not in str(prior).lower()
+    assert "surgery" not in str(prior).lower()
+
+
+
+
 
 
 

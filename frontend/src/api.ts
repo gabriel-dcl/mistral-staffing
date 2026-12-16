@@ -90,6 +90,76 @@ export interface PlanRecord {
   al_rejection_reason?: string | null;
 }
 
+export interface DeclinedAllocationItem {
+  id: string;
+  request_id: string;
+  plan_id?: string | null;
+  slot_index: number;
+  person_id: string;
+  person_name: string;
+  role_title?: string;
+  person_city?: string;
+  person_region?: string;
+  start_date: string;
+  end_date: string;
+  staff_approval_status: string;
+  staff_feedback?: string | null;
+  updated_at?: string | null;
+}
+
+export interface StaffCheckinResponse {
+  allocation_id: string;
+  request_id: string;
+  plan_id?: string | null;
+  person_id?: string;
+  person_name?: string;
+  staff_approval_status: string;
+  feedback?: string | null;
+  plan_superseded: boolean;
+  request_status?: string | null;
+  replacement_plans_count?: number;
+  is_unfilled?: boolean;
+  top_replacement?: {
+    plan_id: string;
+    strategy: string;
+    title: string;
+    fit_score: number;
+    person_names: string[];
+  } | null;
+}
+
+export interface RejectedPlanNotice {
+  plan_id: string;
+  strategy: string;
+  title: string;
+  al_rejection_reason?: string | null;
+  decided_at?: string | null;
+}
+
+export interface CollisionSupersededNotice {
+  person_name?: string | null;
+  winner_customer?: string | null;
+  winner_request_id?: string | null;
+  created_at?: string | null;
+}
+
+export interface PartialCutoverInfo {
+  request_id: string;
+  customer_name: string;
+  slot_index: number;
+  cutover_date: string;
+  end_date: string;
+  allocated_fte: number;
+  outgoing_person_id?: string | null;
+  outgoing_person_name?: string | null;
+  reason: string;
+}
+
+export interface ReplacementCandidatesResponse extends PartialCutoverInfo {
+  candidates: CandidateMatchItem[];
+  is_unfilled: boolean;
+}
+
 export interface RequestItem {
   id: string;
   project_id: string;
@@ -111,6 +181,11 @@ export interface RequestItem {
   non_blocking_warnings: string[];
   plans: PlanRecord[];
   allocations: AllocationItem[];
+  declined_allocations?: DeclinedAllocationItem[];
+  latest_rejected_plan?: RejectedPlanNotice | null;
+  collision_superseded_notice?: CollisionSupersededNotice | null;
+  partial_cutover?: PartialCutoverInfo | null;
+  dates_out_of_sync?: boolean;
 }
 
 export interface BriefRecord {
@@ -184,6 +259,7 @@ export interface CandidateMatchItem {
 export interface PlansResponse {
   request_id: string;
   customer_name: string;
+  excluded_declined_names?: string[];
   is_unfilled: boolean;
   unfilled_reason?: string | null;
   plans: ComputedPlanOption[];

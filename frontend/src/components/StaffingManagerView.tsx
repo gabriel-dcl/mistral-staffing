@@ -1,10 +1,20 @@
-import { useState } from "react";
-import { Search, CheckCircle2, AlertTriangle, Sparkles, ArrowRightLeft, Loader2, ShieldAlert } from "lucide-react";
-import { apiJson, CandidateMatchItem, ComputedPlanOption, PlansResponse, ProjectQueueItem, RequestItem } from "../api";
+import { useEffect, useRef, useState } from "react";
+import { Search, CheckCircle2, AlertTriangle, Sparkles, ArrowRightLeft, Loader2, ShieldAlert, Undo2, UserCheck } from "lucide-react";
+import {
+  apiJson,
+  CandidateMatchItem,
+  ComputedPlanOption,
+  PlansResponse,
+  ProjectQueueItem,
+  ReplacementCandidatesResponse,
+  RequestItem,
+} from "../api";
 
 interface Props {
   projects: ProjectQueueItem[];
   onRefresh: () => void;
+  refreshTick: number;
+  resetCounter: number;
 }
 
 const STATUS_BADGE: Record<string, string> = {
@@ -17,12 +27,17 @@ const STATUS_BADGE: Record<string, string> = {
   cancelled: "bg-slate-200 text-slate-600",
 };
 
-export default function StaffingManagerView({ projects, onRefresh }: Props) {
+export default function StaffingManagerView({ projects, onRefresh, resetCounter }: Props) {
   const [selectedReq, setSelectedReq] = useState<RequestItem | null>(null);
   const [selectedProj, setSelectedProj] = useState<ProjectQueueItem | null>(null);
   const [plansData, setPlansData] = useState<PlansResponse | null>(null);
   const [loadingPlans, setLoadingPlans] = useState(false);
+  const [partialReplacement, setPartialReplacement] = useState<ReplacementCandidatesResponse | null>(null);
+  const [loadingPartial, setLoadingPartial] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [showCancelled, setShowCancelled] = useState(false);
   const [collisionBanner, setCollisionBanner] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [changeText, setChangeText] = useState("");
   const [changeDate, setChangeDate] = useState(() => {
     const d = new Date();
@@ -31,12 +46,54 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
   const [changeLoading, setChangeLoading] = useState(false);
   const [changeResult, setChangeResult] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const lastAutoDeclineKeyRef = useRef<string>("");
+
+  // Clear all transient selection state on Demo Reset
+  useEffect(() => {
+    setSelectedReq(null);
+    setSelectedProj(null);
+    setPlansData(null);
+    setPartialReplacement(null);
+    setChangeResult(null);
+    setCollisionBanner(null);
+    setStatusBanner(null);
+    setError(null);
+    lastAutoDeclineKeyRef.current = "";
+  }, [resetCounter]);
+
+  // Keep selectedProj/selectedReq synced with latest queue and clear if deleted or cancelled
+  useEffect(() => {
+    if (!selectedReq) return;
+    let foundProj: ProjectQueueItem | null = null;
+    let foundReq: RequestItem | null = null;
+    for (const p of projects) {
+      const r = p.requests.find((x) => x.id === selectedReq.id);
+      if (r) {
+        foundProj = p;
+        foundReq = r;
+        break;
+      }
+    }
+    if (!foundReq || foundReq.status === "cancelled") {
+      setSelectedReq(null);
+      setSelectedProj(foundProj && foundProj.commercial_stage !== "cancelled" ? foundProj : null);
+      setPlansData(null);
+      setPartialReplacement(null);
+      return;
+    }
+    if (foundProj && foundProj.id === selectedProj?.id && foundReq.status !== selectedReq.status) {
+      setSelectedReq(foundReq);
+      setSelectedProj(foundProj);
+    }
+  }, [projects]);
 
   const runMatching = async (proj: ProjectQueueItem, req: RequestItem, upgrade = false) => {
     setSelectedProj(proj);
     setSelectedReq(req);
+    setPartialReplacement(null);
     setLoadingPlans(true);
     setError(null);
+    setStatusBanner(null);
     setCollisionBanner(null);
     try {
       const data = await apiJson<PlansResponse>(
@@ -50,13 +107,35 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
     }
   };
 
-  const handlePropose = async (plan: ComputedPlanOption) => {
-    if (!selectedReq) return;
+  const loadPartialReplacement = async (proj: ProjectQueueItem, req: RequestItem) => {
+    setSelectedProj(proj);
+    setSelectedReq(req);
+    setLoadingPartial(true);
     setError(null);
+    setStatusBanner(null);
+    setCollisionBanner(null);
+    try {
+      const data = await apiJson<ReplacementCandidatesResponse>(
+        `/api/staffing/requests/${req.id}/replacement-candidates`
+      );
+      setPartialReplacement(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoadingPartial(false);
+    }
+  };
+
+  const handlePropose = async (plan: ComputedPlanOption, reqIdOverride?: string) => {
+    const targetReqId = reqIdOverride ?? selectedReq?.id;
+    if (!targetReqId || busyAction) return;
+    setBusyAction(`propose:${plan.plan_id}`);
+    setError(null);
+    setStatusBanner(null);
     setCollisionBanner(null);
     try {
       const res = await apiJson<{ collisions_detected: { person_name: string; other_customer: string; other_contract_value_usd?: number }[] }>(
-        `/api/staffing/requests/${selectedReq.id}/propose`,
+        `/api/staffing/requests/${targetReqId}/propose`,
         {
           method: "POST",
           body: JSON.stringify({ plan, send_to_al: true }),
@@ -67,39 +146,93 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
         setCollisionBanner(
           `R5 Soft-Hold Collision detected: ${c.person_name} is also PROPOSED on ${c.other_customer} ($${c.other_contract_value_usd?.toLocaleString() ?? "?"}). Confirming one will cleanly release the competing soft-hold.`
         );
+      } else {
+        setStatusBanner(`Proposed "${plan.title}" — sent to Account Lead & Specialist Inbox.`);
       }
       onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const handleConfirm = async (planId: string) => {
+  const handleConfirm = async (planId: string, forceStaffApproval: boolean) => {
+    if (busyAction) return;
+    setBusyAction(`confirm:${planId}`);
     setError(null);
+    setStatusBanner(null);
+    setCollisionBanner(null);
     try {
-      await apiJson(`/api/staffing/plans/${planId}/confirm`, {
-        method: "POST",
-        body: JSON.stringify({ force_staff_approval: true }),
-      });
+      const res = await apiJson<{ superseded_collisions?: { person_name: string; loser_request_id: string }[] }>(
+        `/api/staffing/plans/${planId}/confirm`,
+        {
+          method: "POST",
+          body: JSON.stringify({ force_staff_approval: forceStaffApproval }),
+        }
+      );
+      setPlansData(null);
+      if (res.superseded_collisions && res.superseded_collisions.length > 0) {
+        const names = Array.from(new Set(res.superseded_collisions.map((c) => c.person_name))).join(", ");
+        setCollisionBanner(
+          `Plan confirmed — competing soft-hold(s) on ${names} were cleanly superseded and their engagements returned to ready.`
+        );
+      } else {
+        setStatusBanner("Plan confirmed — allocations locked and live KPIs updated.");
+      }
       onRefresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleWithdraw = async (planId: string) => {
+    if (busyAction) return;
+    setBusyAction(`withdraw:${planId}`);
+    setError(null);
+    setStatusBanner(null);
+    setCollisionBanner(null);
+    try {
+      await apiJson(`/api/staffing/plans/${planId}/withdraw`, {
+        method: "POST",
+        body: JSON.stringify({ reason: "Withdrawn by Staffing Manager" }),
+      });
+      setStatusBanner("Proposal withdrawn — soft-holds released & AL approval queue cleared.");
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(null);
     }
   };
 
   const handleEscalate = async (reqId: string, reason: string) => {
+    if (busyAction) return;
+    setBusyAction(`escalate:${reqId}`);
     setError(null);
-    await apiJson(`/api/staffing/requests/${reqId}/escalate-unfilled?reason=${encodeURIComponent(reason)}`, {
-      method: "POST",
-    });
-    onRefresh();
+    setStatusBanner(null);
+    try {
+      await apiJson(`/api/staffing/requests/${reqId}/escalate-unfilled?reason=${encodeURIComponent(reason)}`, {
+        method: "POST",
+      });
+      setStatusBanner("Escalated to Leadership Alert (R9).");
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleApplyChange = async (projectId: string) => {
-    if (!changeText.trim()) return;
+    if (!changeText.trim() || changeLoading) return;
     setChangeLoading(true);
     setError(null);
+    setStatusBanner(null);
     setChangeResult(null);
+    setPlansData(null);
     try {
       const res = await apiJson<Record<string, unknown>>(
         `/api/staffing/projects/${projectId}/apply-change`,
@@ -118,39 +251,226 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
     }
   };
 
-  const handleAssignReplacement = async (reqId: string, personId: string, cutoverDate: string, endDate: string) => {
+  const handleAssignReplacement = async (
+    reqId: string,
+    personId: string,
+    cutoverDate: string,
+    endDate: string,
+    slotIndex = 2,
+    allocatedFte = 1.0
+  ) => {
+    if (busyAction) return;
+    setBusyAction(`replace:${personId}`);
     setError(null);
-    await apiJson("/api/staffing/assign-replacement", {
-      method: "POST",
-      body: JSON.stringify({
-        request_id: reqId,
-        slot_index: 2,
-        person_id: personId,
-        start_date: cutoverDate,
-        end_date: endDate,
-        allocated_fte: 1.0,
-      }),
-    });
-    setChangeResult(null);
-    onRefresh();
+    setStatusBanner(null);
+    try {
+      await apiJson("/api/staffing/assign-replacement", {
+        method: "POST",
+        body: JSON.stringify({
+          request_id: reqId,
+          slot_index: slotIndex,
+          person_id: personId,
+          start_date: cutoverDate,
+          end_date: endDate,
+          allocated_fte: allocatedFte,
+        }),
+      });
+      setChangeResult(null);
+      setPartialReplacement(null);
+      setStatusBanner("Mid-flight replacement confirmed — past work preserved and slot restored.");
+      onRefresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyAction(null);
+    }
   };
 
-  const actionableProjects = projects.filter((p) => !["PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA"].includes(p.id));
+  const nonSeedProjects = projects.filter((p) => !["PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA"].includes(p.id));
+  const actionableProjects = nonSeedProjects.filter((p) => showCancelled || p.commercial_stage !== "cancelled");
+  const cancelledCount = nonSeedProjects.reduce(
+    (acc, p) => acc + p.requests.filter((r) => r.status === "cancelled").length,
+    0
+  );
+
+  // Real-time SSE sync: if a specialist declines the currently inspected request in another tab/window,
+  // auto-refresh the right-hand matching panel ONCE per new decline count (zero error loop!).
+  useEffect(() => {
+    if (!selectedReq || !plansData || plansData.request_id !== selectedReq.id) return;
+    for (const p of projects) {
+      const freshReq = p.requests.find((r) => r.id === selectedReq.id);
+      if (freshReq) {
+        const currentDeclined = freshReq.declined_allocations?.length ?? 0;
+        const shownExcluded = plansData.excluded_declined_names?.length ?? 0;
+        const key = `${freshReq.id}:${currentDeclined}`;
+        if (currentDeclined > shownExcluded && lastAutoDeclineKeyRef.current !== key) {
+          lastAutoDeclineKeyRef.current = key;
+          void runMatching(p, freshReq, false);
+        }
+        break;
+      }
+    }
+  }, [projects, selectedReq, plansData]);
+  type ActionAlert = {
+    key: string;
+    severity: "red" | "orange" | "amber" | "blue";
+    tag: string;
+    title: string;
+    detail: string;
+    ctaLabel: string;
+    onAction: () => void;
+  };
+
+  const actionAlerts: ActionAlert[] = actionableProjects.flatMap((proj) =>
+    proj.requests.flatMap((req): ActionAlert[] => {
+      const items: ActionAlert[] = [];
+      if ((req.status === "ready" || req.status === "unfilled") && (req.declined_allocations?.length ?? 0) > 0) {
+        const latest = req.declined_allocations![0];
+        const names = Array.from(new Set(req.declined_allocations!.map((d) => d.person_name)));
+        items.push({
+          key: `decline-${req.id}`,
+          severity: "red",
+          tag: "Specialist Declined",
+          title: `${latest.person_name} declined ${proj.customer_name} (${req.kind} · ${req.start_date || req.workshop_datetime_utc || "?"}${req.end_date ? ` → ${req.end_date}` : ""})`,
+          detail: `${latest.staff_feedback ? `Reason: "${latest.staff_feedback}" · ` : ""}Soft-hold released & obsolete plan withdrawn from AL queue. Auto-excluded: ${names.join(", ")}.`,
+          ctaLabel: "Match Replacement (Excl. Declined)",
+          onAction: () => void runMatching(proj, req, false),
+        });
+      }
+      if (req.status === "partial") {
+        const pc = req.partial_cutover;
+        items.push({
+          key: `partial-${req.id}`,
+          severity: "orange",
+          tag: "Mid-Flight Cutover (1E)",
+          title: `${proj.customer_name} — Slot ${pc?.slot_index ?? "?"} needs replacement (${pc?.cutover_date ?? "?"} → ${pc?.end_date ?? "?"})`,
+          detail: pc?.outgoing_person_name
+            ? `${pc.outgoing_person_name} reported unavailability from ${pc.cutover_date}. Past work frozen as completed; teammates preserved.`
+            : `Headcount expanded on active engagement — open slot ready for 1-click fill.`,
+          ctaLabel: "Find Slot Replacement (1-Click)",
+          onAction: () => void loadPartialReplacement(proj, req),
+        });
+      }
+      if (req.status === "ready" && req.latest_rejected_plan) {
+        const rp = req.latest_rejected_plan;
+        items.push({
+          key: `al-reject-${req.id}`,
+          severity: "amber",
+          tag: "AL Rejected Plan",
+          title: `Account Lead rejected ${rp.strategy} plan on ${proj.customer_name}`,
+          detail: `${rp.al_rejection_reason ? `Feedback: "${rp.al_rejection_reason}" · ` : ""}Soft-holds released cleanly — pick an alternative Plan B.`,
+          ctaLabel: "Match Alternative Plan B",
+          onAction: () => void runMatching(proj, req, false),
+        });
+      }
+      if (req.status === "ready" && req.collision_superseded_notice) {
+        const cn = req.collision_superseded_notice;
+        items.push({
+          key: `collision-${req.id}`,
+          severity: "amber",
+          tag: "R5 Collision Superseded",
+          title: `${proj.customer_name} lost soft-hold on ${cn.person_name || "specialist"}`,
+          detail: `Confirmed contract on ${cn.winner_customer || "another engagement"} won the slot. Obsolete plan withdrawn from AL queue.`,
+          ctaLabel: "Re-Match Alternative",
+          onAction: () => void runMatching(proj, req, false),
+        });
+      }
+      if (req.dates_out_of_sync) {
+        items.push({
+          key: `dates-${req.id}`,
+          severity: "blue",
+          tag: "Dates Shifted by AL",
+          title: `${proj.customer_name} dates updated (${req.start_date || "?"} → ${req.end_date || "?"})`,
+          detail: `Active allocations still point to the previous window. Run a pre-kickoff upgrade / re-match scan.`,
+          ctaLabel: "Re-Scan / Upgrade",
+          onAction: () => void runMatching(proj, req, true),
+        });
+      }
+      return items;
+    })
+  );
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div className="space-y-4">
+      {actionAlerts.length > 0 && (
+        <div className="rounded-2xl border border-red-200 bg-gradient-to-r from-red-50/90 to-amber-50/70 p-4 shadow-xs">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+            Staffing Manager Action Required ({actionAlerts.length})
+          </div>
+          <div className="mt-2.5 space-y-2">
+            {actionAlerts.map((al) => {
+              const badgeStyle =
+                al.severity === "red"
+                  ? "bg-red-100 text-red-800"
+                  : al.severity === "orange"
+                    ? "bg-orange-100 text-orange-800"
+                    : al.severity === "blue"
+                      ? "bg-blue-100 text-blue-800"
+                      : "bg-amber-100 text-amber-900";
+              const btnStyle =
+                al.severity === "red"
+                  ? "bg-red-600 hover:bg-red-700"
+                  : al.severity === "orange"
+                    ? "bg-orange-600 hover:bg-orange-700"
+                    : al.severity === "blue"
+                      ? "bg-blue-600 hover:bg-blue-700"
+                      : "bg-amber-600 hover:bg-amber-700";
+              return (
+                <div
+                  key={al.key}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs shadow-2xs"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${badgeStyle}`}>
+                        {al.tag}
+                      </span>
+                      <span className="font-semibold text-slate-900">{al.title}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600">{al.detail}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={al.onAction}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-white ${btnStyle}`}
+                  >
+                    <Search className="h-3.5 w-3.5" /> {al.ctaLabel}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left: Queue of Projects & Requests */}
       <div className="space-y-4 lg:col-span-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Staffing Queue ({actionableProjects.length} active engagements)
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Staffing Queue ({actionableProjects.length} active engagements)
+            </h2>
+            {cancelledCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowCancelled((v) => !v)}
+                className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+              >
+                {showCancelled ? "Hide cancelled" : `Show ${cancelledCount} cancelled`}
+              </button>
+            )}
+          </div>
           <p className="text-xs text-slate-500">
             Select any request to run deterministic 420+ matching &amp; Plans B (R6).
           </p>
 
           <div className="mt-4 space-y-3">
-            {actionableProjects.map((proj) => (
+            {actionableProjects.map((proj) => {
+              const visibleReqs = proj.requests.filter((r) => showCancelled || r.status !== "cancelled");
+              if (visibleReqs.length === 0 && !showCancelled) return null;
+              return (
               <div key={proj.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
                 <div className="flex items-center justify-between">
                   <div>
@@ -165,14 +485,31 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                 </div>
 
                 <div className="mt-2.5 space-y-2">
-                  {proj.requests.map((req) => {
+                  {visibleReqs.map((req) => {
                     const activePlan = req.plans.find((pl) => pl.al_approval_status !== "superseded" && pl.al_approval_status !== "rejected");
+                    const hasDeclinedAlloc = req.allocations.some((a) => a.staff_approval_status === "declined_with_constraint");
+                    const declinedList = req.declined_allocations ?? [];
+                    const alApproved = activePlan?.al_approval_status === "approved";
+                    const proposedAllocs = req.allocations.filter((a) => a.status === "proposed");
+                    const allStaffApproved =
+                      proposedAllocs.length > 0 && proposedAllocs.every((a) => a.staff_approval_status === "approved");
+                    const fullySignedOff = alApproved && allStaffApproved;
+                    const pendingParties = [
+                      !alApproved ? `AL:${activePlan?.al_approval_status ?? "?"}` : null,
+                      !allStaffApproved ? "Staff:pending" : null,
+                    ].filter(Boolean);
                     const isSelected = selectedReq?.id === req.id;
                     return (
                       <div
                         key={req.id}
                         className={`rounded-lg border p-2.5 text-xs ${
-                          isSelected ? "border-orange-400 bg-orange-50/40" : "border-slate-200 bg-white"
+                          isSelected
+                            ? "border-orange-400 bg-orange-50/40"
+                            : (declinedList.length > 0 && req.status === "ready") || req.status === "partial"
+                              ? "border-red-300 bg-red-50/30"
+                              : req.latest_rejected_plan || req.collision_superseded_notice || req.dates_out_of_sync
+                                ? "border-amber-300 bg-amber-50/30"
+                                : "border-slate-200 bg-white"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -195,6 +532,45 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                           </div>
                         )}
 
+                        {declinedList.length > 0 && (
+                          <div className="mt-1.5 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-800">
+                            <span className="font-semibold">
+                              Declined &amp; excluded: {Array.from(new Set(declinedList.map((d) => d.person_name))).join(", ")}
+                            </span>
+                            {declinedList[0].staff_feedback && (
+                              <span className="text-red-700"> — &ldquo;{declinedList[0].staff_feedback}&rdquo;</span>
+                            )}
+                          </div>
+                        )}
+
+                        {req.latest_rejected_plan && (
+                          <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+                            <span className="font-semibold">AL rejected ({req.latest_rejected_plan.strategy}):</span>{" "}
+                            {req.latest_rejected_plan.al_rejection_reason || "No reason specified"}
+                          </div>
+                        )}
+
+                        {req.collision_superseded_notice && (
+                          <div className="mt-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900">
+                            <span className="font-semibold">R5 Collision:</span>{" "}
+                            {req.collision_superseded_notice.person_name} confirmed on {req.collision_superseded_notice.winner_customer}
+                          </div>
+                        )}
+
+                        {req.status === "partial" && req.partial_cutover && (
+                          <div className="mt-1.5 rounded-md border border-orange-200 bg-orange-50 px-2 py-1 text-[11px] text-orange-900">
+                            <span className="font-semibold">Slot {req.partial_cutover.slot_index} open:</span>{" "}
+                            {req.partial_cutover.cutover_date} → {req.partial_cutover.end_date}
+                            {req.partial_cutover.outgoing_person_name ? ` (replacing ${req.partial_cutover.outgoing_person_name})` : ""}
+                          </div>
+                        )}
+
+                        {req.dates_out_of_sync && (
+                          <div className="mt-1.5 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] text-blue-900">
+                            <span className="font-semibold">Dates shifted by AL</span> — allocations still on prior window
+                          </div>
+                        )}
+
                         {req.allocations.length > 0 && (
                           <div className="mt-1.5 space-y-0.5 border-t border-slate-100 pt-1.5">
                             {req.allocations.map((a) => (
@@ -211,23 +587,67 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                         )}
 
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                          {req.status !== "needs_info" && req.status !== "cancelled" && (
+                          {req.status === "partial" && (
                             <button
                               type="button"
-                              onClick={() => runMatching(proj, req, false)}
-                              className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                              onClick={() => loadPartialReplacement(proj, req)}
+                              className="inline-flex items-center gap-1 rounded-md bg-orange-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-orange-700"
                             >
-                              <Search className="h-3 w-3" /> Match 420+ &amp; Plans B
+                              <UserCheck className="h-3 w-3" /> Find Slot Replacement
                             </button>
                           )}
-                          {req.status === "proposed" && activePlan && (
+                          {req.status !== "needs_info" && req.status !== "cancelled" && req.status !== "partial" && (
                             <button
                               type="button"
-                              onClick={() => handleConfirm(activePlan.id)}
-                              className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                              onClick={() => runMatching(proj, req, Boolean(req.dates_out_of_sync))}
+                              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white ${
+                                declinedList.length > 0 && req.status === "ready"
+                                  ? "bg-red-600 hover:bg-red-700"
+                                  : req.dates_out_of_sync
+                                    ? "bg-blue-600 hover:bg-blue-700"
+                                    : "bg-slate-900 hover:bg-slate-800"
+                              }`}
                             >
-                              <CheckCircle2 className="h-3 w-3" /> Confirm ({activePlan.al_approval_status})
+                              <Search className="h-3 w-3" />{" "}
+                              {declinedList.length > 0 && req.status === "ready"
+                                ? "Match Replacement"
+                                : req.dates_out_of_sync
+                                  ? "Re-Scan / Upgrade"
+                                  : "Match 420+ & Plans B"}
                             </button>
+                          )}
+                          {req.status === "proposed" && activePlan && !hasDeclinedAlloc && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleConfirm(activePlan.id, !fullySignedOff)}
+                                title={
+                                  fullySignedOff
+                                    ? "Both Account Lead and Specialist approved — confirm cleanly"
+                                    : `Override confirm while awaiting sign-off (${pendingParties.join(", ")})`
+                                }
+                                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50 ${
+                                  fullySignedOff
+                                    ? "bg-emerald-600 hover:bg-emerald-700"
+                                    : "bg-amber-600 hover:bg-amber-700"
+                                }`}
+                              >
+                                <CheckCircle2 className="h-3 w-3" />{" "}
+                                {fullySignedOff
+                                  ? "Confirm (AL + Staff OK)"
+                                  : `Force Confirm (${pendingParties.join(" · ")})`}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busyAction !== null}
+                                onClick={() => handleWithdraw(activePlan.id)}
+                                title="Withdraw proposal, cancel soft-holds, and return request to ready"
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-red-300 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+                              >
+                                <Undo2 className="h-3 w-3" /> Withdraw
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -235,7 +655,8 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                   })}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </div>
@@ -245,10 +666,89 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
         {error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">{error}</div>
         )}
+        {statusBanner && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800">
+            {statusBanner}
+          </div>
+        )}
         {collisionBanner && (
           <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
             <span>{collisionBanner}</span>
+          </div>
+        )}
+
+        {/* 1-Click Mid-Flight Slot Replacement Panel (Variant 1E / Partial Cutover) */}
+        {(loadingPartial || partialReplacement) && (
+          <div className="rounded-2xl border border-orange-300 bg-orange-50/40 p-5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                  <UserCheck className="h-4 w-4 text-orange-600" />
+                  Mid-Flight Slot Replacement — {partialReplacement?.customer_name || selectedProj?.customer_name}
+                </h3>
+                {partialReplacement && (
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Slot {partialReplacement.slot_index} · {partialReplacement.cutover_date} → {partialReplacement.end_date} ·{" "}
+                    {Math.round(partialReplacement.allocated_fte * 100)}% FTE
+                    {partialReplacement.outgoing_person_name
+                      ? ` (replacing ${partialReplacement.outgoing_person_name} — teammates untouched)`
+                      : ""}
+                  </p>
+                )}
+              </div>
+              {loadingPartial && <Loader2 className="h-4 w-4 animate-spin text-orange-600" />}
+            </div>
+
+            {partialReplacement && (
+              partialReplacement.is_unfilled ? (
+                <div className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+                  0 full-availability replacement candidates found for this cutover window.
+                  <button
+                    type="button"
+                    disabled={busyAction !== null}
+                    onClick={() => handleEscalate(partialReplacement.request_id, "0 mid-flight replacement candidates")}
+                    className="ml-3 rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                  >
+                    Escalate to Leadership (R9)
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-1.5">
+                  {partialReplacement.candidates.slice(0, 6).map((rc) => (
+                    <div
+                      key={rc.person_id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-orange-200/80 bg-white px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-semibold text-slate-900">{rc.full_name}</span>{" "}
+                        <span className="text-slate-500">
+                          · {rc.role_title} ({rc.city}, {rc.region}) · Fit {rc.fit_score}/100
+                        </span>
+                        <div className="text-[11px] text-slate-600">{rc.explanation.join(" · ")}</div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={() =>
+                          handleAssignReplacement(
+                            partialReplacement.request_id,
+                            rc.person_id,
+                            partialReplacement.cutover_date,
+                            partialReplacement.end_date,
+                            partialReplacement.slot_index,
+                            partialReplacement.allocated_fte
+                          )
+                        }
+                        className="shrink-0 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-700 disabled:opacity-50"
+                      >
+                        Confirm Replacement
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
           </div>
         )}
 
@@ -280,14 +780,25 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
               <p className="mt-1 text-xs text-red-700">{plansData.unfilled_reason}</p>
               <button
                 type="button"
+                disabled={busyAction !== null || selectedReq?.status === "unfilled"}
                 onClick={() => handleEscalate(plansData.request_id, plansData.unfilled_reason || "0 viable")}
-                className="mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
+                className="mt-3 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-50"
               >
-                Escalate to Leadership Alert (R9)
+                {selectedReq?.status === "unfilled" ? "Already Escalated to Leadership (R9)" : "Escalate to Leadership Alert (R9)"}
               </button>
             </div>
           ) : (
             <div className="mt-4 space-y-4">
+              {plansData.excluded_declined_names && plansData.excluded_declined_names.length > 0 && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>
+                    Auto-excluded declined specialist(s):{" "}
+                    <strong>{plansData.excluded_declined_names.join(", ")}</strong> — next best candidates promoted.
+                  </span>
+                </div>
+              )}
+
               {/* Feasible Plan Cards */}
               <div className="space-y-3">
                 {plansData.plans.map((pl) => (
@@ -335,8 +846,9 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                       </div>
                       <button
                         type="button"
+                        disabled={busyAction !== null}
                         onClick={() => handlePropose(pl)}
-                        className="shrink-0 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-700"
+                        className="shrink-0 rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-orange-700 disabled:opacity-50"
                       >
                         Propose (PROPOSED)
                       </button>
@@ -395,7 +907,13 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                 type="text"
                 value={changeText}
                 onChange={(e) => setChangeText(e.target.value)}
-                placeholder="e.g. Push delivery to March 16 - May 15 / Replace Claire starting March 30 / What if we shifted 2 weeks?"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !changeLoading && changeText.trim()) {
+                    e.preventDefault();
+                    void handleApplyChange(selectedProj.id);
+                  }
+                }}
+                placeholder="e.g. Shift kickoff +2 weeks / Replace specialist starting next Monday / What if we shifted 2 weeks?"
                 className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
               />
               <button
@@ -425,6 +943,19 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                   Object.entries((changeResult.applied as Record<string, Record<string, Record<string, unknown>>>).replan_options).map(
                     ([rid, opt]) => (
                       <div key={rid} className="mt-2 border-t border-slate-200 pt-2">
+                        {Boolean(opt.is_unfilled) && (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-red-800">
+                            <span>0 viable replan options: {String(opt.unfilled_reason || "hard constraints unmet")}</span>
+                            <button
+                              type="button"
+                              disabled={busyAction !== null}
+                              onClick={() => handleEscalate(rid, String(opt.unfilled_reason || "0 viable after T2 change"))}
+                              className="shrink-0 rounded bg-red-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-50"
+                            >
+                              Escalate (R9)
+                            </button>
+                          </div>
+                        )}
                         {Array.isArray(opt.plans) &&
                           (opt.plans as ComputedPlanOption[]).map((up) => (
                             <div key={up.plan_id} className="flex items-center justify-between py-1">
@@ -433,11 +964,13 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                               </span>
                               <button
                                 type="button"
+                                disabled={busyAction !== null}
                                 onClick={() => {
-                                  setSelectedReq(selectedProj.requests.find((r) => r.id === rid) || selectedReq);
-                                  handlePropose(up);
+                                  const matchReq = selectedProj.requests.find((r) => r.id === rid);
+                                  if (matchReq) setSelectedReq(matchReq);
+                                  void handlePropose(up, rid);
                                 }}
-                                className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white"
+                                className="rounded bg-emerald-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-50"
                               >
                                 Propose Upgrade
                               </button>
@@ -448,22 +981,44 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
                             <div className="font-semibold text-slate-700">
                               Mid-flight replacement candidates ({String(opt.cutover_date)} → {String(opt.end_date)}):
                             </div>
-                            {(opt.replacement_candidates as CandidateMatchItem[]).slice(0, 4).map((rc) => (
-                              <div key={rc.person_id} className="flex items-center justify-between rounded bg-white px-2 py-1">
-                                <span>
-                                  {rc.full_name} ({rc.city}, {rc.region}) · Fit {rc.fit_score}/100
-                                </span>
+                            {(opt.replacement_candidates as CandidateMatchItem[]).length === 0 ? (
+                              <div className="flex items-center justify-between gap-2 rounded bg-red-50 px-2 py-1 text-red-800">
+                                <span>0 replacement candidates available for this cutover window.</span>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    handleAssignReplacement(rid, rc.person_id, String(opt.cutover_date), String(opt.end_date))
-                                  }
-                                  className="rounded bg-orange-600 px-2 py-0.5 text-[11px] text-white"
+                                  disabled={busyAction !== null}
+                                  onClick={() => handleEscalate(rid, "0 mid-flight replacement candidates")}
+                                  className="rounded bg-red-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-50"
                                 >
-                                  Confirm Replacement
+                                  Escalate (R9)
                                 </button>
                               </div>
-                            ))}
+                            ) : (
+                              (opt.replacement_candidates as CandidateMatchItem[]).slice(0, 4).map((rc) => (
+                                <div key={rc.person_id} className="flex items-center justify-between rounded bg-white px-2 py-1">
+                                  <span>
+                                    {rc.full_name} ({rc.city}, {rc.region}) · Fit {rc.fit_score}/100
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction !== null}
+                                    onClick={() =>
+                                      handleAssignReplacement(
+                                        rid,
+                                        rc.person_id,
+                                        String(opt.cutover_date),
+                                        String(opt.end_date),
+                                        Number(opt.slot_index || 2),
+                                        Number(opt.allocated_fte ?? 1.0)
+                                      )
+                                    }
+                                    className="rounded bg-orange-600 px-2 py-0.5 text-[11px] text-white disabled:opacity-50"
+                                  >
+                                    Confirm Replacement
+                                  </button>
+                                </div>
+                              ))
+                            )}
                           </div>
                         )}
                       </div>
@@ -474,6 +1029,7 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
           </div>
         )}
       </div>
+    </div>
     </div>
   );
 }

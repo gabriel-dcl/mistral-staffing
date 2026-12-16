@@ -95,6 +95,7 @@ class PersonWindowAvailability:
     has_exclusive_focus_conflict: bool
     weekly_adhoc_hours: float
     concurrent_projects: int
+    max_pto_fte: float = 0.0
     free_segments: list[FreeSegment] = field(default_factory=list)
     proposed_collisions: list[ProposedCollision] = field(default_factory=list)
 
@@ -202,26 +203,41 @@ def compute_person_window_availability(
             if p_start <= d <= p_end:
                 daily_pto[d] += unavail
 
-    # Weekly ad-hoc hours around the request start date (Mon-Sun ISO week)
+    # Weekly ad-hoc hours around the request start date (Mon-Sun ISO week), excluding own request_id!
     week_monday = start - dt.timedelta(days=start.weekday())
     week_sunday = week_monday + dt.timedelta(days=6)
-    adhoc_row = conn.execute(
-        """
-        SELECT COALESCE(SUM(adhoc_hours), 0.0) AS hrs
-        FROM allocations
-        WHERE person_id = ?
-          AND status IN ('confirmed', 'proposed')
-          AND start_date <= ?
-          AND end_date >= ?
-        """,
-        (person_id, week_sunday.isoformat(), week_monday.isoformat()),
-    ).fetchone()
+    if exclude_request_id:
+        adhoc_row = conn.execute(
+            """
+            SELECT COALESCE(SUM(adhoc_hours), 0.0) AS hrs
+            FROM allocations
+            WHERE person_id = ?
+              AND request_id != ?
+              AND status IN ('confirmed', 'proposed')
+              AND start_date <= ?
+              AND end_date >= ?
+            """,
+            (person_id, exclude_request_id, week_sunday.isoformat(), week_monday.isoformat()),
+        ).fetchone()
+    else:
+        adhoc_row = conn.execute(
+            """
+            SELECT COALESCE(SUM(adhoc_hours), 0.0) AS hrs
+            FROM allocations
+            WHERE person_id = ?
+              AND status IN ('confirmed', 'proposed')
+              AND start_date <= ?
+              AND end_date >= ?
+            """,
+            (person_id, week_sunday.isoformat(), week_monday.isoformat()),
+        ).fetchone()
     weekly_adhoc = float(adhoc_row["hrs"] if adhoc_row else 0.0)
 
     daily_free = {d: max(0.0, round(1.0 - daily_booked[d] - daily_pto[d], 4)) for d in wdays}
     min_free = min(daily_free.values())
     avg_free = round(sum(daily_free.values()) / len(wdays), 4)
     max_booked = round(max(daily_booked[d] + daily_pto[d] for d in wdays), 4)
+    max_pto = round(max(daily_pto.values()), 4)
 
     # Extract contiguous free segments meeting `min_fte_for_segments`
     segments: list[FreeSegment] = []
@@ -261,6 +277,7 @@ def compute_person_window_availability(
         has_exclusive_focus_conflict=has_exclusive,
         weekly_adhoc_hours=round(weekly_adhoc, 2),
         concurrent_projects=len(active_projects),
+        max_pto_fte=round(max_pto, 2),
         free_segments=segments,
         proposed_collisions=collisions,
     )
