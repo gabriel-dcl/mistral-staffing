@@ -339,9 +339,12 @@ export interface LeadershipAlert {
   id: string;
   alert_type: string;
   region?: string | null;
+  severity?: string;
   skill_slug?: string | null;
   project_id?: string | null;
-  summary: string;
+  summary?: string;
+  summary_md?: string;
+  metrics_snapshot_json?: string | null;
   revenue_at_risk_usd?: number | null;
   status: "open" | "acknowledged" | "actioned";
   directive_note?: string | null;

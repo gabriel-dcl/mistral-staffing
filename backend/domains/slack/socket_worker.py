@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import os
 import threading
 from typing import Any
 
@@ -148,10 +149,10 @@ def start_slack_integration() -> dict[str, Any]:
     event_bus.add_listener(slack_bridge.on_event)
 
     settings = get_settings()
-    if not settings.slack_enabled:
+    if os.getenv("PYTEST_CURRENT_TEST") or settings.app_env.lower() == "test" or not settings.slack_enabled:
         if get_slack_transport().mode != "dry_run_simulator":
             set_slack_transport(RecordingDryRunTransport())
-        logger.info("Slack running in dry_run_simulator mode (set SLACK_BOT_TOKEN & SLACK_APP_TOKEN to enable Socket Mode).")
+        logger.info("Slack running in dry_run_simulator mode (test env or Slack tokens unset).")
         return get_slack_runtime_status()
 
     if not is_slack_bolt_installed():

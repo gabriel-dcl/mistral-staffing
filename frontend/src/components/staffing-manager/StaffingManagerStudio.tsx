@@ -47,6 +47,10 @@ export function StaffingManagerStudio({
   }, [projects]);
 
   const urgentItems = useMemo(() => extractUrgentItems(projects), [projects]);
+  const urgentRequestIds = useMemo(
+    () => new Set(urgentItems.map((u) => u.requestId)),
+    [urgentItems]
+  );
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -56,13 +60,7 @@ export function StaffingManagerStudio({
       }
       if (filter === "proposed" && request.status !== "proposed") return false;
       if (filter === "confirmed" && !["confirmed", "completed"].includes(request.status)) return false;
-      if (
-        filter === "urgent" &&
-        request.status !== "partial" &&
-        (request.declined_allocations?.length ?? 0) === 0 &&
-        !request.latest_rejected_plan &&
-        !request.collision_superseded_notice
-      ) {
+      if (filter === "urgent" && !urgentRequestIds.has(request.id)) {
         return false;
       }
       if (!q) return true;
@@ -79,7 +77,7 @@ export function StaffingManagerStudio({
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [flatRows, filter, search]);
+  }, [flatRows, filter, search, urgentRequestIds]);
 
   const drawerSelection = useMemo(() => {
     if (!selectedTarget) return { project: null, request: null };
@@ -210,7 +208,7 @@ export function StaffingManagerStudio({
                             status={activePlan.al_approval_status}
                             label={
                               activePlan.al_approval_status === "approved"
-                                ? "AL ✓ · À CONFIRMER"
+                                ? "AL ✓ · ATTENTE STAFF"
                                 : "ATTENTE AL"
                             }
                           />

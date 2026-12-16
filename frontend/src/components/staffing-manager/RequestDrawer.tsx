@@ -87,6 +87,7 @@ export function RequestDrawer({
   const [pEnd, setPEnd] = useState("");
   const [pHc, setPHc] = useState(1);
   const [pFte, setPFte] = useState(1.0);
+  const [pAdhocHours, setPAdhocHours] = useState(0);
   const [pRegion, setPRegion] = useState("");
   const [pMode, setPMode] = useState("");
   const [pCity, setPCity] = useState("");
@@ -111,6 +112,7 @@ export function RequestDrawer({
     setPEnd(request.end_date || "");
     setPHc(request.headcount_needed || 1);
     setPFte(request.fte_per_slot ?? 1.0);
+    setPAdhocHours(request.adhoc_hours ?? 0);
     setPRegion(request.region || "");
     setPMode(request.work_mode || "");
     setPCity(request.city || "");
@@ -265,6 +267,7 @@ export function RequestDrawer({
         end_date: pEnd || null,
         headcount_needed: pHc,
         fte_per_slot: pFte,
+        adhoc_hours: request.kind === "workshop" ? pAdhocHours : undefined,
         region: (pRegion || null) as RegionCode | null,
         work_mode: (pMode || null) as WorkMode | null,
         city: pMode === "remote_ok" ? null : pCity.trim() || null,
@@ -514,7 +517,10 @@ export function RequestDrawer({
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="font-mono-num text-[11px] text-[#6C6962]">
-                            {a.start_date} → {a.end_date} · {Math.round(a.allocated_fte * 100)}%
+                            {a.start_date} → {a.end_date} ·{" "}
+                            {request.kind === "workshop" && a.allocated_fte === 0
+                              ? `Workshop ${a.adhoc_hours || request.adhoc_hours || 1}h`
+                              : `${Math.round(a.allocated_fte * 100)}%`}
                           </span>
                           <StatusPill status={a.staff_approval_status} />
                         </div>
@@ -714,7 +720,9 @@ export function RequestDrawer({
                                     style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
                                   >
                                     <span className="truncate">
-                                      {Math.round(slot.allocated_fte * 100)}%
+                                      {request.kind === "workshop" && slot.allocated_fte === 0
+                                        ? `Workshop ${slot.adhoc_hours || request.adhoc_hours || 1}h`
+                                        : `${Math.round(slot.allocated_fte * 100)}%`}
                                       {slot.role_in_slot !== "primary"
                                         ? ` · ${slot.role_in_slot.replace("relay_", "")}`
                                         : ""}
@@ -778,178 +786,217 @@ export function RequestDrawer({
 
           {tab === "patch" && (
             <div className="space-y-3.5">
-              <p className="text-[12.5px] text-[#6C6962]">
-                Édition directe via <code>PATCH /api/staffing/requests/{request.id}</code> —
-                recalcule la complétude R3 et retire les plans devenus obsolètes si nécessaire.
-              </p>
-
-              <div>
-                <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                  Client
-                </label>
-                <input
-                  value={pCustomer}
-                  onChange={(e) => setPCustomer(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    Date début
-                  </label>
-                  <input
-                    type="date"
-                    value={pStart}
-                    onChange={(e) => setPStart(e.target.value)}
-                    className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    Date fin
-                  </label>
-                  <input
-                    type="date"
-                    value={pEnd}
-                    onChange={(e) => setPEnd(e.target.value)}
-                    className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    Effectif (Headcount)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={pHc}
-                    onChange={(e) => setPHc(Math.max(1, Number(e.target.value)))}
-                    className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    FTE par poste
-                  </label>
-                  <input
-                    type="number"
-                    step={0.1}
-                    min={0}
-                    max={1}
-                    value={pFte}
-                    onChange={(e) => setPFte(Number(e.target.value))}
-                    className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    Région
-                  </label>
-                  <select
-                    value={pRegion}
-                    onChange={(e) => setPRegion(e.target.value)}
-                    className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+              {request.status === "confirmed" ? (
+                <div className="rounded-2xl border border-amber-300 bg-[#FFFBEB] p-4 text-[13px] text-[#92400E]">
+                  <div className="font-bold">
+                    Demande déjà confirmée — édition PATCH verrouillée (R7)
+                  </div>
+                  <p className="mt-1 text-[12.5px]">
+                    Pour modifier dates, charge, mode ou profil sans casser l&apos;historique
+                    confirmé, utilise l&apos;onglet <strong>Change of Plan (T2)</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab("t2")}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-[#FA500F] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#D93F06]"
                   >
-                    <option value="">—</option>
-                    {["EMEA", "NA", "APAC", "LATAM", "GLOBAL"].map((rg) => (
-                      <option key={rg} value={rg}>
-                        {rg}
-                      </option>
-                    ))}
-                  </select>
+                    <Zap className="h-3.5 w-3.5" />
+                    Ouvrir Change of Plan (T2) →
+                  </button>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    Mode
-                  </label>
-                  <select
-                    value={pMode}
-                    onChange={(e) => setPMode(e.target.value)}
-                    className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
-                  >
-                    <option value="">—</option>
-                    <option value="remote_ok">Remote OK</option>
-                    <option value="hybrid">Hybride</option>
-                    <option value="hard_onsite">Sur site</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                    Ville
-                  </label>
-                  <input
-                    value={pMode === "remote_ok" ? "" : pCity}
-                    disabled={pMode === "remote_ok"}
-                    onChange={(e) => setPCity(e.target.value)}
-                    placeholder="Paris, Berlin..."
-                    className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F] disabled:opacity-50"
-                  />
-                </div>
-              </div>
+              ) : (
+                <>
+                  <p className="text-[12.5px] text-[#6C6962]">
+                    Édition directe via <code>PATCH /api/staffing/requests/{request.id}</code> —
+                    recalcule la complétude R3 et retire les plans devenus obsolètes si nécessaire.
+                  </p>
 
-              <div>
-                <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-                  Skills canoniques
-                </label>
-                <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-2.5">
-                  {pSkills.map((sk) => (
-                    <span
-                      key={sk}
-                      className="font-mono-num inline-flex items-center gap-1 rounded-md border border-[#D2CDC0] bg-white px-2 py-0.5 text-[11px]"
-                    >
-                      {sk}
-                      <button
-                        type="button"
-                        onClick={() => setPSkills(pSkills.filter((s) => s !== sk))}
-                        className="text-[#6C6962] hover:text-[#E11D48]"
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                      Client
+                    </label>
+                    <input
+                      value={pCustomer}
+                      onChange={(e) => setPCustomer(e.target.value)}
+                      className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                        Date début
+                      </label>
+                      <input
+                        type="date"
+                        value={pStart}
+                        onChange={(e) => setPStart(e.target.value)}
+                        className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                        Date fin
+                      </label>
+                      <input
+                        type="date"
+                        value={pEnd}
+                        onChange={(e) => setPEnd(e.target.value)}
+                        className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                        Effectif (Headcount)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={pHc}
+                        onChange={(e) => setPHc(Math.max(1, Number(e.target.value)))}
+                        className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                      />
+                    </div>
+                    {request.kind === "workshop" ? (
+                      <div>
+                        <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                          Durée Workshop (heures)
+                        </label>
+                        <input
+                          type="number"
+                          step={0.5}
+                          min={0.5}
+                          max={8}
+                          value={pAdhocHours}
+                          onChange={(e) => setPAdhocHours(Number(e.target.value))}
+                          className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                        />
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                          FTE par poste
+                        </label>
+                        <input
+                          type="number"
+                          step={0.1}
+                          min={0}
+                          max={1}
+                          value={pFte}
+                          onChange={(e) => setPFte(Number(e.target.value))}
+                          className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                        Région
+                      </label>
+                      <select
+                        value={pRegion}
+                        onChange={(e) => setPRegion(e.target.value)}
+                        className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                       >
-                        ×
-                      </button>
-                    </span>
-                  ))}
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value) setPSkills([...pSkills, e.target.value]);
-                    }}
-                    className="font-mono-num rounded-md border border-dashed border-[#D2CDC0] bg-transparent px-2 py-0.5 text-[11px] font-medium text-[#FA500F] outline-none"
-                  >
-                    <option value="">+ Skill</option>
-                    {availableSkills.map((s) => (
-                      <option key={s.slug} value={s.slug}>
-                        {s.display_name} ({s.slug})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+                        <option value="">—</option>
+                        {["EMEA", "NA", "APAC", "LATAM", "GLOBAL"].map((rg) => (
+                          <option key={rg} value={rg}>
+                            {rg}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                        Mode
+                      </label>
+                      <select
+                        value={pMode}
+                        onChange={(e) => setPMode(e.target.value)}
+                        className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
+                      >
+                        <option value="">—</option>
+                        <option value="remote_ok">Remote OK</option>
+                        <option value="hybrid">Hybride</option>
+                        <option value="hard_onsite">Sur site</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                        Ville
+                      </label>
+                      <input
+                        value={pMode === "remote_ok" ? "" : pCity}
+                        disabled={pMode === "remote_ok"}
+                        onChange={(e) => setPCity(e.target.value)}
+                        placeholder="Paris, Berlin..."
+                        className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F] disabled:opacity-50"
+                      />
+                    </div>
+                  </div>
 
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="rounded-xl border border-[#E6E2D8] bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#383733]"
-                >
-                  Fermer
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction === "patch"}
-                  onClick={handleSavePatch}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#FA500F] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#D93F06] disabled:opacity-50"
-                >
-                  {busyAction === "patch" && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Enregistrer PATCH
-                </button>
-              </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
+                      Skills canoniques
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-2.5">
+                      {pSkills.map((sk) => (
+                        <span
+                          key={sk}
+                          className="font-mono-num inline-flex items-center gap-1 rounded-md border border-[#D2CDC0] bg-white px-2 py-0.5 text-[11px]"
+                        >
+                          {sk}
+                          <button
+                            type="button"
+                            onClick={() => setPSkills(pSkills.filter((s) => s !== sk))}
+                            className="text-[#6C6962] hover:text-[#E11D48]"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) setPSkills([...pSkills, e.target.value]);
+                        }}
+                        className="font-mono-num rounded-md border border-dashed border-[#D2CDC0] bg-transparent px-2 py-0.5 text-[11px] font-medium text-[#FA500F] outline-none"
+                      >
+                        <option value="">+ Skill</option>
+                        {availableSkills.map((s) => (
+                          <option key={s.slug} value={s.slug}>
+                            {s.display_name} ({s.slug})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className="rounded-xl border border-[#E6E2D8] bg-white px-3.5 py-2 text-[12.5px] font-semibold text-[#383733]"
+                    >
+                      Fermer
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAction === "patch"}
+                      onClick={handleSavePatch}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#FA500F] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#D93F06] disabled:opacity-50"
+                    >
+                      {busyAction === "patch" && <Loader2 className="h-4 w-4 animate-spin" />}
+                      Enregistrer PATCH
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

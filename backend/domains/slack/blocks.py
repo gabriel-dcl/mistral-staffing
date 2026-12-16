@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # Action IDs shared between Block Kit builders and interactive handlers
@@ -15,6 +16,19 @@ ACTION_OPEN_COCKPIT_LINK = "open_cockpit_link"
 
 MODAL_STAFF_DECLINE = "modal_staff_decline_submit"
 MODAL_AL_REJECT = "modal_al_reject_submit"
+
+
+_MD_HEADING_RE = re.compile(r"(?m)^#{1,6}\s+(.+)$")
+_MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+
+
+def _md_to_slack_mrkdwn(text: str) -> str:
+    """Convert standard GitHub Markdown (`**bold**`, `### Heading`) into clean Slack `mrkdwn`."""
+    if not text:
+        return ""
+    out = _MD_HEADING_RE.sub(r"*\1*", text)
+    out = _MD_BOLD_RE.sub(r"*\1*", out)
+    return out
 
 
 def _truncate(text: str, limit: int = 2850) -> str:
@@ -46,7 +60,7 @@ def build_intake_status_blocks(
     blocks: list[dict[str, Any]] = [
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": _truncate(reply_text)},
+            "text": {"type": "mrkdwn", "text": _truncate(_md_to_slack_mrkdwn(reply_text))},
         }
     ]
     reqs = (evaluated or {}).get("requests") or []
@@ -380,7 +394,7 @@ def build_client_brief_blocks(
         },
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": _truncate(content_md)},
+            "text": {"type": "mrkdwn", "text": _truncate(_md_to_slack_mrkdwn(content_md))},
         },
         {
             "type": "context",
@@ -412,7 +426,7 @@ def build_staff_brief_blocks(
         {"type": "header", "text": {"type": "plain_text", "text": _truncate(header, 145)}},
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": _truncate(f"Pour *{person_name}* :\n\n{content_md}")},
+            "text": {"type": "mrkdwn", "text": _truncate(f"Pour *{person_name}* :\n\n{_md_to_slack_mrkdwn(content_md)}")},
         },
         {
             "type": "context",
@@ -449,7 +463,7 @@ def build_leadership_qa_blocks(
         },
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": _truncate(answer)},
+            "text": {"type": "mrkdwn", "text": _truncate(_md_to_slack_mrkdwn(answer))},
         },
         {
             "type": "context",
@@ -482,7 +496,7 @@ def build_leadership_alert_blocks(
         },
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": _truncate(summary_md)},
+            "text": {"type": "mrkdwn", "text": _truncate(_md_to_slack_mrkdwn(summary_md))},
         },
         {
             "type": "actions",

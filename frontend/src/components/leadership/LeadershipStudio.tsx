@@ -210,66 +210,82 @@ export function LeadershipStudio({
             Aucune alerte pénurie ouverte.
           </div>
         ) : (
-          dash.alerts.map((al) => (
-            <article
-              key={al.id}
-              className={`rounded-2xl border p-5 ${
-                al.status === "open"
-                  ? "border-rose-200 bg-[#FFF5F6]"
-                  : "border-[#E6E2D8] bg-white"
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <StatusPill status={al.status} />
-                  {al.region && (
-                    <span className="font-mono-num rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#383733] border border-[#E6E2D8]">
-                      {al.region}
-                    </span>
-                  )}
-                  {al.skill_slug && (
-                    <span className="font-mono-num rounded bg-white px-2 py-0.5 text-[11px] text-[#6C6962] border border-[#E6E2D8]">
-                      {al.skill_slug}
+          dash.alerts.map((al) => {
+            let snap: Record<string, unknown> = {};
+            if (al.metrics_snapshot_json) {
+              try {
+                snap = JSON.parse(al.metrics_snapshot_json) as Record<string, unknown>;
+              } catch {
+                snap = {};
+              }
+            }
+            const summaryText = al.summary_md || al.summary || "Alerte pénurie détectée.";
+            const skillBadge =
+              al.skill_slug || (typeof snap.skill === "string" ? snap.skill : null);
+            const revAtRisk =
+              al.revenue_at_risk_usd ??
+              (typeof snap.revenue_at_risk_usd === "number" ? snap.revenue_at_risk_usd : null);
+            return (
+              <article
+                key={al.id}
+                className={`rounded-2xl border p-5 ${
+                  al.status === "open"
+                    ? "border-rose-200 bg-[#FFF5F6]"
+                    : "border-[#E6E2D8] bg-white"
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <StatusPill status={al.status} />
+                    {al.region && (
+                      <span className="font-mono-num rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-[#383733] border border-[#E6E2D8]">
+                        {al.region}
+                      </span>
+                    )}
+                    {skillBadge && (
+                      <span className="font-mono-num rounded bg-white px-2 py-0.5 text-[11px] text-[#6C6962] border border-[#E6E2D8]">
+                        {skillBadge}
+                      </span>
+                    )}
+                  </div>
+                  {revAtRisk != null && revAtRisk > 0 && (
+                    <span className="font-mono-num text-[12.5px] font-bold text-[#BE123C]">
+                      {fmtUsd(revAtRisk)} à risque
                     </span>
                   )}
                 </div>
-                {al.revenue_at_risk_usd != null && al.revenue_at_risk_usd > 0 && (
-                  <span className="font-mono-num text-[12.5px] font-bold text-[#BE123C]">
-                    {fmtUsd(al.revenue_at_risk_usd)} à risque
-                  </span>
+
+                <p className="mt-2.5 text-[13.5px] font-medium text-[#141413]">{summaryText}</p>
+
+                {al.directive_note && (
+                  <div className="mt-2 rounded-lg bg-[#ECFDF5] px-3 py-2 text-[12px] text-[#047857]">
+                    <strong>Directive :</strong> {al.directive_note}
+                  </div>
                 )}
-              </div>
 
-              <p className="mt-2.5 text-[13.5px] font-medium text-[#141413]">{al.summary}</p>
-
-              {al.directive_note && (
-                <div className="mt-2 rounded-lg bg-[#ECFDF5] px-3 py-2 text-[12px] text-[#047857]">
-                  <strong>Directive :</strong> {al.directive_note}
-                </div>
-              )}
-
-              {al.status !== "actioned" && (
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <input
-                    value={directiveNotes[al.id] || ""}
-                    onChange={(e) =>
-                      setDirectiveNotes((prev) => ({ ...prev, [al.id]: e.target.value }))
-                    }
-                    placeholder="Saisir directive (ex: Ouvrir recrutement externe / partenaire Tokyo)..."
-                    className="flex-1 rounded-lg border border-[#E6E2D8] bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-[#FA500F]"
-                  />
-                  <button
-                    type="button"
-                    disabled={busyAlertId === al.id}
-                    onClick={() => handleActionAlert(al.id)}
-                    className="rounded-xl bg-[#FA500F] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#D93F06] disabled:opacity-50"
-                  >
-                    Actionner →
-                  </button>
-                </div>
-              )}
-            </article>
-          ))
+                {al.status !== "actioned" && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <input
+                      value={directiveNotes[al.id] || ""}
+                      onChange={(e) =>
+                        setDirectiveNotes((prev) => ({ ...prev, [al.id]: e.target.value }))
+                      }
+                      placeholder="Saisir directive (ex: Ouvrir recrutement externe / partenaire Tokyo)..."
+                      className="flex-1 rounded-lg border border-[#E6E2D8] bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-[#FA500F]"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyAlertId === al.id}
+                      onClick={() => handleActionAlert(al.id)}
+                      className="rounded-xl bg-[#FA500F] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#D93F06] disabled:opacity-50"
+                    >
+                      Actionner →
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })
         )}
       </div>
     );

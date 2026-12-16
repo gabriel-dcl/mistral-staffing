@@ -480,6 +480,10 @@ def test_slack_dedup_slash_commands_leadership_qa_and_alert_ack(
     assert qa_res["route"] == "t5_leadership_qa"
     assert "82%" in qa_res["slack_message"]["text"]
     assert any(b.get("type") == "header" for b in qa_res["slack_message"]["blocks"])
+    section_texts = [
+        b["text"]["text"] for b in qa_res["slack_message"]["blocks"] if b.get("type") == "section"
+    ]
+    assert any("*82%*" in t and "**" not in t for t in section_texts)
 
     # 2. Retry deduplication: same (channel_id, message_ts) sent twice is ignored on retry!
     dup1 = client.post(

@@ -14,6 +14,8 @@ interface GanttBar {
   start: string;
   end: string;
   fte: number;
+  adhocHours: number;
+  kind: string;
   status: string;
   roleInSlot: string;
 }
@@ -36,7 +38,7 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
       if (p.commercial_stage === "cancelled") continue;
       for (const r of p.requests) {
         for (const a of r.allocations || []) {
-          if (a.status === "cancelled") continue;
+          if (a.status === "cancelled" || a.status === "released") continue;
           const s = Date.parse(a.start_date);
           const e = Date.parse(a.end_date);
           if (Number.isNaN(s) || Number.isNaN(e)) continue;
@@ -57,6 +59,8 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
             start: a.start_date,
             end: a.end_date,
             fte: a.allocated_fte,
+            adhocHours: a.adhoc_hours ?? r.adhoc_hours ?? 0,
+            kind: r.kind,
             status: a.status,
             roleInSlot: a.role_in_slot,
           });
@@ -162,19 +166,23 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
                       const e = Date.parse(bar.end) + 86_400_000;
                       const left = Math.max(0, ((s - minTs) / totalSpan) * 100);
                       const width = Math.min(100 - left, Math.max(8, ((e - s) / totalSpan) * 100));
+                      const loadLabel =
+                        bar.kind === "workshop" && bar.fte === 0
+                          ? `WS ${bar.adhocHours || 1}h`
+                          : `${Math.round(bar.fte * 100)}%`;
                       return (
                         <button
                           key={bar.id}
                           type="button"
                           onClick={() => onOpenRequest(bar.projectId, bar.requestId)}
-                          title={`${bar.customer} (${bar.start} → ${bar.end} · ${Math.round(bar.fte * 100)}% FTE)`}
+                          title={`${bar.customer} (${bar.start} → ${bar.end} · ${loadLabel})`}
                           className={`absolute top-1 flex h-6 items-center overflow-hidden rounded-md px-2 text-[11px] font-semibold text-white shadow-xs transition hover:brightness-110 ${barBg(
                             bar
                           )}`}
                           style={{ left: `${left}%`, width: `${width}%` }}
                         >
                           <span className="truncate">
-                            {bar.customer} · {Math.round(bar.fte * 100)}%
+                            {bar.customer} · {loadLabel}
                           </span>
                         </button>
                       );
