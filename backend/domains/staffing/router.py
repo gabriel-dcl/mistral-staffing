@@ -68,7 +68,7 @@ class ProposedSlotInput(BaseModel):
     end_date: dt.date
     allocated_fte: float = Field(default=1.0, ge=0.0, le=1.0)
     adhoc_hours: float = Field(default=0.0, ge=0.0)
-    role_in_slot: str = "primary"
+    role_in_slot: Literal["primary", "relay_outgoing", "relay_incoming", "senior_advisor", "support"] = "primary"
     is_handover_overlap: bool = False
 
 
@@ -77,7 +77,15 @@ class ProposedPlanInput(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    strategy: str = "nominal"
+    strategy: Literal[
+        "nominal",
+        "relay",
+        "senior_advisor",
+        "complementary_pair",
+        "date_shift",
+        "cross_region",
+        "upgrade_rescan",
+    ] = "nominal"
     title: str = "Proposed Plan"
     rationale_md: str = ""
     requested_start_date: dt.date | None = None

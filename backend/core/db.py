@@ -128,12 +128,45 @@ def _migrate_plan_requested_dates(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE staffing_plans ADD COLUMN {column} TEXT")
 
 
+def _migrate_staffing_plans_al_bypassed(conn: sqlite3.Connection) -> None:
+    """Idempotent migration so existing SQLite DBs accept al_approval_status='bypassed_by_sm' (P1.5)."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'staffing_plans'"
+    ).fetchone()
+    if not row or not row["sql"] or "'bypassed_by_sm'" in str(row["sql"]):
+        return
+    new_ddl = str(row["sql"]).replace(
+        "al_approval_status IN ('draft', 'sent_to_al', 'approved', 'rejected', 'superseded')",
+        "al_approval_status IN ('draft', 'sent_to_al', 'approved', 'bypassed_by_sm', 'rejected', 'superseded')",
+    )
+    if new_ddl == str(row["sql"]):
+        return
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    conn.execute("PRAGMA legacy_alter_table = ON;")
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        conn.execute("ALTER TABLE staffing_plans RENAME TO staffing_plans__old;")
+        conn.execute(new_ddl)
+        conn.execute("INSERT INTO staffing_plans SELECT * FROM staffing_plans__old;")
+        conn.execute("DROP TABLE staffing_plans__old;")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA legacy_alter_table = OFF;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     ddl = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(ddl)
     _migrate_staffing_requests_region_global(conn)
     _migrate_request_skills_weight(conn)
     _migrate_plan_requested_dates(conn)
+    _migrate_staffing_plans_al_bypassed(conn)
     conn.commit()
 
 

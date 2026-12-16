@@ -30,14 +30,14 @@ def _norm_locale_numbers(text: str) -> str:
 
 
 def _contains_grounded_term(ans_low: str, term: str) -> bool:
-    """Boundary-aware match so numeric terms like '0' or '2.0' never false-match inside '2027' or '12.0' (P1.1)."""
+    """Boundary-aware match so numeric terms like '0' or '2.0' never false-match inside '2027', '100', or '0.77' (P1.1)."""
     import re
 
     t = str(term).lower().strip()
     if not t:
         return True
     prefix = r"(?<![0-9.,])" if t[0].isdigit() else ""
-    suffix = r"(?![0-9])" if t[-1].isdigit() else ""
+    suffix = r"(?![0-9]|(?:[.,][0-9]*[1-9]))" if t[-1].isdigit() else ""
     if prefix or suffix:
         return re.search(f"{prefix}{re.escape(t)}{suffix}", ans_low) is not None
     return t in ans_low

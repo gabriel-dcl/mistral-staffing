@@ -745,7 +745,7 @@ def withdraw_plan(
     plan = conn.execute("SELECT * FROM staffing_plans WHERE id = ?", (plan_id,)).fetchone()
     if plan is None:
         raise NotFoundError(f"Plan not found: {plan_id}")
-    if str(plan["al_approval_status"]) in ("superseded", "rejected"):
+    if str(plan["al_approval_status"]) in ("superseded", "rejected", "bypassed_by_sm"):
         raise ConflictError(f"Plan {plan_id} is already {plan['al_approval_status']}.")
 
     allocs = conn.execute(
@@ -889,16 +889,27 @@ def confirm_plan(
     ).fetchall()
     if not allocs:
         already_conf = conn.execute(
-            "SELECT id FROM allocations WHERE plan_id = ? AND status = 'confirmed'",
+            "SELECT id, staff_approval_status FROM allocations WHERE plan_id = ? AND status = 'confirmed'",
             (plan_id,),
         ).fetchall()
-        if already_conf and str(plan["al_approval_status"]) == "approved" and str(req["status"]) == "confirmed":
+        if (
+            already_conf
+            and str(plan["al_approval_status"]) in ("approved", "bypassed_by_sm")
+            and str(req["status"]) == "confirmed"
+        ):
+            overridden_ids = [
+                str(a["id"]) for a in already_conf if str(a["staff_approval_status"]) != "approved"
+            ]
             return {
                 "plan_id": plan_id,
                 "request_id": str(req["id"]),
                 "project_id": str(req["project_id"]),
                 "status": "confirmed",
                 "already_confirmed": True,
+                "al_approval_status": str(plan["al_approval_status"]),
+                "forced_al_approval": str(plan["al_approval_status"]) == "bypassed_by_sm",
+                "forced_staff_approval": bool(overridden_ids),
+                "overridden_pending_allocation_ids": overridden_ids,
                 "confirmed_allocation_ids": [str(a["id"]) for a in already_conf],
                 "released_old_ids": [],
                 "superseded_collisions": [],
@@ -1037,9 +1048,14 @@ def confirm_plan(
                 )
             )
 
+    # P1.5: Never fabricate an Account Lead approval that never happened!
+    # Keep `approved` only when AL explicitly approved; otherwise record `bypassed_by_sm`.
+    prev_al_status = str(plan["al_approval_status"])
+    forced_al_approval = prev_al_status != "approved"
+    next_al_status = "approved" if prev_al_status == "approved" else "bypassed_by_sm"
     conn.execute(
-        "UPDATE staffing_plans SET al_approval_status = 'approved', decided_at = COALESCE(decided_at, ?) WHERE id = ?",
-        (now_iso, plan_id),
+        "UPDATE staffing_plans SET al_approval_status = ?, decided_at = COALESCE(decided_at, ?) WHERE id = ?",
+        (next_al_status, now_iso, plan_id),
     )
     if str(plan["strategy"]) == "date_shift" and plan["proposed_start_date"] and plan["proposed_end_date"]:
         conn.execute(
@@ -1105,11 +1121,19 @@ def confirm_plan(
             "request_id": req["id"],
             "released_old_ids": released_old_ids,
             "team": confirmed_names,
+            "al_approval_status": next_al_status,
+            "previous_al_approval_status": prev_al_status,
+            "forced_al_approval": forced_al_approval,
             "forced_staff_approval": bool(overridden_pending_alloc_ids),
             "overridden_pending_allocation_ids": overridden_pending_alloc_ids,
         },
     )
-    if overridden_pending_alloc_ids:
+    if overridden_pending_alloc_ids or forced_al_approval:
+        override_reasons: list[str] = []
+        if overridden_pending_alloc_ids:
+            override_reasons.append("pending specialist check-in approval")
+        if forced_al_approval:
+            override_reasons.append(f"Account Lead approval (was '{prev_al_status}')")
         log_activity(
             conn,
             entity_type="plan",
@@ -1118,8 +1142,11 @@ def confirm_plan(
             actor_role="staffing_manager",
             payload={
                 "request_id": req["id"],
+                "forced_al_approval": forced_al_approval,
+                "previous_al_approval_status": prev_al_status,
+                "forced_staff_approval": bool(overridden_pending_alloc_ids),
                 "overridden_pending_allocation_ids": overridden_pending_alloc_ids,
-                "note": "Staffing Manager confirmed plan without prior individual specialist check-in approval.",
+                "note": f"Staffing Manager confirmed plan bypassing: {', '.join(override_reasons)}.",
             },
         )
     event_bus.publish(
@@ -1132,6 +1159,8 @@ def confirm_plan(
             "plan_title": str(plan["title"]),
             "person_names": confirmed_names,
             "person_ids": confirmed_person_ids,
+            "al_approval_status": next_al_status,
+            "forced_al_approval": forced_al_approval,
             "forced_staff_approval": bool(overridden_pending_alloc_ids),
         },
     )
@@ -1141,6 +1170,9 @@ def confirm_plan(
         "project_id": str(req["project_id"]),
         "status": "confirmed",
         "already_confirmed": False,
+        "al_approval_status": next_al_status,
+        "previous_al_approval_status": prev_al_status,
+        "forced_al_approval": forced_al_approval,
         "forced_staff_approval": bool(overridden_pending_alloc_ids),
         "overridden_pending_allocation_ids": overridden_pending_alloc_ids,
         "confirmed_allocation_ids": [str(a["id"]) for a in allocs],

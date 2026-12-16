@@ -112,7 +112,7 @@ def build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dict
             """
             SELECT id, strategy, title, al_approval_status, proposed_start_date, proposed_end_date
             FROM staffing_plans
-            WHERE request_id = ? AND al_approval_status IN ('sent_to_al', 'approved')
+            WHERE request_id = ? AND al_approval_status IN ('sent_to_al', 'approved', 'bypassed_by_sm')
             ORDER BY created_at DESC LIMIT 1
             """,
             (r["id"],),
@@ -138,7 +138,7 @@ def build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dict
         ).fetchall()
         req_status = str(r["status"])
         al_status_str = str(active_plan_row["al_approval_status"]) if active_plan_row else ""
-        al_approved = al_status_str == "approved"
+        al_approved = al_status_str in ("approved", "bypassed_by_sm")
         all_staff_accepted = bool(active_alloc_rows) and all(
             str(a["staff_approval_status"]) == "approved" for a in active_alloc_rows
         )

@@ -176,7 +176,7 @@ CREATE TABLE IF NOT EXISTS staffing_plans (
     fit_score               REAL NOT NULL DEFAULT 0.0,
     client_brief_draft      TEXT,
     al_approval_status      TEXT NOT NULL DEFAULT 'draft'
-                            CHECK (al_approval_status IN ('draft', 'sent_to_al', 'approved', 'rejected', 'superseded')),
+                            CHECK (al_approval_status IN ('draft', 'sent_to_al', 'approved', 'bypassed_by_sm', 'rejected', 'superseded')),
     al_rejection_reason     TEXT,
     created_at              TEXT NOT NULL DEFAULT (datetime('now')),
     decided_at              TEXT

@@ -87,8 +87,8 @@
     "expected": {
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_contract_staffing_kpis"],
-      "must_contain_any_monthly": ["12,016", "12,017", "12016", "12017"],
-      "must_contain_any_annual": ["144,202", "144,203", "144202", "144203"]
+      "must_contain_any_monthly": ["12,016.88", "12016.88", "12,017", "12017", "12,016", "12016"],
+      "must_contain_any_annual": ["144,202.62", "144202.62", "144,203", "144203", "144,202", "144202"]
     }
   },
   {

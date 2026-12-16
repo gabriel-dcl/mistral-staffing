@@ -13,6 +13,7 @@ const STYLES: Record<string, { cls: string; text: string }> = {
   unfilled: { cls: "bg-[#FFF1F2] text-[#BE123C]", text: "NON POURVU · ALERTE" },
   cancelled: { cls: "bg-[#F3F1EA] text-[#6C6962]", text: "ANNULÉ" },
   approved: { cls: "bg-[#ECFDF5] text-[#047857]", text: "APPROUVÉ" },
+  bypassed_by_sm: { cls: "bg-[#FEF3C7] text-[#B45309]", text: "CONFIRMÉ SM" },
   sent_to_al: { cls: "bg-[#FFF1EB] text-[#C23B07]", text: "ATTENTE AL" },
   rejected: { cls: "bg-[#FFF1F2] text-[#BE123C]", text: "REFUSÉ" },
   declined_with_constraint: { cls: "bg-[#FFF1F2] text-[#BE123C]", text: "DÉCLINÉ" },

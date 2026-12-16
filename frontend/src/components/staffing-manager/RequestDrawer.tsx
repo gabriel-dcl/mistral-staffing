@@ -196,8 +196,9 @@ export function RequestDrawer({
   if (!project || !request) return null;
 
   const activePlan =
-    request.plans?.find((p) => ["draft", "sent_to_al", "approved"].includes(p.al_approval_status)) ??
-    null;
+    request.plans?.find((p) =>
+      ["draft", "sent_to_al", "approved", "bypassed_by_sm"].includes(p.al_approval_status)
+    ) ?? null;
   const activeAllocs = (request.allocations || []).filter((a) =>
     activePlan ? a.plan_id === activePlan.id || a.status === "confirmed" : a.status !== "cancelled"
   );

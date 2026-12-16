@@ -643,7 +643,10 @@ def test_state_machine_fuzzer_global_invariants(
 
                 elif op == "stale_al_reject_confirmed":
                     _p, r = rng.choice(conf_reqs)
-                    ap = next((pl for pl in r["plans"] if pl["al_approval_status"] == "approved"), None)
+                    ap = next(
+                        (pl for pl in r["plans"] if pl["al_approval_status"] in ("approved", "bypassed_by_sm")),
+                        None,
+                    )
                     if ap:
                         bad = client.post(f"/api/staffing/plans/{ap['id']}/al-decision", json={"decision": "rejected", "reason": "Too late"})
                         assert bad.status_code == 409

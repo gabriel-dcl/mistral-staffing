@@ -107,6 +107,9 @@ export interface ConfirmPlanResponse {
   project_id: string;
   status: string;
   already_confirmed?: boolean;
+  al_approval_status?: string;
+  previous_al_approval_status?: string;
+  forced_al_approval?: boolean;
   forced_staff_approval?: boolean;
   overridden_pending_allocation_ids?: string[];
   confirmed_allocation_ids: string[];

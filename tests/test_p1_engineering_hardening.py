@@ -41,7 +41,12 @@ from backend.domains.staffing.cutover.schemas import (
     LLMChangeOfPlanExtraction,
 )
 from backend.domains.staffing.plan_b import generate_staffing_plans
-from backend.domains.staffing.plan_service import confirm_plan, propose_plan_for_request
+from backend.domains.staffing.plan_service import (
+    confirm_plan,
+    decide_plan_by_account_lead,
+    propose_plan_for_request,
+    respond_staff_checkin,
+)
 from backend.domains.staffing.request_patch_service import patch_staffing_request
 from backend.main import app
 from evals.t2_change_of_plan.evaluate import check_change_assertions
@@ -64,7 +69,7 @@ def p1_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient,
 
 
 def test_p11_t5_numeric_boundary_prevents_zero_false_positive_in_year_2027() -> None:
-    """P1.1: `'0'` in `must_contain_all` MUST NOT false-match `'2027'` or `'100 FTE'`!"""
+    """P1.1: `'0'` in `must_contain_all` MUST NOT false-match `'2027'`, `'100 FTE'`, `'0.77'`, or `'0,77'`!"""
     hallucinated = LeadershipQAResult(
         intent="kpi_answer",
         answer_md="In December 2027, we have 100 FTE staffed and $500k unfilled demand.",
@@ -73,6 +78,14 @@ def test_p11_t5_numeric_boundary_prevents_zero_false_positive_in_year_2027() -> 
     assertions = check_qa_assertions(hallucinated, {"must_contain_all": ["0"]})
     assert assertions[0].passed is False
 
+    hallucinated_decimal = LeadershipQAResult(
+        intent="kpi_answer",
+        answer_md="In December 2027, confirmed staffed FTE is 0.77 FTE and unfilled demand is 0,25 FTE.",
+        cited_tools=["get_contract_staffing_kpis"],
+    )
+    assertions_dec = check_qa_assertions(hallucinated_decimal, {"must_contain_all": ["0"]})
+    assert assertions_dec[0].passed is False
+
     honest = LeadershipQAResult(
         intent="kpi_answer",
         answer_md="In December 2027, confirmed staffed FTE is 0 and unfilled demand is 0.0 FTE.",
@@ -80,6 +93,13 @@ def test_p11_t5_numeric_boundary_prevents_zero_false_positive_in_year_2027() -> 
     )
     assertions_ok = check_qa_assertions(honest, {"must_contain_all": ["0"]})
     assert assertions_ok[0].passed is True
+
+    honest_zero_decimal = LeadershipQAResult(
+        intent="kpi_answer",
+        answer_md="In December 2027, unfilled demand is 0.00 FTE.",
+        cited_tools=["get_contract_staffing_kpis"],
+    )
+    assert check_qa_assertions(honest_zero_decimal, {"must_contain_all": ["0"]})[0].passed is True
 
 
 def test_p11_t2_allowed_action_types_blocks_unexpected_bonus_mutations() -> None:
@@ -316,7 +336,7 @@ def test_p14_patch_preserves_proposed_plan_skill_weights_and_workshop_timestamp(
 
 
 def test_p15_forced_confirm_preserves_real_pending_status_and_logs_override() -> None:
-    """P1.5: `force_staff_approval=True` MUST keep unapproved slots `pending` and log `SM_FORCED_CONFIRM_OVERRIDE`."""
+    """P1.5: Forced confirm MUST keep unapproved slots `pending`, set `bypassed_by_sm` (never fake AL approval), and log override."""
     conn = connect(":memory:")
     try:
         seed_database(conn, scenario="golden_1a", include_showcase_queue=False)
@@ -347,11 +367,27 @@ def test_p15_forced_confirm_preserves_real_pending_status_and_logs_override() ->
         plan = generate_staffing_plans(conn, rid)["plans"][0]
         prop = propose_plan_for_request(conn, request_id=rid, plan_dict=plan)
 
-        # Specialist has NOT accepted (still `pending`); SM forces confirmation!
+        # Specialist has NOT accepted (still `pending`) AND AL has NOT approved (`draft`); SM forces confirmation!
         conf = confirm_plan(conn, plan_id=prop["plan_id"], force_staff_approval=True)
         assert conf["status"] == "confirmed"
+        assert conf["al_approval_status"] == "bypassed_by_sm"
+        assert conf["previous_al_approval_status"] == "draft"
+        assert conf["forced_al_approval"] is True
         assert conf["forced_staff_approval"] is True
         assert conf["overridden_pending_allocation_ids"] == prop["allocation_ids"]
+
+        plan_row = conn.execute(
+            "SELECT al_approval_status FROM staffing_plans WHERE id = ?", (prop["plan_id"],)
+        ).fetchone()
+        assert plan_row["al_approval_status"] == "bypassed_by_sm", (
+            "Forced SM confirm MUST NOT fabricate `al_approval_status='approved'`!"
+        )
+
+        # Idempotent re-confirm on a bypassed_by_sm plan MUST return already_confirmed=True and keep bypassed_by_sm
+        conf_again = confirm_plan(conn, plan_id=prop["plan_id"], force_staff_approval=True)
+        assert conf_again["already_confirmed"] is True
+        assert conf_again["al_approval_status"] == "bypassed_by_sm"
+        assert conf_again["forced_al_approval"] is True
 
         alloc = conn.execute(
             "SELECT status, staff_approval_status FROM allocations WHERE id = ?",
@@ -367,7 +403,51 @@ def test_p15_forced_confirm_preserves_real_pending_status_and_logs_override() ->
             (prop["plan_id"],),
         ).fetchone()
         assert override_log is not None
-        assert prop["allocation_ids"][0] in json.loads(override_log["payload_json"])["overridden_pending_allocation_ids"]
+        ov_payload = json.loads(override_log["payload_json"])
+        assert ov_payload["forced_al_approval"] is True
+        assert ov_payload["previous_al_approval_status"] == "draft"
+        assert prop["allocation_ids"][0] in ov_payload["overridden_pending_allocation_ids"]
+
+        # Contrast: normal Staff-First -> AL Approved -> Confirm keeps `al_approval_status='approved'` & zero override log!
+        saved2 = persist_intake_result(
+            conn,
+            evaluate_intake(
+                LLMIntakeExtraction(
+                    intent="staffing_request",
+                    customer_name="NormalApprovalCo",
+                    contract_value_usd=180_000.0,
+                    requests=[
+                        LLMExtractedRequest(
+                            kind="delivery",
+                            commercial_scope="customer_contract",
+                            headcount_needed=1,
+                            fte_per_slot=1.0,
+                            start_date="2026-04-06",
+                            end_date="2026-05-29",
+                            region="EMEA",
+                            work_mode="remote_ok",
+                            primary_skill_slugs=["time_series", "python"],
+                        )
+                    ],
+                )
+            ),
+        )
+        rid2 = saved2["request_ids"][0]
+        plan2 = generate_staffing_plans(conn, rid2)["plans"][0]
+        prop2 = propose_plan_for_request(conn, request_id=rid2, plan_dict=plan2)
+        respond_staff_checkin(conn, allocation_id=prop2["allocation_ids"][0], decision="approved")
+        dec2 = decide_plan_by_account_lead(conn, plan_id=prop2["plan_id"], decision="approved")
+        assert dec2["auto_confirmed"] is True
+        conf2 = confirm_plan(conn, plan_id=prop2["plan_id"], force_staff_approval=False)
+        assert conf2["already_confirmed"] is True
+        assert conf2["al_approval_status"] == "approved"
+        assert conf2["forced_al_approval"] is False
+        assert conf2["forced_staff_approval"] is False
+        override2 = conn.execute(
+            "SELECT 1 FROM activity_log WHERE entity_id = ? AND event_type = 'SM_FORCED_CONFIRM_OVERRIDE'",
+            (prop2["plan_id"],),
+        ).fetchone()
+        assert override2 is None
     finally:
         conn.close()
 
@@ -375,7 +455,7 @@ def test_p15_forced_confirm_preserves_real_pending_status_and_logs_override() ->
 def test_p16_propose_endpoint_rejects_malformed_plan_payload_with_422(
     p1_env: tuple[TestClient, Path],
 ) -> None:
-    """P1.6: Strict Pydantic `ProposedPlanInput` rejects malformed slots (empty slots / bad FTE) with HTTP 422."""
+    """P1.6: Strict Pydantic `ProposedPlanInput` rejects malformed slots, FTE, strategy, and role_in_slot with HTTP 422."""
     client, _db_file = p1_env
     # Empty slots list -> 422
     r1 = client.post(
@@ -403,3 +483,86 @@ def test_p16_propose_endpoint_rejects_malformed_plan_payload_with_422(
         },
     )
     assert r2.status_code == 422
+
+    # Invalid strategy enum -> 422 (NOT 500 SQLite CHECK IntegrityError)
+    r3 = client.post(
+        "/api/staffing/requests/REQ-CUST-Y/propose",
+        json={
+            "plan": {
+                "strategy": "magic_ai_plan",
+                "title": "Bad Strategy",
+                "slots": [
+                    {
+                        "slot_index": 1,
+                        "person_id": "P-ALICE",
+                        "start_date": "2026-03-05",
+                        "end_date": "2026-03-27",
+                        "allocated_fte": 1.0,
+                    }
+                ],
+            }
+        },
+    )
+    assert r3.status_code == 422
+
+    # Invalid role_in_slot enum -> 422 (NOT 500 SQLite CHECK IntegrityError)
+    r4 = client.post(
+        "/api/staffing/requests/REQ-CUST-Y/propose",
+        json={
+            "plan": {
+                "strategy": "nominal",
+                "title": "Bad Slot Role",
+                "slots": [
+                    {
+                        "slot_index": 1,
+                        "person_id": "P-ALICE",
+                        "start_date": "2026-03-05",
+                        "end_date": "2026-03-27",
+                        "allocated_fte": 1.0,
+                        "role_in_slot": "wizard",
+                    }
+                ],
+            }
+        },
+    )
+    assert r4.status_code == 422
+
+
+def test_p15_idempotent_migration_adds_bypassed_by_sm_to_existing_db(tmp_path: Path) -> None:
+    """Existing SQLite DBs created before P1.5 migrate cleanly on `init_schema()` to allow `bypassed_by_sm`."""
+    import sqlite3
+
+    from backend.core.db import SCHEMA_PATH
+
+    db_file = tmp_path / "legacy_al_check.db"
+    legacy_ddl = SCHEMA_PATH.read_text(encoding="utf-8").replace(
+        "'approved', 'bypassed_by_sm', 'rejected'",
+        "'approved', 'rejected'",
+    )
+    c = sqlite3.connect(db_file)
+    c.executescript(legacy_ddl)
+    c.execute(
+        "INSERT INTO projects (id, customer_name, title, account_lead_name) VALUES ('P1', 'LegacyCo', 'Legacy', 'Demo AL')"
+    )
+    c.execute(
+        "INSERT INTO staffing_requests (id, project_id, kind, commercial_scope, status) VALUES ('R1', 'P1', 'delivery', 'customer_contract', 'ready')"
+    )
+    c.execute(
+        "INSERT INTO staffing_plans (id, request_id, strategy, title, rationale_md, al_approval_status) VALUES ('PL1', 'R1', 'nominal', 'Legacy Plan', 'ok', 'approved')"
+    )
+    c.commit()
+    c.close()
+
+    conn = connect(db_file)
+    try:
+        init_schema(conn)
+        conn.execute(
+            """
+            INSERT INTO staffing_plans (id, request_id, strategy, title, rationale_md, al_approval_status)
+            VALUES ('PL2', 'R1', 'nominal', 'Forced Plan', 'ok', 'bypassed_by_sm')
+            """
+        )
+        rows = conn.execute("SELECT id, al_approval_status FROM staffing_plans ORDER BY id").fetchall()
+        assert [(r["id"], r["al_approval_status"]) for r in rows] == [("PL1", "approved"), ("PL2", "bypassed_by_sm")]
+    finally:
+        conn.close()

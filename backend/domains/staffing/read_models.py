@@ -37,7 +37,7 @@ def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[st
             SELECT 1 FROM staffing_plans sp
             JOIN staffing_requests sr ON sr.id = sp.request_id
             WHERE sr.project_id = ?
-              AND sp.al_approval_status IN ('approved', 'sent_to_al')
+              AND sp.al_approval_status IN ('approved', 'bypassed_by_sm', 'sent_to_al')
               AND sp.strategy IN ('relay', 'senior_advisor', 'complementary_pair', 'date_shift', 'cross_region')
             LIMIT 1
             """,
@@ -93,7 +93,7 @@ def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[st
         SELECT sp.title, sp.rationale_md
         FROM staffing_plans sp
         JOIN staffing_requests sr ON sr.id = sp.request_id
-        WHERE sr.project_id = ? AND sp.al_approval_status IN ('approved', 'sent_to_al')
+        WHERE sr.project_id = ? AND sp.al_approval_status IN ('approved', 'bypassed_by_sm', 'sent_to_al')
         ORDER BY sp.created_at DESC LIMIT 1
         """,
         (project_id,),
@@ -219,7 +219,7 @@ def build_staffing_queue(
                 rd["plans"] = [
                     {**p, "rationale_md": ""}
                     for p in rd["plans"]
-                    if p.get("al_approval_status") in ("sent_to_al", "approved")
+                    if p.get("al_approval_status") in ("sent_to_al", "approved", "bypassed_by_sm")
                 ]
                 visible_plan_ids = {str(p["id"]) for p in rd["plans"]}
                 rd["allocations"] = [
