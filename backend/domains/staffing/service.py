@@ -17,6 +17,7 @@ from typing import Any
 
 from backend.core.db import ensure_skill_id, log_activity
 from backend.core.events import event_bus
+from backend.core.taxonomy import CANONICAL_SKILL_SLUGS
 from backend.domains.intake.schemas import EvaluatedIntakeResult
 from backend.domains.staffing.plan_b import generate_staffing_plans
 from backend.domains.staffing.schemas import EvaluatedChangeOfPlanResult
@@ -46,6 +47,14 @@ def persist_intake_result(
     c_end = max(contract_ends) if contract_ends else None
 
     if project_id:
+        resolved_title = evaluated.project_title
+        if not resolved_title and evaluated.customer_name and evaluated.customer_name != "Unnamed Customer":
+            cur_proj = conn.execute("SELECT customer_name, title FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if cur_proj:
+                old_cust = str(cur_proj["customer_name"] or "")
+                old_title = str(cur_proj["title"] or "")
+                if old_title.startswith("Unnamed Customer") or old_title == f"{old_cust} Staffing Engagement":
+                    resolved_title = f"{evaluated.customer_name} Staffing Engagement"
         conn.execute(
             """
             UPDATE projects
@@ -60,7 +69,7 @@ def persist_intake_result(
             """,
             (
                 evaluated.customer_name,
-                evaluated.project_title,
+                resolved_title,
                 evaluated.contract_value_usd,
                 c_start,
                 c_end,
@@ -69,15 +78,64 @@ def persist_intake_result(
                 project_id,
             ),
         )
-        # Replace editable non-confirmed requests cleanly on clarification updates
+        # Replace editable non-confirmed requests cleanly on clarification updates.
+        # Break intra-project preceded_by_request_id FKs first (e.g. scoping -> delivery)
+        # so deleting/cancelling multi-phase drafts NEVER raises sqlite3.IntegrityError!
+        conn.execute(
+            "UPDATE staffing_requests SET preceded_by_request_id = NULL WHERE project_id = ? AND status IN ('needs_info', 'ready')",
+            (project_id,),
+        )
         existing_reqs = conn.execute(
-            "SELECT id, status FROM staffing_requests WHERE project_id = ? ORDER BY created_at ASC",
+            "SELECT id, status FROM staffing_requests WHERE project_id = ? AND status != 'cancelled' ORDER BY created_at ASC",
             (project_id,),
         ).fetchall()
-        for er in existing_reqs:
+        confirmed_by_index: dict[int, str] = {}
+        for pos, er in enumerate(existing_reqs):
+            if er["status"] == "confirmed":
+                confirmed_by_index[pos] = str(er["id"])
+                continue
             if er["status"] in ("needs_info", "ready"):
-                conn.execute("DELETE FROM staffing_requests WHERE id = ?", (er["id"],))
+                has_history = bool(
+                    conn.execute("SELECT 1 FROM staffing_plans WHERE request_id = ? LIMIT 1", (er["id"],)).fetchone()
+                    or conn.execute("SELECT 1 FROM allocations WHERE request_id = ? LIMIT 1", (er["id"],)).fetchone()
+                    or conn.execute("SELECT 1 FROM briefs WHERE request_id = ? LIMIT 1", (er["id"],)).fetchone()
+                )
+                if has_history:
+                    conn.execute(
+                        "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                        (now_iso, er["id"]),
+                    )
+                else:
+                    conn.execute("DELETE FROM staffing_requests WHERE id = ?", (er["id"],))
+            elif er["status"] in ("proposed", "unfilled"):
+                conn.execute(
+                    """
+                    UPDATE staffing_plans SET al_approval_status = 'superseded'
+                    WHERE request_id = ? AND al_approval_status IN ('draft', 'sent_to_al', 'approved')
+                    """,
+                    (er["id"],),
+                )
+                conn.execute(
+                    """
+                    UPDATE allocations SET status = 'cancelled', updated_at = ?
+                    WHERE request_id = ? AND status IN ('draft', 'proposed')
+                    """,
+                    (now_iso, er["id"]),
+                )
+                conn.execute(
+                    "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                    (now_iso, er["id"]),
+                )
+                log_activity(
+                    conn,
+                    entity_type="request",
+                    entity_id=str(er["id"]),
+                    event_type="PROPOSED_SUPERSEDED_BY_INTAKE_UPDATE",
+                    actor_role="account_lead",
+                    payload={"project_id": project_id},
+                )
     else:
+        confirmed_by_index = {}
         project_id = f"PRJ-{uuid.uuid4().hex[:6].upper()}"
         conn.execute(
             """
@@ -107,11 +165,16 @@ def persist_intake_result(
         )
 
     created_ids: list[str] = []
-    for req in evaluated.requests:
-        rid = f"REQ-{uuid.uuid4().hex[:6].upper()}"
-        created_ids.append(rid)
+    for idx, _req in enumerate(evaluated.requests):
+        if idx in confirmed_by_index:
+            created_ids.append(confirmed_by_index[idx])
+        else:
+            created_ids.append(f"REQ-{uuid.uuid4().hex[:6].upper()}")
 
     for idx, req in enumerate(evaluated.requests):
+        if idx in confirmed_by_index:
+            # Preserve already-confirmed phase in-place (zero duplication on mixed projects!)
+            continue
         rid = created_ids[idx]
         prev_id = (
             created_ids[req.preceded_by_index]
@@ -120,6 +183,9 @@ def persist_intake_result(
         )
         skills_summary = ", ".join(req.primary_skill_slugs + req.emerging_skills)
         expansion = {
+            "explicit_primary_skills": req.explicit_primary_skill_slugs,
+            "expanded_from_jobs": req.expanded_from_jobs,
+            "weighted_skills": req.weighted_skills,
             "adjacent_skill_slugs": req.adjacent_skill_slugs,
             "bio_keywords": req.bio_keywords,
             "emerging_skills": req.emerging_skills,
@@ -163,20 +229,21 @@ def persist_intake_result(
         )
         for sk in req.primary_skill_slugs:
             sk_id = ensure_skill_id(conn, sk)
+            w = float(req.weighted_skills.get(sk, 1.0))
             conn.execute(
-                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type) VALUES (?, ?, 'must_have')",
-                (rid, sk_id),
+                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'must_have', ?)",
+                (rid, sk_id, w),
             )
         for sk in req.emerging_skills:
             sk_id = ensure_skill_id(conn, sk)
             conn.execute(
-                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type) VALUES (?, ?, 'must_have')",
+                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'must_have', 1.0)",
                 (rid, sk_id),
             )
         for sk in req.adjacent_skill_slugs:
             sk_id = ensure_skill_id(conn, sk)
             conn.execute(
-                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type) VALUES (?, ?, 'nice_to_have')",
+                "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'nice_to_have', 0.5)",
                 (rid, sk_id),
             )
         for lg in req.required_languages:
@@ -527,6 +594,55 @@ def confirm_plan(
     }
 
 
+def _r7_release_or_split_allocation(
+    conn: sqlite3.Connection,
+    alloc: sqlite3.Row,
+    *,
+    cutover_d: dt.date,
+    day_before: str,
+    now_iso: str,
+    completed_ids: list[str],
+    released_ids: list[str],
+) -> None:
+    """Apply R7 immutability: pre-cutover -> 'released'; mid-flight -> freeze past 'completed' + lineage 'released'."""
+    a_s, a_e = parse_date(alloc["start_date"]), parse_date(alloc["end_date"])
+    if alloc["status"] == "proposed" or a_s >= cutover_d:
+        conn.execute(
+            "UPDATE allocations SET status = 'released', updated_at = ? WHERE id = ?",
+            (now_iso, alloc["id"]),
+        )
+        released_ids.append(str(alloc["id"]))
+    elif a_e >= cutover_d:
+        conn.execute(
+            "UPDATE allocations SET end_date = ?, status = 'completed', updated_at = ? WHERE id = ?",
+            (day_before, now_iso, alloc["id"]),
+        )
+        completed_ids.append(str(alloc["id"]))
+        rel_id = f"ALLOC-{uuid.uuid4().hex[:6].upper()}"
+        conn.execute(
+            """
+            INSERT INTO allocations (
+                id, request_id, plan_id, slot_index, person_id, start_date, end_date,
+                allocated_fte, adhoc_hours, role_in_slot, status, staff_approval_status,
+                cutover_from_allocation_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'released', ?, ?)
+            """,
+            (
+                rel_id, alloc["request_id"], alloc["plan_id"], alloc["slot_index"], alloc["person_id"],
+                cutover_d.isoformat(), alloc["end_date"], alloc["allocated_fte"], alloc["adhoc_hours"],
+                alloc["role_in_slot"], alloc["staff_approval_status"], alloc["id"],
+            ),
+        )
+        released_ids.append(rel_id)
+    else:
+        # Allocation ended strictly before cutover_d -> mark completed cleanly
+        conn.execute(
+            "UPDATE allocations SET status = 'completed', updated_at = ? WHERE id = ?",
+            (now_iso, alloc["id"]),
+        )
+        completed_ids.append(str(alloc["id"]))
+
+
 def apply_cutover_change(
     conn: sqlite3.Connection,
     *,
@@ -558,12 +674,24 @@ def apply_cutover_change(
     replan_options: dict[str, Any] = {}
 
     for act in evaluated.actions:
-        if act.action_type == "cancel_project":
-            conn.execute(
-                "UPDATE projects SET commercial_stage = 'cancelled', updated_at = ? WHERE id = ?",
-                (now_iso, project_id),
-            )
-            req_rows = conn.execute("SELECT id FROM staffing_requests WHERE project_id = ?", (project_id,)).fetchall()
+        if act.action_type in ("cancel_project", "cancel_request"):
+            if act.action_type == "cancel_project":
+                conn.execute(
+                    "UPDATE projects SET commercial_stage = 'cancelled', updated_at = ? WHERE id = ?",
+                    (now_iso, project_id),
+                )
+                req_rows = conn.execute(
+                    "SELECT id FROM staffing_requests WHERE project_id = ?", (project_id,)
+                ).fetchall()
+            else:
+                req_rows = (
+                    conn.execute(
+                        "SELECT id FROM staffing_requests WHERE id = ? AND project_id = ?",
+                        (act.target_req_id, project_id),
+                    ).fetchall()
+                    if act.target_req_id
+                    else []
+                )
             for rr in req_rows:
                 rid = str(rr["id"])
                 allocs = conn.execute(
@@ -571,36 +699,15 @@ def apply_cutover_change(
                     (rid,),
                 ).fetchall()
                 for a in allocs:
-                    a_s, a_e = parse_date(a["start_date"]), parse_date(a["end_date"])
-                    if a["status"] == "proposed" or a_s >= cutover_d:
-                        conn.execute(
-                            "UPDATE allocations SET status = 'released', updated_at = ? WHERE id = ?",
-                            (now_iso, a["id"]),
-                        )
-                        released_ids.append(str(a["id"]))
-                    elif a_e >= cutover_d:
-                        # R7 IMMUTABLE SPLIT: freeze past as 'completed', log future as 'released' via lineage!
-                        conn.execute(
-                            "UPDATE allocations SET end_date = ?, status = 'completed', updated_at = ? WHERE id = ?",
-                            (day_before, now_iso, a["id"]),
-                        )
-                        completed_ids.append(str(a["id"]))
-                        rel_id = f"ALLOC-{uuid.uuid4().hex[:6].upper()}"
-                        conn.execute(
-                            """
-                            INSERT INTO allocations (
-                                id, request_id, plan_id, slot_index, person_id, start_date, end_date,
-                                allocated_fte, adhoc_hours, role_in_slot, status, staff_approval_status,
-                                cutover_from_allocation_id
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'released', ?, ?)
-                            """,
-                            (
-                                rel_id, a["request_id"], a["plan_id"], a["slot_index"], a["person_id"],
-                                cutover_d.isoformat(), a["end_date"], a["allocated_fte"], a["adhoc_hours"],
-                                a["role_in_slot"], a["staff_approval_status"], a["id"],
-                            ),
-                        )
-                        released_ids.append(rel_id)
+                    _r7_release_or_split_allocation(
+                        conn,
+                        a,
+                        cutover_d=cutover_d,
+                        day_before=day_before,
+                        now_iso=now_iso,
+                        completed_ids=completed_ids,
+                        released_ids=released_ids,
+                    )
                 conn.execute(
                     "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE id = ?",
                     (now_iso, rid),
@@ -710,6 +817,44 @@ def apply_cutover_change(
                     "UPDATE staffing_requests SET end_date = ?, updated_at = ? WHERE id = ?",
                     (act.new_end_date, now_iso, act.target_req_id),
                 )
+            if act.action_type == "shorten_end_date" and act.new_end_date:
+                # Trim active allocation tails beyond new_end_date so consultants & KPIs free up immediately!
+                new_end_d = parse_date(act.new_end_date)
+                next_day_iso = (new_end_d + dt.timedelta(days=1)).isoformat()
+                allocs_trim = conn.execute(
+                    "SELECT * FROM allocations WHERE request_id = ? AND status IN ('confirmed', 'proposed')",
+                    (act.target_req_id,),
+                ).fetchall()
+                for a in allocs_trim:
+                    a_s, a_e = parse_date(a["start_date"]), parse_date(a["end_date"])
+                    if a_e > new_end_d:
+                        if a_s > new_end_d:
+                            conn.execute(
+                                "UPDATE allocations SET status = 'released', updated_at = ? WHERE id = ?",
+                                (now_iso, a["id"]),
+                            )
+                            released_ids.append(str(a["id"]))
+                        else:
+                            conn.execute(
+                                "UPDATE allocations SET end_date = ?, updated_at = ? WHERE id = ?",
+                                (act.new_end_date, now_iso, a["id"]),
+                            )
+                            rel_id = f"ALLOC-{uuid.uuid4().hex[:6].upper()}"
+                            conn.execute(
+                                """
+                                INSERT INTO allocations (
+                                    id, request_id, plan_id, slot_index, person_id, start_date, end_date,
+                                    allocated_fte, adhoc_hours, role_in_slot, status, staff_approval_status,
+                                    cutover_from_allocation_id
+                                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'released', ?, ?)
+                                """,
+                                (
+                                    rel_id, a["request_id"], a["plan_id"], a["slot_index"], a["person_id"],
+                                    next_day_iso, a["end_date"], a["allocated_fte"], a["adhoc_hours"],
+                                    a["role_in_slot"], a["staff_approval_status"], a["id"],
+                                ),
+                            )
+                            released_ids.append(rel_id)
             # Re-scan! If pre-kickoff + Plan B (Variant 1D), runs `is_upgrade_rescan=True`!
             replan_options[act.target_req_id] = generate_staffing_plans(
                 conn, act.target_req_id, is_upgrade_rescan=evaluated.upgrade_opportunity_check
@@ -720,6 +865,254 @@ def apply_cutover_change(
                 "UPDATE projects SET contract_value_usd = ?, updated_at = ? WHERE id = ?",
                 (act.new_contract_value_usd, now_iso, project_id),
             )
+
+        elif act.action_type == "change_headcount" and act.target_req_id and act.new_headcount is not None:
+            new_hc = int(act.new_headcount)
+            conn.execute(
+                "UPDATE staffing_requests SET headcount_needed = ?, updated_at = ? WHERE id = ?",
+                (new_hc, now_iso, act.target_req_id),
+            )
+            confirmed_slots = int(
+                conn.execute(
+                    "SELECT COUNT(DISTINCT slot_index) FROM allocations WHERE request_id = ? AND status = 'confirmed'",
+                    (act.target_req_id,),
+                ).fetchone()[0]
+            )
+            if new_hc > confirmed_slots:
+                conn.execute(
+                    "UPDATE staffing_requests SET status = 'partial', updated_at = ? WHERE id = ?",
+                    (now_iso, act.target_req_id),
+                )
+                replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
+            elif new_hc < confirmed_slots:
+                # Release excess slot(s) cleanly via R7 split (target_person_name first if named, else highest slot_index)
+                excess = conn.execute(
+                    """
+                    SELECT * FROM allocations
+                    WHERE request_id = ? AND status IN ('confirmed', 'proposed') AND slot_index > ?
+                    ORDER BY slot_index DESC
+                    """,
+                    (act.target_req_id, new_hc),
+                ).fetchall()
+                for a in excess:
+                    _r7_release_or_split_allocation(
+                        conn,
+                        a,
+                        cutover_d=cutover_d,
+                        day_before=day_before,
+                        now_iso=now_iso,
+                        completed_ids=completed_ids,
+                        released_ids=released_ids,
+                    )
+
+        elif act.action_type == "change_fte" and act.target_req_id and act.new_fte is not None:
+            new_fte_val = float(act.new_fte)
+            conn.execute(
+                "UPDATE staffing_requests SET fte_per_slot = ?, updated_at = ? WHERE id = ?",
+                (new_fte_val, now_iso, act.target_req_id),
+            )
+            fte_cut = parse_date(act.cutover_date) if act.cutover_date else cutover_d
+            fte_day_before = (fte_cut - dt.timedelta(days=1)).isoformat()
+            if act.target_person_name:
+                target_allocs = conn.execute(
+                    """
+                    SELECT a.* FROM allocations a
+                    JOIN people p ON p.id = a.person_id
+                    WHERE a.request_id = ? AND LOWER(p.full_name) = LOWER(?) AND a.status IN ('confirmed', 'proposed')
+                    """,
+                    (act.target_req_id, act.target_person_name),
+                ).fetchall()
+            else:
+                target_allocs = conn.execute(
+                    "SELECT * FROM allocations WHERE request_id = ? AND status IN ('confirmed', 'proposed')",
+                    (act.target_req_id,),
+                ).fetchall()
+            for a in target_allocs:
+                a_s, a_e = parse_date(a["start_date"]), parse_date(a["end_date"])
+                if a["status"] == "proposed" or a_s >= fte_cut:
+                    conn.execute(
+                        "UPDATE allocations SET allocated_fte = ?, updated_at = ? WHERE id = ?",
+                        (new_fte_val, now_iso, a["id"]),
+                    )
+                elif a_s < fte_cut <= a_e:
+                    # R7 IMMUTABLE FTE SPLIT: freeze past at old FTE, continue future at new FTE!
+                    conn.execute(
+                        "UPDATE allocations SET end_date = ?, status = 'completed', updated_at = ? WHERE id = ?",
+                        (fte_day_before, now_iso, a["id"]),
+                    )
+                    completed_ids.append(str(a["id"]))
+                    cont_id = f"ALLOC-{uuid.uuid4().hex[:6].upper()}"
+                    conn.execute(
+                        """
+                        INSERT INTO allocations (
+                            id, request_id, plan_id, slot_index, person_id, start_date, end_date,
+                            allocated_fte, adhoc_hours, role_in_slot, status, staff_approval_status,
+                            cutover_from_allocation_id
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)
+                        """,
+                        (
+                            cont_id, a["request_id"], a["plan_id"], a["slot_index"], a["person_id"],
+                            fte_cut.isoformat(), a["end_date"], new_fte_val, a["adhoc_hours"],
+                            a["role_in_slot"], a["staff_approval_status"], a["id"],
+                        ),
+                    )
+
+        elif act.action_type == "change_skills" and act.target_req_id and act.added_skills:
+            cur_row = conn.execute(
+                "SELECT skills_summary, search_expansion_json FROM staffing_requests WHERE id = ?",
+                (act.target_req_id,),
+            ).fetchone()
+            exp = json.loads((cur_row["search_expansion_json"] if cur_row else None) or "{}")
+            explicit_prim = list(exp.get("explicit_primary_skills", []))
+            emerging_list = list(exp.get("emerging_skills", []))
+
+            for raw_sk in act.added_skills:
+                sk = raw_sk.strip().lower()
+                if not sk:
+                    continue
+                if sk in CANONICAL_SKILL_SLUGS:
+                    sk_id = ensure_skill_id(conn, sk)
+                    conn.execute(
+                        "INSERT OR IGNORE INTO request_skills (request_id, skill_id, requirement_type, weight) VALUES (?, ?, 'must_have', 1.5)",
+                        (act.target_req_id, sk_id),
+                    )
+                    if sk not in explicit_prim:
+                        explicit_prim.append(sk)
+                else:
+                    # Genuinely out-of-catalog / emerging technology -> never pollute `request_skills`
+                    # with an orphan weight=1.5 row that zero specialists hold!
+                    if sk not in emerging_list:
+                        emerging_list.append(sk)
+
+            exp["explicit_primary_skills"] = explicit_prim
+            exp["emerging_skills"] = emerging_list
+            merged_sk = ", ".join(
+                dict.fromkeys(
+                    [s.strip() for s in str((cur_row["skills_summary"] if cur_row else "") or "").split(",") if s.strip()]
+                    + [s.strip().lower() for s in act.added_skills if s.strip()]
+                )
+            )
+            conn.execute(
+                "UPDATE staffing_requests SET skills_summary = ?, search_expansion_json = ?, updated_at = ? WHERE id = ?",
+                (merged_sk, json.dumps(exp, ensure_ascii=False), now_iso, act.target_req_id),
+            )
+            replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
+
+        elif act.action_type == "convert_request_kind" and act.target_req_id and act.new_kind:
+            # Release or R7-split existing confirmed/proposed allocations before converting FTE <-> one-shot!
+            old_allocs = conn.execute(
+                "SELECT * FROM allocations WHERE request_id = ? AND status IN ('confirmed', 'proposed')",
+                (act.target_req_id,),
+            ).fetchall()
+            for a in old_allocs:
+                _r7_release_or_split_allocation(
+                    conn,
+                    a,
+                    cutover_d=cutover_d,
+                    day_before=day_before,
+                    now_iso=now_iso,
+                    completed_ids=completed_ids,
+                    released_ids=released_ids,
+                )
+            conn.execute(
+                "UPDATE staffing_plans SET al_approval_status = 'superseded' WHERE request_id = ? AND al_approval_status IN ('draft', 'sent_to_al', 'approved')",
+                (act.target_req_id,),
+            )
+            new_start = act.new_start_date or (act.new_workshop_datetime_iso[:10] if act.new_workshop_datetime_iso else None)
+            new_end = act.new_end_date or new_start
+            new_ws = act.new_workshop_datetime_iso if act.new_kind == "workshop" else None
+            new_fte_v = float(act.new_fte) if act.new_fte is not None else (0.0 if act.new_kind == "workshop" else 1.0)
+            new_hrs = float(act.new_adhoc_hours) if act.new_adhoc_hours is not None else (1.0 if act.new_kind == "workshop" else 0.0)
+            new_scope = act.new_commercial_scope or ("pre_sales" if act.new_kind in ("workshop", "scoping") else "customer_contract")
+
+            conn.execute(
+                """
+                UPDATE staffing_requests
+                SET kind = ?, commercial_scope = ?, fte_per_slot = ?, adhoc_hours = ?,
+                    start_date = COALESCE(?, start_date), end_date = COALESCE(?, end_date),
+                    workshop_datetime_utc = ?, status = 'ready', updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    act.new_kind, new_scope, new_fte_v, new_hrs,
+                    new_start, new_end, new_ws, now_iso, act.target_req_id,
+                ),
+            )
+            if act.new_work_mode:
+                conn.execute(
+                    "UPDATE staffing_requests SET work_mode = ?, updated_at = ? WHERE id = ?",
+                    (act.new_work_mode, now_iso, act.target_req_id),
+                )
+                if act.new_work_mode == "remote_ok":
+                    conn.execute(
+                        "UPDATE staffing_requests SET city = NULL, updated_at = ? WHERE id = ?",
+                        (now_iso, act.target_req_id),
+                    )
+            if act.new_city:
+                conn.execute(
+                    "UPDATE staffing_requests SET city = ?, updated_at = ? WHERE id = ?",
+                    (act.new_city, now_iso, act.target_req_id),
+                )
+            replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
+
+        elif act.action_type == "change_work_mode_or_location" and act.target_req_id:
+            if act.new_work_mode:
+                conn.execute(
+                    "UPDATE staffing_requests SET work_mode = ?, updated_at = ? WHERE id = ?",
+                    (act.new_work_mode, now_iso, act.target_req_id),
+                )
+                if act.new_work_mode == "remote_ok":
+                    conn.execute(
+                        "UPDATE staffing_requests SET city = NULL, updated_at = ? WHERE id = ?",
+                        (now_iso, act.target_req_id),
+                    )
+            if act.new_city:
+                conn.execute(
+                    "UPDATE staffing_requests SET city = ?, updated_at = ? WHERE id = ?",
+                    (act.new_city, now_iso, act.target_req_id),
+                )
+            if act.new_region:
+                conn.execute(
+                    "UPDATE staffing_requests SET region = ?, updated_at = ? WHERE id = ?",
+                    (act.new_region, now_iso, act.target_req_id),
+                )
+            replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
+
+        elif act.action_type == "reschedule_workshop" and act.target_req_id and act.new_workshop_datetime_iso:
+            new_day = act.new_workshop_datetime_iso[:10]
+            conn.execute(
+                """
+                UPDATE staffing_requests
+                SET workshop_datetime_utc = ?, start_date = ?, end_date = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (act.new_workshop_datetime_iso, new_day, new_day, now_iso, act.target_req_id),
+            )
+            conn.execute(
+                """
+                UPDATE allocations SET start_date = ?, end_date = ?, updated_at = ?
+                WHERE request_id = ? AND status IN ('confirmed', 'proposed')
+                """,
+                (new_day, new_day, now_iso, act.target_req_id),
+            )
+            replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
+
+        elif act.action_type == "toggle_exclusive_focus" and act.new_exclusive_focus is not None:
+            ex_int = 1 if act.new_exclusive_focus else 0
+            conn.execute(
+                "UPDATE projects SET exclusive_focus = ?, updated_at = ? WHERE id = ?",
+                (ex_int, now_iso, project_id),
+            )
+            if act.target_req_id:
+                conn.execute(
+                    "UPDATE staffing_requests SET exclusive_focus = ?, updated_at = ? WHERE id = ?",
+                    (ex_int, now_iso, act.target_req_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE staffing_requests SET exclusive_focus = ?, updated_at = ? WHERE project_id = ?",
+                    (ex_int, now_iso, project_id),
+                )
 
     log_activity(
         conn,

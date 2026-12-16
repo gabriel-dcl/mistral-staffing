@@ -113,7 +113,7 @@ def _find_best_relay_pair(
     min_overlap_wd: int = 2,
 ) -> tuple[CandidateMatch, dt.date, dt.date, CandidateMatch, dt.date, dt.date, int] | None:
     """Find best 2-person relay covering [req_start, req_end] with >= 2 working days handover overlap (R6)."""
-    pool = [c for c in candidates if c.person_id not in exclude_person_ids and c.free_segments]
+    pool = [c for c in candidates if c.person_id not in exclude_person_ids and c.free_segments and c.skill_score >= 40.0]
     wdays = iter_working_days(req_start, req_end)
     if len(wdays) < min_segment_wd * 2 - target_overlap_wd:
         return None
@@ -198,12 +198,36 @@ def generate_staffing_plans(
     local_candidates = match_candidates_for_request(conn, request_id, allow_cross_region=False, limit=40)
     full_local = [c for c in local_candidates if c.availability_status in ("full", "adhoc_eligible")]
     high_fit_full = [c for c in full_local if c.skill_score >= 55.0]
+    moderate_fit_full = [
+        c for c in full_local if c.skill_score >= 40.0 and (c.matched_primary_skills or c.fts_bio_matched)
+    ]
+
+    orig_full_ids: set[str] | None = None
+    orig_full_avg_fit: float = 0.0
+    if len(full_local) >= headcount:
+        baseline_orig = full_local[:headcount]
+        orig_full_ids = {c.person_id for c in baseline_orig}
+        orig_full_avg_fit = sum(c.fit_score for c in baseline_orig) / len(baseline_orig)
 
     plans: list[FeasiblePlanOption] = []
 
     # 1. NOMINAL (or Pre-Kickoff Upgrade Rescan — Variant 1A / 1D / 2A / 2B / 2C)
-    if len(high_fit_full) >= headcount or (kind in ("workshop", "scoping") and len(full_local) >= headcount):
-        chosen = (high_fit_full if len(high_fit_full) >= headcount else full_local)[:headcount]
+    is_partial_skill_nominal = (
+        len(high_fit_full) < headcount
+        and kind == "delivery"
+        and len(moderate_fit_full) >= headcount
+    )
+    if (
+        len(high_fit_full) >= headcount
+        or (kind in ("workshop", "scoping") and len(full_local) >= headcount)
+        or is_partial_skill_nominal
+    ):
+        if len(high_fit_full) >= headcount:
+            chosen = high_fit_full[:headcount]
+        elif is_partial_skill_nominal:
+            chosen = moderate_fit_full[:headcount]
+        else:
+            chosen = full_local[:headcount]
         slots = [
             PlannedAllocationSlot(
                 slot_index=idx,
@@ -224,11 +248,17 @@ def generate_staffing_plans(
         avg_fit = sum(c.fit_score for c in chosen) / len(chosen)
         names = " + ".join(c.full_name for c in chosen)
         strat = "upgrade_rescan" if is_upgrade_rescan else "nominal"
-        title = (
-            f"Upgrade Direct Pair (Zero Relay): {names}"
-            if is_upgrade_rescan
-            else f"Plan A — Direct Coverage: {names}"
-        )
+        if is_upgrade_rescan:
+            title = f"Upgrade Direct Pair (Zero Relay): {names}"
+        elif is_partial_skill_nominal:
+            title = f"Plan A — Direct Coverage (Partial Skill Match): {names}"
+        else:
+            title = f"Plan A — Direct Coverage: {names}"
+        plan_cons = [] if not any(c.warnings for c in chosen) else ["Review candidate warnings before confirming"]
+        plan_warnings = [w for c in chosen for w in c.warnings]
+        if is_partial_skill_nominal:
+            plan_cons.append("Partial primary skill overlap — verify exact technical depth during specialist check-in")
+            plan_warnings.append("Partial primary skill overlap (below 55/100 strong-fit threshold)")
         plans.append(
             FeasiblePlanOption(
                 plan_id=f"PLAN_{strat.upper()}_{request_id}",
@@ -241,8 +271,8 @@ def generate_staffing_plans(
                 meets_original_deadline=True,
                 slots=slots,
                 pros=["100% full-duration continuity", "Zero handover overhead", f"Avg match score {avg_fit:.0f}/100"],
-                cons=[] if not any(c.warnings for c in chosen) else ["Review candidate warnings before confirming"],
-                warnings=[w for c in chosen for w in c.warnings],
+                cons=plan_cons,
+                warnings=plan_warnings,
             )
         )
 
@@ -294,7 +324,7 @@ def generate_staffing_plans(
                 )
             )
             # Fill remaining slots (2..headcount) with full_local complementary profiles
-            rem_full = [c for c in full_local if c.person_id not in used_ids]
+            rem_full = [c for c in full_local if c.person_id not in used_ids and c.skill_score >= 40.0]
             slot_idx = 2
             while slot_idx <= headcount and rem_full:
                 comp = rem_full.pop(0)
@@ -434,18 +464,25 @@ def generate_staffing_plans(
             )
             shifted_full = [c for c in shifted_cands if c.availability_status == "full" and c.skill_score >= 55.0]
             if len(shifted_full) < headcount:
-                shifted_full = [c for c in shifted_cands if c.availability_status == "full"]
+                shifted_full = [c for c in shifted_cands if c.availability_status == "full" and c.skill_score >= 40.0]
             if len(shifted_full) >= headcount:
                 chosen_s = shifted_full[:headcount]
                 names_s = " + ".join(c.full_name for c in chosen_s)
                 avg_s = sum(c.fit_score for c in chosen_s) / len(chosen_s)
+                # Strict Pareto dominance check: NEVER propose shifting dates if the exact same
+                # people (or an equal/stronger team) are ALREADY 100% available on the original dates!
+                if orig_full_ids is not None and (
+                    {c.person_id for c in chosen_s} == orig_full_ids or avg_s < orig_full_avg_fit + 5.0
+                ):
+                    continue
+                unit_label = "specialist" if headcount == 1 else "team"
                 plans.append(
                     FeasiblePlanOption(
                         plan_id=f"PLAN_B3_SHIFT_{shift_weeks}W_{request_id}",
                         strategy="date_shift",
                         title=f"Plan B3 (Shift +{shift_weeks}w: {shifted_start.isoformat()} → {shifted_end.isoformat()}) — {names_s}",
                         rationale_md=(
-                            f"Shifting kickoff by +{shift_weeks} weeks unlocks a continuous, zero-relay pair ({names_s}) "
+                            f"Shifting kickoff by +{shift_weeks} weeks unlocks a continuous, zero-relay {unit_label} ({names_s}) "
                             f"at avg fit {avg_s:.0f}/100 with zero handover overhead."
                         ),
                         proposed_start_date=shifted_start.isoformat(),
@@ -473,12 +510,12 @@ def generate_staffing_plans(
                 )
                 break
 
-        # 5. PLAN B4 — Cross-Region (>= 3h TZ overlap, strictly when work_mode == 'remote_ok')
-        if work_mode == "remote_ok":
+        # 5. PLAN B4 — Cross-Region (>= 3h TZ overlap, strictly when work_mode == 'remote_ok' and not already GLOBAL)
+        if work_mode == "remote_ok" and str(req["region"] or "") != "GLOBAL":
             xr_cands = match_candidates_for_request(
                 conn, request_id, allow_cross_region=True, min_tz_overlap_hours=3.0, limit=25
             )
-            xr_full = [c for c in xr_cands if c.availability_status == "full"]
+            xr_full = [c for c in xr_cands if c.availability_status == "full" and c.skill_score >= 40.0]
             if len(xr_full) >= headcount:
                 # Pick best cross-region lead(s) + local complementary
                 non_local = [c for c in xr_full if c.region != str(req["region"])]

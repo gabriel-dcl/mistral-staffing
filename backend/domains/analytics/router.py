@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -52,11 +53,12 @@ def leadership_qa(payload: LeadershipQAPayload) -> dict[str, Any]:
 
 @router.get("/api/analytics/dashboard")
 def leadership_dashboard(
-    month: str = Query(default="2026-03"),
+    month: str | None = Query(default=None),
     region: str | None = Query(default=None),
 ) -> dict[str, Any]:
+    target_month = month or dt.date.today().strftime("%Y-%m")
     with db_session() as conn:
-        return get_leadership_dashboard_snapshot(conn, month=month, region=region or None)
+        return get_leadership_dashboard_snapshot(conn, month=target_month, region=region or None)
 
 
 @router.post("/api/analytics/alerts/{alert_id}/directive")
@@ -85,11 +87,11 @@ def action_leadership_alert(alert_id: str, payload: AlertDirectivePayload) -> di
 
 @router.post("/api/demo/reset")
 def reset_demo_database(scenario: str = Query(default="golden_1b")) -> dict[str, Any]:
-    """Reset SQLite database to a clean 420-profile demo scenario (`golden_1b`, `golden_1a`, `golden_2b`) in <100ms."""
+    """Reset SQLite database to a clean 420-profile demo scenario anchored on today's real date."""
     if scenario not in ("golden_1b", "golden_1a", "golden_2b"):
         raise HTTPException(status_code=400, detail="scenario must be golden_1b, golden_1a, or golden_2b")
     with db_session() as conn:
-        stats = seed_database(conn, scenario=scenario, include_showcase_queue=True)
+        stats = seed_database(conn, scenario=scenario, include_showcase_queue=True, anchor_date=dt.date.today())
     event_bus.publish("demo_reset", {"scenario": scenario, "stats": stats})
     return {"scenario": scenario, "stats": stats}
 

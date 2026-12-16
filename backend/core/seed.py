@@ -14,14 +14,17 @@ Seeds:
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import json
+import math
 import random
+import re
 import sqlite3
 from typing import Any
 
 from backend.core.db import connect, init_schema
-from backend.core.taxonomy import CANONICAL_LANGUAGES, CANONICAL_SKILLS
+from backend.core.taxonomy import CANONICAL_JOBS, CANONICAL_LANGUAGES, CANONICAL_SKILLS
 
 DEFAULT_REFERENCE_DATE = dt.date(2026, 2, 16)
 
@@ -104,14 +107,14 @@ _ARCHETYPES: list[dict[str, Any]] = [
         "bio": "Designs sovereign, air-gapped on-premise AI deployments with strict enterprise guardrails, red-teaming, and regulatory compliance.",
     },
     {
-        "title": "Data & Streaming ML Engineer",
-        "skills": ["data_pipelines", "spark_distributed_data", "streaming_kafka", "feature_engineering", "sql_analytics", "python"],
-        "bio": "Architects high-throughput Kafka streaming, Spark distributed ETL, real-time feature stores, and fraud anomaly pipelines.",
+        "title": "Forward Deployed Engineer (FDE) — Data & Analytics",
+        "skills": ["data_pipelines", "sql_analytics", "spark_distributed_data", "feature_engineering", "python", "backend_api", "presales_architecture"],
+        "bio": "Forward Deployed Engineer (FDE) embedded with enterprise clients to build SQL analytics, Spark distributed ETL, Kafka streaming, and real-time feature pipelines.",
     },
     {
-        "title": "Full-Stack AI Solutions Architect",
-        "skills": ["presales_architecture", "executive_workshops", "rag", "agentic_workflows", "backend_api", "frontend_react"],
-        "bio": "Leads C-level executive AI workshops, pre-sales technical scoping, MCP integrations, and rapid full-stack AI prototypes.",
+        "title": "Forward Deployed Engineer (FDE) & AI Solutions Architect",
+        "skills": ["presales_architecture", "executive_workshops", "rag", "agentic_workflows", "backend_api", "frontend_react", "python"],
+        "bio": "Forward Deployed Engineer (FDE) and Solutions Architect (SA) leading C-level AI workshops, presales technical scoping, MCP integrations, and rapid client-site AI deployments.",
     },
 ]
 
@@ -156,6 +159,19 @@ def _seed_taxonomies(conn: sqlite3.Connection) -> None:
     conn.executemany(
         "INSERT OR IGNORE INTO skills (id, slug, display_name, category, is_canonical) VALUES (?, ?, ?, ?, 1)",
         [(f"sk_{s.slug}", s.slug, s.display_name, s.category) for s in CANONICAL_SKILLS],
+    )
+    conn.executemany(
+        "INSERT OR IGNORE INTO jobs (id, slug, display_name, aliases) VALUES (?, ?, ?, ?)",
+        [(f"job_{j.slug}", j.slug, j.display_name, j.aliases) for j in CANONICAL_JOBS],
+    )
+    job_skill_rows = [
+        (f"job_{j.slug}", f"sk_{sk_slug}", weight)
+        for j in CANONICAL_JOBS
+        for sk_slug, weight in j.skills
+    ]
+    conn.executemany(
+        "INSERT OR IGNORE INTO job_skills (job_id, skill_id, weight) VALUES (?, ?, ?)",
+        job_skill_rows,
     )
     conn.executemany(
         "INSERT OR IGNORE INTO languages (code, display_name) VALUES (?, ?)",
@@ -449,7 +465,15 @@ def _seed_415_workforce(conn: sqlite3.Connection, scenario: str) -> None:
                 base_email = f"{fn.lower()}.{ln.lower()}.{seq}@mistral-staffing.ai"
             used_emails.add(base_email)
 
-            city, tz, langs = cities[i % len(cities)]
+            # Break city x archetype modular lockstep (gcd(8,8)=8 in EMEA, gcd(6,8)=2 in NA)
+            # so every EMEA/NA hub (Paris, London, Berlin, NYC...) gets all 8 Mistral archetypes evenly,
+            # while preserving APAC Tokyo Time Series booking counts (308 / 286.41 FTE) bit-for-bit!
+            city_idx = (
+                (i + (i // len(_ARCHETYPES))) % len(cities)
+                if region in ("EMEA", "NA") and math.gcd(len(cities), len(_ARCHETYPES)) > 1
+                else i % len(cities)
+            )
+            city, tz, langs = cities[city_idx]
             sen = rng.choices(seniorities, weights=seniority_weights, k=1)[0]
             arch = _ARCHETYPES[i % len(_ARCHETYPES)]
             domain_skill = _DOMAINS[(i + seq) % len(_DOMAINS)]
@@ -618,19 +642,66 @@ def _seed_showcase_queue(conn: sqlite3.Connection) -> None:
     )
 
 
+_ISO_DATE_PREFIX_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(.*)$")
+
+
+def _shift_iso_str_by_months(raw: str | None, month_shift: int) -> str | None:
+    if not raw or month_shift == 0:
+        return raw
+    m = _ISO_DATE_PREFIX_RE.match(raw)
+    if not m:
+        return raw
+    y, mo, d, suffix = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+    total_m = y * 12 + (mo - 1) + month_shift
+    ny, nmo = divmod(total_m, 12)
+    nmo += 1
+    last_day = calendar.monthrange(ny, nmo)[1]
+    nd = min(d, last_day)
+    return f"{ny:04d}-{nmo:02d}-{nd:02d}{suffix}"
+
+
+def _rebase_seeded_dates(conn: sqlite3.Connection, anchor_date: dt.date) -> None:
+    """Shift all seeded baseline dates from the Feb 2026 fixture onto `anchor_date`'s real calendar month."""
+    month_shift = (anchor_date.year - 2026) * 12 + (anchor_date.month - 2)
+    if month_shift == 0:
+        return
+    table_cols: list[tuple[str, tuple[str, ...]]] = [
+        ("projects", ("contract_start_date", "contract_end_date")),
+        (
+            "staffing_requests",
+            ("start_date", "end_date", "workshop_datetime_utc", "created_at", "ready_at", "first_proposed_at", "confirmed_at", "unfilled_since"),
+        ),
+        ("allocations", ("start_date", "end_date")),
+        ("time_off", ("start_date", "end_date")),
+    ]
+    for table, cols in table_cols:
+        col_sql = ", ".join(cols)
+        rows = conn.execute(f"SELECT id, {col_sql} FROM {table}").fetchall()
+        set_sql = ", ".join(f"{c} = ?" for c in cols)
+        for r in rows:
+            shifted = tuple(_shift_iso_str_by_months(r[c], month_shift) for c in cols)
+            conn.execute(f"UPDATE {table} SET {set_sql} WHERE id = ?", (*shifted, r["id"]))
+
+
 def seed_database(
     conn: sqlite3.Connection,
     *,
     scenario: str = "golden_1b",
     include_showcase_queue: bool = True,
+    anchor_date: dt.date | None = None,
 ) -> dict[str, int]:
-    """Reset schema and populate the full 420-profile database deterministically."""
+    """Reset schema and populate the full 420-profile database deterministically.
+
+    Pass `anchor_date=dt.date.today()` in the live app so all 420 specialists' utilization,
+    PTO, and showcase requests align with today's real calendar; leave `None` for the
+    deterministic Feb-May 2026 Golden Trace fixture used by unit/eval tests.
+    """
     # Drop & recreate tables cleanly for deterministic reset
     tables = [
         "activity_log", "thread_messages", "conversation_threads", "leadership_alerts", "briefs",
         "allocations", "staffing_plans", "request_languages", "request_skills", "staffing_requests",
         "projects", "time_off", "person_languages", "person_skills", "people_fts", "people",
-        "languages", "skills",
+        "job_skills", "jobs", "languages", "skills",
     ]
     conn.execute("PRAGMA foreign_keys = OFF;")
     for t in tables:
@@ -643,6 +714,8 @@ def seed_database(
     _seed_415_workforce(conn, scenario=scenario)
     if include_showcase_queue:
         _seed_showcase_queue(conn)
+    if anchor_date is not None:
+        _rebase_seeded_dates(conn, anchor_date)
     conn.commit()
 
     people_count = int(conn.execute("SELECT COUNT(*) FROM people").fetchone()[0])
@@ -657,13 +730,18 @@ def seed_database(
     }
 
 
-def ensure_db_seeded(db_path: str | None = None, *, scenario: str = "golden_1b") -> dict[str, int]:
+def ensure_db_seeded(
+    db_path: str | None = None,
+    *,
+    scenario: str = "golden_1b",
+    anchor_date: dt.date | None = None,
+) -> dict[str, int]:
     conn = connect(db_path)
     try:
         init_schema(conn)
         cnt = int(conn.execute("SELECT COUNT(*) FROM people").fetchone()[0])
         if cnt == 0:
-            return seed_database(conn, scenario=scenario)
+            return seed_database(conn, scenario=scenario, anchor_date=anchor_date or dt.date.today())
         return {
             "people": cnt,
             "skills": int(conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0]),

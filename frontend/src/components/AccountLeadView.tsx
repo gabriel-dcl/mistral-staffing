@@ -7,26 +7,34 @@ interface Props {
   onRefresh: () => void;
 }
 
+function todayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
 const QUICK_PROMPTS = [
   {
     label: "1B: Customer X (initial)",
-    text: "Can we staff two people for Customer X from March 1 to April 30 to work on time series analysis? Can we get part-time help to scope the work before delivery starts?",
+    text: "Can we staff two people for Customer X starting next month for 2 months to work on time series analysis? Can we get part-time help to scope the work next week before delivery starts?",
   },
   {
     label: "1B: Clarify EMEA + $360k",
-    text: "It's in EMEA remote OK, scoping Feb 19 to Feb 27, deal is $360k.",
+    text: "It's in EMEA remote OK, deal is $360k.",
   },
   {
     label: "Q&A (FR, 0 mutation)",
     text: "Attends, rappelle-moi les dates et le budget actuels sur ce dossier ?",
   },
   {
-    label: "1D: Shift to Mar 16 (Upgrade)",
-    text: "Customer X pushed delivery kickoff to March 16 through May 15.",
+    label: "1D: Push kickoff +2w (Upgrade)",
+    text: "Customer X pushed delivery kickoff back by 2 weeks (same 2-month duration).",
   },
   {
     label: "2A: Prospect Z 1h Workshop",
-    text: "Need a Time Series specialist for a 1-hour pre-sales workshop for Prospect Z on March 5 at 2pm CET.",
+    text: "Need a Time Series specialist for a 1-hour pre-sales workshop for Prospect Z next Thursday at 2pm CET in EMEA.",
   },
 ];
 
@@ -86,7 +94,7 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
         body: JSON.stringify({
           message: text,
           sender_name: "Gabriel (Account Lead)",
-          reference_date: "2026-02-16",
+          reference_date: todayIso(),
         }),
       });
       setInput("");
@@ -152,7 +160,7 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
-              Account Lead Thread Simulator <span className="text-xs font-normal text-slate-500">(T1 Small 4 · T1b/T2 Large 4 r=low)</span>
+              Account Lead Thread Simulator <span className="text-xs font-normal text-slate-500">(T1/T1b/T2: Large 4 r=low · Responder: Small 4)</span>
             </h2>
             <p className="text-xs text-slate-500">
               Create requests, clarify, ask read-only Q&amp;A, or request a Change of Plan in natural language.
@@ -218,6 +226,46 @@ export default function AccountLeadView({ projects, onRefresh }: Props) {
                     }`}
                   >
                     {m.content}
+                    {isBot && Array.isArray((m.structured_payload as Record<string, unknown>)?.requests) &&
+                      ((m.structured_payload as Record<string, unknown>).requests as Record<string, unknown>[]).length > 0 && (
+                        <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-slate-200/80 pt-2">
+                          {((m.structured_payload as Record<string, unknown>).requests as Record<string, unknown>[]).map(
+                            (rq, i) => (
+                              <span
+                                key={i}
+                                className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200"
+                              >
+                                <span className="uppercase text-orange-700">{String(rq.kind)}</span>
+                                {rq.kind === "workshop" && Number(rq.adhoc_hours || 0) > 0 ? (
+                                  <span>
+                                    · {String(rq.headcount_needed)}x · {String(rq.adhoc_hours)}h ad-hoc
+                                    {Number(rq.fte_per_slot || 0) > 0
+                                      ? ` (${Math.round(Number(rq.fte_per_slot) * 100)}%)`
+                                      : ""}
+                                  </span>
+                                ) : (
+                                  <span>· {String(rq.headcount_needed)}x @ {Math.round(Number(rq.fte_per_slot || 0) * 100)}%</span>
+                                )}
+                                {Boolean(rq.start_date) && (
+                                  <span>· {String(rq.start_date)}→{String(rq.end_date || "?")}</span>
+                                )}
+                                {Boolean(rq.region) && <span>· {String(rq.region)}</span>}
+                                {Boolean(rq.work_mode) && <span>{String(rq.work_mode)}</span>}
+                                {Boolean(rq.city) && <span>({String(rq.city)})</span>}
+                                <span
+                                  className={`ml-0.5 rounded px-1 text-[10px] font-semibold ${
+                                    rq.status === "ready"
+                                      ? "bg-emerald-100 text-emerald-800"
+                                      : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {String(rq.status)}
+                                </span>
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
                   </div>
                 </div>
               );

@@ -20,19 +20,28 @@ interface Props {
   refreshTick: number;
 }
 
+function offsetTodayIso(days = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
   const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string>("P-ALICE");
   const [inbox, setInbox] = useState<InboxData | null>(null);
-  const [unavailDate, setUnavailDate] = useState("2026-03-30");
+  const [unavailDate, setUnavailDate] = useState(() => offsetTodayIso(7));
   const [unavailProjectId, setUnavailProjectId] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    apiJson<{ people: PersonSummary[] }>("/api/talent/people?limit=15")
+    const q = new URLSearchParams({ limit: "15" });
+    if (search.trim()) q.set("search", search.trim());
+    apiJson<{ people: PersonSummary[] }>(`/api/talent/people?${q.toString()}`)
       .then((d) => setPeople(d.people))
       .catch(() => {});
-  }, [refreshTick]);
+  }, [refreshTick, search]);
 
   const loadInbox = () => {
     apiJson<InboxData>(`/api/talent/people/${selectedId}/inbox`)
@@ -71,7 +80,7 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
         body: JSON.stringify({
           project_id: unavailProjectId,
           effective_date: unavailDate,
-          reference_date: "2026-03-20",
+          reference_date: offsetTodayIso(0),
         }),
       }
     );
@@ -84,25 +93,43 @@ export default function SpecialistInboxView({ onRefresh, refreshTick }: Props) {
 
   return (
     <div className="space-y-5">
-      {/* Persona switcher (Golden 5 pinned first) */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-        <span className="mr-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          View Inbox As:
-        </span>
-        {people.slice(0, 8).map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => setSelectedId(p.id)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-              selectedId === p.id
-                ? "bg-orange-600 text-white"
-                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-            }`}
-          >
-            {p.full_name} <span className="opacity-75">({p.city})</span>
-          </button>
-        ))}
+      {/* Persona switcher (pending PROPOSED options pinned first + live 420-profile search!) */}
+      <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            View Inbox As (pending options pinned first):
+          </span>
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search any of the 420 specialists (name, role, city)..."
+            className="w-64 rounded-lg border border-slate-300 px-2.5 py-1 text-xs focus:border-orange-500 focus:outline-none"
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {people.slice(0, 10).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => setSelectedId(p.id)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                selectedId === p.id
+                  ? "bg-orange-600 text-white"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              }`}
+            >
+              <span>
+                {p.full_name} <span className="opacity-75">({p.city})</span>
+              </span>
+              {(p.pending_options_count ?? 0) > 0 && (
+                <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-900">
+                  {p.pending_options_count} option
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
 
       {statusMsg && (

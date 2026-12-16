@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from backend.adapters.channel import create_thread, get_thread_messages, post_thread_message
 from backend.core.db import db_session
 from backend.domains.intake.agent import IntakeAgent
+from backend.domains.intake.responder import compose_natural_thread_reply
 from backend.domains.intake.schemas import EvaluatedIntakeResult, ThreadMessage
 from backend.domains.staffing.change_agent import ChangeOfPlanAgent
 from backend.domains.staffing.service import apply_cutover_change, persist_intake_result
@@ -55,7 +56,8 @@ def _build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dic
     if proj is None:
         return None
     req_rows = conn.execute(
-        "SELECT * FROM staffing_requests WHERE project_id = ? ORDER BY created_at ASC", (project_id,)
+        "SELECT * FROM staffing_requests WHERE project_id = ? AND status != 'cancelled' ORDER BY created_at ASC",
+        (project_id,),
     ).fetchall()
     reqs_list: list[dict[str, Any]] = []
     for r in req_rows:
@@ -88,15 +90,22 @@ def _build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dic
                 "required_languages": [
                     {"language_code": lg["language_code"], "min_level": lg["min_level"]} for lg in lg_rows
                 ],
-                "primary_skill_slugs": [s["slug"] for s in sk_rows if s["requirement_type"] == "must_have"],
+                "matched_job_slugs": exp.get("expanded_from_jobs", []),
+                "primary_skill_slugs": (
+                    exp.get("explicit_primary_skills")
+                    if "explicit_primary_skills" in exp
+                    else [s["slug"] for s in sk_rows if s["requirement_type"] == "must_have"]
+                ),
                 "adjacent_skill_slugs": exp.get("adjacent_skill_slugs", []),
                 "emerging_skills": exp.get("emerging_skills", []),
                 "bio_keywords": exp.get("bio_keywords", []),
             }
         )
+    raw_cust = proj["customer_name"]
+    clean_cust = None if raw_cust in (None, "", "Unnamed Customer") else str(raw_cust)
     return {
-        "customer_name": proj["customer_name"],
-        "project_title": proj["title"],
+        "customer_name": clean_cust,
+        "project_title": None if (proj["title"] or "").startswith("Unnamed Customer") else proj["title"],
         "contract_value_usd": proj["contract_value_usd"],
         "exclusive_focus": bool(proj["exclusive_focus"]),
         "requests": reqs_list,
@@ -104,15 +113,30 @@ def _build_prior_state_from_db(conn: sqlite3.Connection, project_id: str) -> dic
 
 
 def _project_has_confirmed_staffing(conn: sqlite3.Connection, project_id: str) -> bool:
-    row = conn.execute(
+    """Route to T2 when a delivery has confirmed allocations OR no incomplete draft remains.
+
+    Prevents a confirmed pre-sales scoping/workshop from trapping an incomplete draft delivery
+    inside T2 before intake completes!
+    """
+    rows = conn.execute(
         """
-        SELECT COUNT(*) AS cnt FROM allocations a
-        JOIN staffing_requests sr ON sr.id = a.request_id
-        WHERE sr.project_id = ? AND a.status = 'confirmed'
+        SELECT sr.id, sr.kind, sr.status,
+               SUM(CASE WHEN a.status = 'confirmed' THEN 1 ELSE 0 END) AS conf_cnt
+        FROM staffing_requests sr
+        LEFT JOIN allocations a ON a.request_id = sr.id
+        WHERE sr.project_id = ? AND sr.status != 'cancelled'
+        GROUP BY sr.id
         """,
         (project_id,),
-    ).fetchone()
-    return bool(row and int(row["cnt"]) > 0)
+    ).fetchall()
+    if not rows:
+        return False
+    has_confirmed_delivery = any(r["kind"] == "delivery" and int(r["conf_cnt"] or 0) > 0 for r in rows)
+    if has_confirmed_delivery:
+        return True
+    has_incomplete_draft = any(r["status"] == "needs_info" for r in rows)
+    has_any_confirmed = any(int(r["conf_cnt"] or 0) > 0 for r in rows)
+    return has_any_confirmed and not has_incomplete_draft
 
 
 @router.post("/parse", response_model=IntakeParseResponse)
@@ -223,21 +247,49 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
 
             ev = trace.evaluated
             applied = None
+            responder_ms = 0.0
             if ev.overall_status == "ready_for_replan":
                 applied = apply_cutover_change(conn, project_id=project_id, evaluated=ev, reference_date=ref)
-                parts = [
-                    f"Change of plan applied (`{ev.timing_regime}`, cutover `{ev.cutover_date}`)."
+                fallback_parts = [
+                    f"Change of plan applied ({ev.timing_regime}, cutover {ev.cutover_date})."
                 ]
                 if ev.upgrade_opportunity_check:
-                    parts.append("Pre-kickoff upgrade scan triggered — check the Staffing Manager cockpit for direct-pair upgrade options!")
+                    fallback_parts.append("Pre-kickoff upgrade scan triggered in Staffing Manager cockpit.")
                 if ev.requires_handover_brief:
-                    parts.append("Mid-flight replacement ready — past work frozen as completed; check Cockpit to assign replacement & generate handover brief.")
-                if ev.warnings:
-                    parts.append("Warnings: " + "; ".join(ev.warnings))
-                reply_text = " ".join(parts)
+                    fallback_parts.append("Mid-flight replacement ready in cockpit (past work frozen).")
+                fallback_text = " ".join(fallback_parts)
+                reply_text, responder_ms = compose_natural_thread_reply(
+                    latest_user_message=payload.message,
+                    recent_thread_messages=recent_for_llm,
+                    verified_state={
+                        "mode": "change_of_plan_applied",
+                        "customer_name": ev.customer_name,
+                        "timing_regime": ev.timing_regime,
+                        "cutover_date": ev.cutover_date,
+                        "actions": [a.model_dump(exclude_none=True) for a in ev.actions],
+                        "upgrade_opportunity_check": ev.upgrade_opportunity_check,
+                        "requires_handover_brief": ev.requires_handover_brief,
+                        "warnings": ev.warnings,
+                    },
+                    fallback_text=fallback_text,
+                )
+            elif ev.clarification_question:
+                reply_text, responder_ms = compose_natural_thread_reply(
+                    latest_user_message=payload.message,
+                    recent_thread_messages=recent_for_llm,
+                    verified_state={
+                        "mode": "change_of_plan_needs_info",
+                        "customer_name": ev.customer_name,
+                        "missing_blocking_fields": ev.missing_blocking_fields,
+                        "policy_or_contradiction_flags": ev.policy_or_contradiction_flags,
+                        "fallback_question": ev.clarification_question,
+                    },
+                    fallback_text=ev.clarification_question,
+                )
             else:
-                reply_text = ev.clarification_question or ev.assistant_reply or "No change applied to the active plan."
+                reply_text = ev.assistant_reply or "No change applied to the active plan."
 
+            total_ms = round(trace.latency_ms + responder_ms, 1)
             bot_msg = post_thread_message(
                 conn,
                 thread_id=thread_id,
@@ -247,7 +299,7 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
                 structured_payload={
                     "agent": "t2_change_of_plan",
                     "model": trace.model,
-                    "latency_ms": round(trace.latency_ms, 1),
+                    "latency_ms": total_ms,
                     "intent": ev.intent,
                     "overall_status": ev.overall_status,
                     "cutover_date": ev.cutover_date,
@@ -261,7 +313,7 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
                 "evaluated": ev.model_dump(),
                 "applied": applied,
                 "model": trace.model,
-                "latency_ms": round(trace.latency_ms, 1),
+                "latency_ms": total_ms,
             }
 
         # Route 2: Initial Intake (T1 Small 4) or Follow-up Clarification / Offer Q&A (T1b Large 4 r=low)
@@ -282,7 +334,57 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
 
         ev = trace.evaluated
         persisted = None
-        if ev.overall_status != "no_action" and ev.requests:
+        if ev.overall_status == "cancelled" and project_id:
+            now_iso = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+            conn.execute(
+                "UPDATE projects SET commercial_stage = 'cancelled', updated_at = ? WHERE id = ?",
+                (now_iso, project_id),
+            )
+            conn.execute(
+                "UPDATE staffing_requests SET status = 'cancelled', updated_at = ? WHERE project_id = ? AND status != 'cancelled'",
+                (now_iso, project_id),
+            )
+            conn.execute(
+                """
+                UPDATE staffing_plans SET al_approval_status = 'superseded'
+                WHERE request_id IN (SELECT id FROM staffing_requests WHERE project_id = ?)
+                  AND al_approval_status IN ('draft', 'sent_to_al', 'approved')
+                """,
+                (project_id,),
+            )
+            conn.execute(
+                """
+                UPDATE allocations SET status = 'cancelled', updated_at = ?
+                WHERE request_id IN (SELECT id FROM staffing_requests WHERE project_id = ?)
+                  AND status IN ('draft', 'proposed')
+                """,
+                (now_iso, project_id),
+            )
+            from backend.core.db import log_activity
+            from backend.core.events import event_bus
+
+            log_activity(
+                conn,
+                entity_type="project",
+                entity_id=project_id,
+                event_type="PROJECT_CANCELLED_IN_INTAKE",
+                actor_role="account_lead",
+                payload={"customer_name": ev.customer_name},
+            )
+            event_bus.publish("project_cancelled", {"project_id": project_id})
+            persisted = {"project_id": project_id, "request_ids": [], "status": "cancelled"}
+        elif "no_op_confirmation" in ev.policy_or_contradiction_flags and project_id:
+            # Pure acknowledgement ("ok", "naon on peut y aller") with 0 mutations:
+            # preserve existing request IDs and any PROPOSED plan/hold untouched!
+            existing_ids = [
+                str(r["id"])
+                for r in conn.execute(
+                    "SELECT id FROM staffing_requests WHERE project_id = ? AND status != 'cancelled' ORDER BY created_at ASC",
+                    (project_id,),
+                ).fetchall()
+            ]
+            persisted = {"project_id": project_id, "request_ids": existing_ids, "status": "unchanged"}
+        elif ev.overall_status != "no_action" and ev.requests:
             persisted = persist_intake_result(
                 conn,
                 ev,
@@ -292,25 +394,73 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
             )
             project_id = persisted["project_id"]
 
+        responder_ms = 0.0
         if ev.overall_status == "no_action":
             reply_text = ev.assistant_reply or "I left your current request unchanged."
-        elif ev.clarification_question:
-            reply_text = ev.clarification_question
+        elif "no_op_confirmation" in ev.policy_or_contradiction_flags and project_id:
+            reply_text, responder_ms = compose_natural_thread_reply(
+                latest_user_message=payload.message,
+                recent_thread_messages=recent_for_llm,
+                verified_state={
+                    "mode": "confirmation_ack",
+                    "customer_name": ev.customer_name,
+                    "overall_status": ev.overall_status,
+                },
+                fallback_text="All set — leaving your staffing request as-is in the Staffing Manager cockpit!",
+            )
+        elif ev.overall_status == "cancelled":
+            reply_text, responder_ms = compose_natural_thread_reply(
+                latest_user_message=payload.message,
+                recent_thread_messages=recent_for_llm,
+                verified_state={
+                    "mode": "project_cancelled",
+                    "customer_name": ev.customer_name,
+                    "overall_status": "cancelled",
+                },
+                fallback_text=f"Cancelled the staffing request for {ev.customer_name or 'this project'} and removed it from the queue.",
+            )
         else:
-            summaries = []
-            for idx, r in enumerate(ev.requests, start=1):
-                dates = r.workshop_datetime_iso or f"{r.start_date} → {r.end_date}"
-                loc = f"{r.region} {r.work_mode}" + (f" ({r.city})" if r.city else "")
-                summaries.append(
-                    f"#{idx} {r.kind.upper()} ({r.headcount_needed}x @ {int(r.fte_per_slot * 100)}% FTE, {dates}, {loc}, skills: {', '.join(r.primary_skill_slugs + r.emerging_skills)})"
-                )
-            budget = f" · ${int(ev.contract_value_usd):,}" if ev.contract_value_usd else ""
-            reply_text = (
-                f"**{ev.customer_name or 'Request'}**{budget} is **READY** for matching in the Staffing Manager cockpit:\n- "
-                + "\n- ".join(summaries)
+            fallback_text = ev.clarification_question or f"{ev.customer_name or 'Request'} is ready for matching."
+            is_all_internal = bool(ev.requests) and all(r.commercial_scope == "internal" for r in ev.requests)
+            customer_missing = (not ev.customer_name or ev.customer_name == "Unnamed Customer") and not is_all_internal
+            reply_text, responder_ms = compose_natural_thread_reply(
+                latest_user_message=payload.message,
+                recent_thread_messages=recent_for_llm,
+                verified_state={
+                    "mode": "intake_update",
+                    "customer_name": None if customer_missing else ev.customer_name,
+                    "customer_name_missing": customer_missing,
+                    "project_title": ev.project_title,
+                    "contract_value_usd": ev.contract_value_usd,
+                    "overall_status": ev.overall_status,
+                    "policy_or_contradiction_flags": ev.policy_or_contradiction_flags,
+                    "requests": [
+                        {
+                            "kind": r.kind,
+                            "status": r.status,
+                            "headcount_needed": r.headcount_needed,
+                            "fte_per_slot": r.fte_per_slot,
+                            "adhoc_hours": r.adhoc_hours,
+                            "start_date": r.start_date,
+                            "end_date": r.end_date,
+                            "workshop_datetime_iso": r.workshop_datetime_iso,
+                            "region": r.region,
+                            "work_mode": r.work_mode,
+                            "city": r.city,
+                            "skills": r.primary_skill_slugs + r.emerging_skills,
+                            "weighted_skills": r.weighted_skills,
+                            "expanded_from_jobs": r.expanded_from_jobs,
+                            "missing_blocking_fields": r.missing_blocking_fields,
+                            "assumed_defaults": r.assumed_defaults,
+                        }
+                        for r in ev.requests
+                    ],
+                },
+                fallback_text=fallback_text,
             )
 
         route_label = "t1b_intake_patch" if prior_state else "t1_intake"
+        total_ms = round(trace.latency_ms + responder_ms, 1)
         bot_msg = post_thread_message(
             conn,
             thread_id=thread_id,
@@ -320,7 +470,7 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
             structured_payload={
                 "agent": route_label,
                 "model": trace.model,
-                "latency_ms": round(trace.latency_ms, 1),
+                "latency_ms": total_ms,
                 "intent": ev.intent,
                 "overall_status": ev.overall_status,
                 "project_id": project_id,
@@ -335,5 +485,5 @@ def send_thread_message(thread_id: str, payload: ThreadMessageInput) -> dict[str
             "evaluated": ev.model_dump(),
             "persisted": persisted,
             "model": trace.model,
-            "latency_ms": round(trace.latency_ms, 1),
+            "latency_ms": total_ms,
         }

@@ -1,7 +1,7 @@
 # Schéma de Données — Mistral Staffing Tool
 
 > **Principe directeur :** Chaque table et chaque champ est directement dérivé des **9 variantes golden traces (`1A–1F`, `2A–2C`)** de [fake-cases.md](./fake-cases.md) et des **9 règles métier (`R1–R9`)**.
-> **Règle d'hygiène relationnelle :** **17 tables 3NF distinctes**, dont **2 référentiels partagés (`skills` et `languages`)** dans lesquels puisent à la fois `people` et `staffing_requests` via leurs tables de liaison N:M. JSON réservé **exclusivement** aux payloads semi-structurés d'audit ou d'UI (`activity_log`, `thread_messages`, `assumed_defaults`, `missing_blocking_fields`).
+> **Règle d'hygiène relationnelle :** **19 tables 3NF distinctes**, dont **3 référentiels partagés (`skills`, `jobs` + `job_skills` pondérés, et `languages`)** dans lesquels puisent l'intake, `people` et `staffing_requests` via leurs tables de liaison N:M. `jobs` agit exclusivement comme couche de traduction métier (un job = un vecteur pondéré de skills canoniques) afin que tout le matching parle **100% en skills pondérés** (`request_skills.weight`) sans enfermer les profils hybrides dans un titre RH rigide. JSON réservé **exclusivement** aux payloads semi-structurés d'audit ou d'UI (`activity_log`, `thread_messages`, `assumed_defaults`, `missing_blocking_fields`).
 > **Moteur :** SQLite embarqué + **`FTS5`** pour exécution 1-commande sans Docker en évaluation, 100% ANSI SQL prêt pour migration directe vers **PostgreSQL** (et `pgvector` uniquement au-delà de 5 000+ CVs non structurés).
 
 ---
@@ -27,20 +27,36 @@
 
 ---
 
-## 2. DDL SQL (17 tables distinctes en 5 clusters)
+## 2. DDL SQL (19 tables distinctes en 5 clusters)
 
-### Cluster 1 · Référentiels Partagés (Taxonomie Skills & Langues)
+### Cluster 1 · Référentiels Partagés (Taxonomie Skills, Jobs Pondérés & Langues)
 
 ```sql
 CREATE TABLE skills (
     id              TEXT PRIMARY KEY,
-    slug            TEXT NOT NULL UNIQUE,                       -- ex: 'time_series', 'rag', 'mlops', 'vllm'
+    slug            TEXT NOT NULL UNIQUE,                       -- ex: 'time_series', 'rag', 'mlops', 'vllm_serving'
     display_name    TEXT NOT NULL,                              -- ex: 'Time Series Analysis'
-    category        TEXT NOT NULL,                              -- ex: 'Applied AI', 'MLOps', 'Data Engineering', 'Domain'
-    is_canonical    INTEGER NOT NULL DEFAULT 1,                 -- 1 = catalogue seedé (~60 skills), 0 = skill émergent auto-upserté
+    category        TEXT NOT NULL,                              -- ex: 'Applied AI', 'MLOps', 'Data & Software', 'Domain'
+    is_canonical    INTEGER NOT NULL DEFAULT 1,                 -- 1 = catalogue seedé (56 skills purs), 0 = skill émergent auto-upserté
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_skills_category ON skills(category, is_canonical);
+
+CREATE TABLE jobs (
+    id              TEXT PRIMARY KEY,
+    slug            TEXT NOT NULL UNIQUE,                       -- ex: 'fde', 'solutions_architect', 'mlops_engineer'
+    display_name    TEXT NOT NULL,                              -- ex: 'Forward Deployed Engineer (FDE)'
+    aliases         TEXT NOT NULL DEFAULT '',                   -- synonymes & acronymes FTS5 ('fde forward deployed ...')
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE job_skills (
+    job_id          TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    skill_id        TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    weight          REAL NOT NULL DEFAULT 1.0 CHECK (weight > 0),
+    PRIMARY KEY (job_id, skill_id)
+);
+CREATE INDEX idx_job_skills_skill ON job_skills(skill_id, weight);
 
 CREATE TABLE languages (
     code            TEXT PRIMARY KEY,                           -- ISO-639-1: 'en', 'fr', 'de', 'es', 'it', 'ja', 'zh'

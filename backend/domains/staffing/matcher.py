@@ -13,6 +13,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.domains.intake.rules import normalize_city_name
 from backend.domains.talent.capacity import (
     REGION_DEFAULT_TZ,
     FreeSegment,
@@ -97,15 +98,60 @@ class CandidateMatch:
         }
 
 
+_GENERIC_BIO_STOPWORDS = frozenset(
+    {
+        "design",
+        "designs",
+        "designer",
+        "user",
+        "experience",
+        "interface",
+        "product",
+        "engineering",
+        "engineer",
+        "system",
+        "systems",
+        "platform",
+        "project",
+        "service",
+        "services",
+        "architecture",
+        "architect",
+        "audit",
+        "team",
+        "solution",
+        "solutions",
+        "development",
+        "developer",
+        "application",
+        "applications",
+        "enterprise",
+        "cloud",
+        "scale",
+    }
+)
+_SHORT_TECH_ACRONYMS = frozenset({"ux", "ui", "qa", "ml", "cv", "rl", "go", "bi", "ar", "vr", "3d"})
+
+
 def _fts_bio_hits(conn: sqlite3.Connection, keywords: list[str]) -> set[str]:
-    tokens: list[str] = []
+    clauses: list[str] = []
     for kw in keywords:
-        for tok in re.findall(r"[a-zA-Z0-9]+", str(kw).lower()):
-            if len(tok) >= 3:
-                tokens.append(f'"{tok}"*')
-    if not tokens:
+        words = re.findall(r"[a-zA-Z0-9]+", str(kw).lower())
+        if not words:
+            continue
+        if len(words) >= 2:
+            # Keep multi-word phrases intact (e.g. "user experience", "product design") so
+            # generic words like "design" never false-match unrelated bios!
+            clauses.append('"' + " ".join(words) + '"')
+        else:
+            tok = words[0]
+            if tok in _SHORT_TECH_ACRONYMS:
+                clauses.append(f'"{tok}"')
+            elif len(tok) >= 3 and tok not in _GENERIC_BIO_STOPWORDS:
+                clauses.append(f'"{tok}"*')
+    if not clauses:
         return set()
-    query = " OR ".join(dict.fromkeys(tokens))
+    query = " OR ".join(dict.fromkeys(clauses))
     try:
         rows = conn.execute(
             "SELECT person_id FROM people_fts WHERE people_fts MATCH ?",
@@ -143,7 +189,7 @@ def match_candidates_for_request(
     kind = str(req["kind"])
     work_mode = str(req["work_mode"] or "remote_ok")
     req_region = str(req["region"] or "EMEA")
-    req_city = str(req["city"]).strip() if req["city"] else None
+    req_city = normalize_city_name(str(req["city"])) if req["city"] else None
     min_seniority = str(req["min_seniority"]) if req["min_seniority"] else None
     fte_needed = float(req["fte_per_slot"] or 0.0)
     adhoc_hours = float(req["adhoc_hours"] or 0.0)
@@ -159,25 +205,39 @@ def match_candidates_for_request(
     start_d = parse_date(raw_start)
     end_d = parse_date(raw_end)
 
-    # Skills & expansion
+    # Skills & weighted expansion (100% pure skills — jobs already expanded into weighted skills at intake!)
     req_skill_rows = conn.execute(
         """
-        SELECT s.slug, rs.requirement_type
+        SELECT s.slug, rs.requirement_type, COALESCE(rs.weight, 1.0) AS weight
         FROM request_skills rs
         JOIN skills s ON s.id = rs.skill_id
         WHERE rs.request_id = ?
         """,
         (request_id,),
     ).fetchall()
-    primary_slugs = [str(r["slug"]) for r in req_skill_rows if r["requirement_type"] == "must_have"]
-    nice_slugs = [str(r["slug"]) for r in req_skill_rows if r["requirement_type"] == "nice_to_have"]
     expansion = json.loads(req["search_expansion_json"] or "{}")
+    emerging_skills = [str(s) for s in expansion.get("emerging_skills", []) if str(s).strip()]
+    emerging_set = set(emerging_skills)
+    primary_weights: dict[str, float] = {
+        str(r["slug"]): float(r["weight"])
+        for r in req_skill_rows
+        if r["requirement_type"] == "must_have" and str(r["slug"]) not in emerging_set
+    }
+    primary_slugs = list(primary_weights.keys())
+    nice_slugs = [str(r["slug"]) for r in req_skill_rows if r["requirement_type"] == "nice_to_have"]
     adjacent_slugs = list(
         dict.fromkeys(nice_slugs + [str(s) for s in expansion.get("adjacent_skill_slugs", [])])
     )
-    bio_keywords = [str(k) for k in expansion.get("bio_keywords", [])] + [
-        s.replace("_", " ") for s in primary_slugs
-    ]
+    bio_keywords = (
+        [str(k) for k in expansion.get("bio_keywords", [])]
+        + [s.replace("_", " ") for s in primary_slugs]
+        + [s.replace("_", " ") for s in emerging_skills]
+    )
+    # For pure emerging-skill asks (e.g. UX/UI for EDF), strip the customer name from bio keywords
+    # so mentioning "EDF" in an energy engineer's bio never falsely counts as a UX/UI match!
+    if not primary_slugs and emerging_skills:
+        cust_tokens = {tok.strip().lower() for tok in str(req["customer_name"] or "").split() if len(tok.strip()) >= 2}
+        bio_keywords = [k for k in bio_keywords if k.strip().lower() not in cust_tokens]
 
     # Required languages
     req_langs = conn.execute(
@@ -216,6 +276,7 @@ def match_candidates_for_request(
         )
 
     fts_hits = _fts_bio_hits(conn, bio_keywords)
+    is_global_region = req_region == "GLOBAL"
     target_tz = REGION_DEFAULT_TZ.get(req_region, 1.0)
     is_remote_workshop = kind == "workshop" and work_mode == "remote_ok"
 
@@ -226,12 +287,15 @@ def match_candidates_for_request(
         p_city = str(p["city"])
         p_tz = float(p["timezone_offset_utc"])
         p_sen = str(p["seniority"])
-        tz_ov = timezone_overlap_hours(p_tz, target_tz)
+        tz_ov = 8.0 if is_global_region else timezone_overlap_hours(p_tz, target_tz)
 
-        # Hard Filter 1: City for hard_onsite (Variant 1C, 1F-Pénurie, 2C)
+        # Hard Filter 1: City for hard_onsite (Variant 1C, 1F-Pénurie, 2C), or Region unless GLOBAL
         if work_mode == "hard_onsite" and req_city:
             if p_city.lower() != req_city.lower():
                 continue
+        elif is_global_region:
+            # Explicit worldwide / region-agnostic remote request: open across all 4 regions!
+            pass
         elif not allow_cross_region:
             if p_region != req_region:
                 continue
@@ -261,19 +325,40 @@ def match_candidates_for_request(
         matched_adj = {s: p_skills[s] for s in adjacent_slugs if s in p_skills and s not in matched_primary}
         bio_hit = pid in fts_hits
 
-        # Must have at least 1 relevant skill OR bio match when skills are requested
-        if primary_slugs and not matched_primary and not matched_adj and not bio_hit:
-            continue
+        # Must have at least 1 relevant skill OR bio match whenever skills/emerging requirements exist.
+        # Critically, when the ONLY core requirement is an out-of-catalog / emerging skill (primary_slugs=[]),
+        # require an actual bio_hit — matching an adjacent industry (e.g. energy_utilities) or neighbor
+        # (e.g. frontend_react) alone must NEVER fabricate a fake UX/UI or Quantum candidate!
+        if not primary_slugs and emerging_skills:
+            if not bio_hit:
+                continue
+        else:
+            has_skill_requirement = bool(primary_slugs or emerging_skills or adjacent_slugs or bio_keywords)
+            if has_skill_requirement and not matched_primary and not matched_adj and not bio_hit:
+                continue
 
-        primary_ratio = (
-            sum(matched_primary.values()) / (len(primary_slugs) * 5.0) if primary_slugs else 0.7
-        )
+        if primary_weights:
+            # Weighted dot-product over pure skills: explicit specialty skills (weight 1.5) naturally
+            # lead while ALL job-expanded skills (weight 0.48-1.0) contribute smoothly without dilution!
+            total_w = sum(primary_weights.values())
+            primary_ratio = (
+                sum(primary_weights[s] * prof for s, prof in matched_primary.items()) / (total_w * 5.0)
+                if total_w > 0.0
+                else 0.0
+            )
+        elif emerging_skills:
+            # Emerging / non-taxonomy skill (e.g. UX/UI, GRPO): require real bio match instead of a fake 0.7 baseline
+            primary_ratio = 0.85 if bio_hit else 0.0
+        else:
+            primary_ratio = 0.7
         adj_ratio = (
             min(1.0, sum(matched_adj.values()) / max(1.0, len(adjacent_slugs) * 4.0))
             if adjacent_slugs
             else 0.0
         )
-        skill_score = min(100.0, round(primary_ratio * 65.0 + adj_ratio * 22.0 + (13.0 if bio_hit else 0.0), 1))
+        primary_pts = 65.0 if adjacent_slugs else 77.0
+        adj_pts = 22.0 if adjacent_slugs else 0.0
+        skill_score = min(100.0, round(primary_ratio * primary_pts + adj_ratio * adj_pts + (13.0 if bio_hit else 0.0), 1))
 
         # Exact R2/R4/R5 Availability check
         av = compute_person_window_availability(
@@ -342,6 +427,12 @@ def match_candidates_for_request(
         fit = skill_score
         if has_continuity:
             fit += 10.0
+        if work_mode == "hybrid" and req_city:
+            if p_city.lower() == req_city.lower():
+                fit += 5.0
+                explanation.append(f"Local city hub match ({p_city})")
+            else:
+                warnings.append(f"Based in {p_city} — travel/commute required for hybrid {req_city}")
         if p_region == req_region:
             fit += 4.0
         elif tz_ov >= 3.0:

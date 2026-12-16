@@ -16,7 +16,11 @@ import datetime as dt
 import re
 from typing import Any
 
-from backend.core.taxonomy import CANONICAL_LANGUAGES, CANONICAL_SKILL_SLUGS
+from backend.core.taxonomy import (
+    CANONICAL_JOBS_BY_SLUG,
+    CANONICAL_LANGUAGES,
+    CANONICAL_SKILL_SLUGS,
+)
 from backend.domains.intake.schemas import (
     CommercialScope,
     EvaluatedIntakeResult,
@@ -29,6 +33,7 @@ from backend.domains.intake.schemas import (
 
 _CITY_TO_REGION: dict[str, str] = {
     "paris": "EMEA",
+    "lyon": "EMEA",
     "london": "EMEA",
     "londres": "EMEA",
     "milan": "EMEA",
@@ -64,6 +69,47 @@ _CITY_TO_REGION: dict[str, str] = {
     "buenos aires": "LATAM",
     "santiago": "LATAM",
 }
+
+_CITY_ALIASES: dict[str, str] = {
+    "münchen": "Munich",
+    "munchen": "Munich",
+    "londres": "London",
+    "singapour": "Singapore",
+    "milano": "Milan",
+    "séoul": "Seoul",
+    "sao paulo": "São Paulo",
+    "são paulo": "São Paulo",
+    "genève": "Geneva",
+    "geneve": "Geneva",
+    "zürich": "Zurich",
+    "bruxelles": "Brussels",
+    "francfort": "Frankfurt",
+    "köln": "Cologne",
+    "koln": "Cologne",
+    "warszawa": "Warsaw",
+    "varsovie": "Warsaw",
+    "nyc": "New York",
+    "new york city": "New York",
+    "sf": "San Francisco",
+    "bay area": "San Francisco",
+    "cdmx": "Mexico City",
+    "mexico": "Mexico City",
+    "tokio": "Tokyo",
+    "tóquio": "Tokyo",
+    "pékin": "Beijing",
+    "pekin": "Beijing",
+    "bâle": "Basel",
+    "bale": "Basel",
+}
+
+
+def normalize_city_name(raw_city: str | None) -> str | None:
+    """Canonicalize localized/abbreviated city spellings (e.g. München -> Munich, Londres -> London)."""
+    if not raw_city or not raw_city.strip():
+        return None
+    cleaned = raw_city.strip()
+    return _CITY_ALIASES.get(cleaned.lower(), cleaned)
+
 
 _FIELD_LABELS: dict[str, str] = {
     "start_date": "start date",
@@ -185,6 +231,8 @@ def _merge_prior_request(
     if switched_to_remote:
         merged_data["city"] = None
 
+    if not merged_data.get("matched_job_slugs") and prior.get("matched_job_slugs"):
+        merged_data["matched_job_slugs"] = list(prior["matched_job_slugs"])
     if not merged_data.get("primary_skill_slugs") and prior.get("primary_skill_slugs"):
         merged_data["primary_skill_slugs"] = list(prior["primary_skill_slugs"])
     if not merged_data.get("adjacent_skill_slugs") and prior.get("adjacent_skill_slugs"):
@@ -318,15 +366,32 @@ def apply_correction_patch(
 
     reqs: list[dict[str, Any]] = [copy.deepcopy(r) for r in prior_state.get("requests", [])]
 
-    # Track whether an explicit city was set on a given request index in this same batch
-    # (so emitting `city="Berlin"` BEFORE `region="EMEA"` or vice versa works identically!)
+    # Track explicit city, FTE, & scope targets in this same batch so operations are 100% order-independent
     explicit_city_targets: set[int] = set()
+    explicit_fte_targets: set[int] = set()
+    explicit_scope_targets: set[int] = set()
+    explicit_jobs_targets: set[int] = set()
     for op in patch.operations:
         if op.field == "city" and op.value is not None and op.value.strip():
             if op.target_index is None:
                 explicit_city_targets.update(range(len(reqs)))
             elif 0 <= op.target_index < len(reqs):
                 explicit_city_targets.add(op.target_index)
+        elif op.field == "fte_per_slot" and op.value is not None and op.value.strip():
+            if op.target_index is None:
+                explicit_fte_targets.update(range(len(reqs)))
+            elif 0 <= op.target_index < len(reqs):
+                explicit_fte_targets.add(op.target_index)
+        elif op.field == "commercial_scope" and op.value is not None and op.value.strip():
+            if op.target_index is None:
+                explicit_scope_targets.update(range(len(reqs)))
+            elif 0 <= op.target_index < len(reqs):
+                explicit_scope_targets.add(op.target_index)
+        elif op.field == "replace_jobs":
+            if op.target_index is None:
+                explicit_jobs_targets.update(range(len(reqs)))
+            elif 0 <= op.target_index < len(reqs):
+                explicit_jobs_targets.add(op.target_index)
 
     # 1. Apply atomic operations using ORIGINAL 0-based indices (before any deletions!)
     for op in patch.operations:
@@ -369,7 +434,18 @@ def apply_correction_patch(
         for t_idx in targets:
             r = reqs[t_idx]
             f = op.field
-            if f == "commercial_scope" and raw_val in ("customer_contract", "pre_sales", "internal"):
+            if f == "kind" and raw_val in ("workshop", "scoping", "delivery"):
+                old_kind = r.get("kind")
+                r["kind"] = raw_val
+                if raw_val != old_kind:
+                    if raw_val in ("workshop", "scoping"):
+                        if t_idx not in explicit_scope_targets and r.get("commercial_scope") == "customer_contract":
+                            r["commercial_scope"] = "pre_sales"
+                        if t_idx not in explicit_fte_targets and r.get("fte_per_slot") == 1.0:
+                            r["fte_per_slot"] = None
+                    elif raw_val == "delivery" and t_idx not in explicit_fte_targets and r.get("fte_per_slot") == 0.0:
+                        r["fte_per_slot"] = None
+            elif f == "commercial_scope" and raw_val in ("customer_contract", "pre_sales", "internal"):
                 r["commercial_scope"] = raw_val
             elif f == "headcount_needed":
                 hc = _parse_int_str(raw_val)
@@ -385,14 +461,20 @@ def apply_correction_patch(
                     r["adhoc_hours"] = hrs
             elif f in ("start_date", "end_date", "workshop_datetime_iso"):
                 r[f] = raw_val
-            elif f == "region" and raw_val in ("EMEA", "NA", "APAC", "LATAM"):
-                if r.get("region") is not None and raw_val != r.get("region") and t_idx not in explicit_city_targets:
+            elif f == "region" and raw_val in ("EMEA", "NA", "APAC", "LATAM", "GLOBAL"):
+                if raw_val == "GLOBAL" or (
+                    r.get("region") is not None and raw_val != r.get("region") and t_idx not in explicit_city_targets
+                ):
                     r["city"] = None
                 r["region"] = raw_val
             elif f == "work_mode" and raw_val in ("remote_ok", "hybrid", "hard_onsite"):
                 r["work_mode"] = raw_val
                 if raw_val == "remote_ok":
                     r["city"] = None
+                    if r.get("kind") == "workshop" and r.get("fte_per_slot") == 0.5:
+                        r["fte_per_slot"] = 0.0
+                elif raw_val == "hard_onsite" and r.get("kind") == "workshop" and r.get("fte_per_slot") in (None, 0, 0.0):
+                    r["fte_per_slot"] = 0.5
             elif f == "city":
                 r["city"] = raw_val
             elif f == "min_seniority":
@@ -403,7 +485,11 @@ def apply_correction_patch(
             elif f == "clear_languages":
                 r["required_languages"] = []
             elif f == "remove_language" and raw_val:
-                drop_codes = {c.strip().lower()[:2] for c in _parse_csv_slugs(raw_val)}
+                _lang_alias = {"german": "de", "deutsch": "de", "french": "fr", "français": "fr", "japanese": "ja", "japonais": "ja", "spanish": "es", "espagnol": "es", "italian": "it", "portuguese": "pt", "chinese": "zh", "korean": "ko", "dutch": "nl", "english": "en"}
+                drop_codes = {
+                    _lang_alias.get(c.strip().lower().split(":")[0], c.strip().lower()[:2])
+                    for c in _parse_csv_slugs(raw_val)
+                }
                 r["required_languages"] = [
                     lang
                     for lang in (r.get("required_languages") or [])
@@ -425,8 +511,20 @@ def apply_correction_patch(
                 r["primary_skill_slugs"] = _dedupe_preserve(
                     list(r.get("primary_skill_slugs") or []) + _parse_csv_slugs(raw_val)
                 )
+            elif f == "remove_primary_skill" and raw_val:
+                drop_sk = {_normalize_slug(s) for s in _parse_csv_slugs(raw_val)}
+                r["primary_skill_slugs"] = [
+                    s for s in (r.get("primary_skill_slugs") or []) if _normalize_slug(s) not in drop_sk
+                ]
             elif f == "replace_primary_skills" and raw_val:
                 r["primary_skill_slugs"] = _dedupe_preserve(_parse_csv_slugs(raw_val))
+                r["emerging_skills"] = []
+                if t_idx not in explicit_jobs_targets:
+                    r["matched_job_slugs"] = []
+            elif f == "replace_jobs":
+                r["matched_job_slugs"] = _dedupe_preserve(_parse_csv_slugs(raw_val)) if raw_val else []
+                if raw_val:
+                    r["emerging_skills"] = []
             elif f == "add_emerging_skill" and raw_val:
                 r["emerging_skills"] = _dedupe_preserve(
                     list(r.get("emerging_skills") or []) + _parse_csv_slugs(raw_val)
@@ -442,6 +540,7 @@ def apply_correction_patch(
 
     # 2. Remove explicitly dropped request indices
     remove_set = {i for i in patch.remove_request_indices if 0 <= i < len(reqs)}
+    had_prior_reqs = len(reqs) > 0
     if remove_set:
         reqs = [r for idx, r in enumerate(reqs) if idx not in remove_set]
         for r in reqs:
@@ -455,6 +554,12 @@ def apply_correction_patch(
         extracted_reqs.append(LLMExtractedRequest.model_validate(clean))
     extracted_reqs.extend(patch.add_requests)
 
+    flags_out = list(patch.policy_flags)
+    if had_prior_reqs and remove_set and not extracted_reqs:
+        flags_out.append("all_requests_cancelled")
+    elif had_prior_reqs and not patch.operations and not remove_set and not patch.add_requests:
+        flags_out.append("no_op_confirmation")
+
     final_intent = "clarification_reply" if patch.intent == "staffing_request" else patch.intent
     return LLMIntakeExtraction(
         intent=final_intent,
@@ -463,7 +568,7 @@ def apply_correction_patch(
         contract_value_usd=contract_value_usd,
         exclusive_focus=project_exclusive,
         requests=extracted_reqs,
-        policy_flags=list(patch.policy_flags),
+        policy_flags=flags_out,
         assistant_reply=patch.assistant_reply,
     )
 
@@ -599,6 +704,9 @@ def evaluate_intake(
                 fte = 0.0
             else:
                 fte = float(raw_fte)
+                if req.work_mode == "hard_onsite" and fte == 0.0:
+                    fte = 0.5
+                    assumed_defaults["fte_per_slot"] = 0.5
         else:
             if raw_fte is None:
                 fte = 0.25 if req.kind == "scoping" else 1.0
@@ -609,6 +717,9 @@ def evaluate_intake(
                 fte = 1.0
             else:
                 fte = float(raw_fte)
+                if req.work_mode == "hard_onsite" and fte == 0.0:
+                    fte = 0.5
+                    assumed_defaults["fte_per_slot"] = 0.5
 
         # --- Dates & contradiction check ---
         start_str = req.start_date
@@ -623,6 +734,21 @@ def evaluate_intake(
                 if parsed_ws:
                     start_str = parsed_ws.isoformat()
                     end_str = parsed_ws.isoformat()
+            elif start_str:
+                start_dt = _parse_iso_date(start_str)
+                end_dt = _parse_iso_date(end_str) if end_str else start_dt
+                if start_dt is None:
+                    start_str = None
+                    end_str = None
+                    missing.append("workshop_datetime_iso")
+                elif end_dt is not None and end_dt < start_dt:
+                    flags.append("contradictory_dates")
+                    start_str = None
+                    end_str = None
+                    missing.append("workshop_datetime_iso")
+                else:
+                    start_str = start_dt.isoformat()
+                    end_str = (end_dt or start_dt).isoformat()
         else:
             start_dt = _parse_iso_date(start_str)
             end_dt = _parse_iso_date(end_str)
@@ -639,9 +765,9 @@ def evaluate_intake(
                 missing.extend(["start_date", "end_date"])
 
         # --- Location, region inference & work_mode (R3) ---
-        city = req.city.strip() if req.city and req.city.strip() else None
+        city = normalize_city_name(req.city)
         region = req.region
-        if region is None and city:
+        if (region is None or region == "GLOBAL") and city:
             inferred = _infer_region_from_city(city)
             if inferred:
                 region = inferred  # type: ignore[assignment]
@@ -667,18 +793,59 @@ def evaluate_intake(
         if work_mode in ("hard_onsite", "hybrid") and not city:
             missing.append("city")
 
-        # --- Canonical skill slug sanitization (never crash FK, record hallucinations) ---
-        valid_primary: list[str] = []
+        # --- Canonical skill slug sanitization + deterministic Job -> Weighted Skills expansion ---
+        valid_explicit_primary: list[str] = []
         valid_adjacent: list[str] = []
         emerging: list[str] = [_normalize_slug(s) for s in req.emerging_skills if s.strip()]
 
         for slug in req.primary_skill_slugs:
             norm = _normalize_slug(slug)
             if norm in CANONICAL_SKILL_SLUGS:
-                valid_primary.append(norm)
+                valid_explicit_primary.append(norm)
+            elif norm in CANONICAL_JOBS_BY_SLUG:
+                # Defensive: if model put a job slug into primary_skill_slugs, treat it cleanly as a matched job
+                pass
             elif norm:
                 all_hallucinated_slugs.append(norm)
                 emerging.append(norm)
+
+        valid_job_slugs: list[str] = []
+        for raw_js in list(req.matched_job_slugs) + [
+            _normalize_slug(s) for s in req.primary_skill_slugs if _normalize_slug(s) in CANONICAL_JOBS_BY_SLUG
+        ]:
+            norm_j = _normalize_slug(raw_js)
+            if norm_j in CANONICAL_JOBS_BY_SLUG:
+                valid_job_slugs.append(norm_j)
+        valid_job_slugs = _dedupe_preserve(valid_job_slugs)
+
+        valid_explicit_primary = _dedupe_preserve(valid_explicit_primary)
+
+        # Build unified weighted skills vector (100% pure skills downstream!):
+        # - Explicit skills + Job(s): explicit skills get 1.5, ALL job skills enter at job_weight * 0.6 (zero truncation!)
+        # - Job(s) ONLY: ALL job skills enter at their full native job_weight
+        # - Explicit skills ONLY: explicit skills get weight 1.0 (100% identical to prior behavior)
+        weighted_skills: dict[str, float] = {}
+        has_explicit = bool(valid_explicit_primary)
+        has_jobs = bool(valid_job_slugs)
+        if has_explicit and has_jobs:
+            for sk in valid_explicit_primary:
+                weighted_skills[sk] = 1.5
+            for j_slug in valid_job_slugs:
+                for sk, jw in CANONICAL_JOBS_BY_SLUG[j_slug].skills:
+                    scaled = round(jw * 0.6, 2)
+                    weighted_skills[sk] = max(weighted_skills.get(sk, 0.0), scaled)
+        elif has_jobs:
+            for j_slug in valid_job_slugs:
+                for sk, jw in CANONICAL_JOBS_BY_SLUG[j_slug].skills:
+                    weighted_skills[sk] = max(weighted_skills.get(sk, 0.0), round(jw, 2))
+        else:
+            for sk in valid_explicit_primary:
+                weighted_skills[sk] = 1.0
+
+        # Order primary_skill_slugs by descending weight (stable sort preserves insertion order on ties)
+        valid_primary = [
+            sk for sk, _ in sorted(weighted_skills.items(), key=lambda kv: -kv[1])
+        ]
 
         for slug in req.adjacent_skill_slugs:
             norm = _normalize_slug(slug)
@@ -688,7 +855,6 @@ def evaluate_intake(
             elif norm:
                 all_hallucinated_slugs.append(norm)
 
-        valid_primary = _dedupe_preserve(valid_primary)
         valid_adjacent = _dedupe_preserve(valid_adjacent)
         emerging = _dedupe_preserve(emerging)
 
@@ -736,6 +902,9 @@ def evaluate_intake(
                 ),
                 preceded_by_index=req.preceded_by_index,
                 primary_skill_slugs=valid_primary,
+                explicit_primary_skill_slugs=valid_explicit_primary,
+                weighted_skills=weighted_skills,
+                expanded_from_jobs=valid_job_slugs,
                 emerging_skills=emerging,
                 adjacent_skill_slugs=valid_adjacent,
                 bio_keywords=_dedupe_preserve([k.strip().lower() for k in req.bio_keywords if k.strip()])[:8],
@@ -767,7 +936,7 @@ def evaluate_intake(
             # Fill missing preceded_by_index deterministically from workshop/scoping -> delivery
             scoping_indices = [i for i, r in enumerate(evaluated_reqs) if r.kind == "scoping"]
             ws_indices = [i for i, r in enumerate(evaluated_reqs) if r.kind == "workshop"]
-            for i, r in enumerate(evaluated_reqs):
+            for r in evaluated_reqs:
                 if r.kind == "scoping" and r.preceded_by_index is None and ws_indices:
                     r.preceded_by_index = ws_indices[0]
                 elif r.kind == "delivery" and r.preceded_by_index is None:
@@ -776,13 +945,60 @@ def evaluate_intake(
                     elif ws_indices:
                         r.preceded_by_index = ws_indices[-1]
 
+            # Deterministic R1 composite inheritance: on an initial single-message scoping -> delivery,
+            # when scoping omitted region/work_mode/city/skills that its linked delivery specified,
+            # propagate them cleanly (dates are NEVER inherited so missing scoping dates still trigger R3!).
+            if prior_state is None:
+                for deliv in evaluated_reqs:
+                    if deliv.kind != "delivery" or deliv.preceded_by_index is None:
+                        continue
+                    sc_idx = deliv.preceded_by_index
+                    if not (0 <= sc_idx < len(evaluated_reqs)):
+                        continue
+                    sc = evaluated_reqs[sc_idx]
+                    if sc.kind != "scoping":
+                        continue
+                    changed = False
+                    if sc.region is None and deliv.region is not None:
+                        sc.region = deliv.region
+                        changed = True
+                    if sc.work_mode is None and deliv.work_mode is not None:
+                        sc.work_mode = deliv.work_mode
+                        if deliv.work_mode in ("hard_onsite", "hybrid") and sc.city is None and deliv.city:
+                            sc.city = deliv.city
+                        changed = True
+                    elif sc.work_mode in ("hard_onsite", "hybrid") and sc.city is None and deliv.city:
+                        sc.city = deliv.city
+                        changed = True
+                    if not sc.primary_skill_slugs and not sc.emerging_skills and deliv.primary_skill_slugs:
+                        sc.primary_skill_slugs = list(deliv.primary_skill_slugs)
+                        sc.explicit_primary_skill_slugs = list(deliv.explicit_primary_skill_slugs)
+                        sc.weighted_skills = dict(deliv.weighted_skills)
+                        sc.expanded_from_jobs = list(deliv.expanded_from_jobs)
+                        changed = True
+                    if not sc.required_languages and deliv.required_languages:
+                        sc.required_languages = list(deliv.required_languages)
+                    if changed:
+                        new_missing = [
+                            m
+                            for m in sc.missing_blocking_fields
+                            if not (
+                                (m == "region" and sc.region is not None)
+                                or (m == "work_mode" and sc.work_mode is not None)
+                                or (m == "city" and (sc.city is not None or sc.work_mode == "remote_ok"))
+                                or (m == "skills" and (sc.primary_skill_slugs or sc.emerging_skills))
+                            )
+                        ]
+                        sc.missing_blocking_fields = new_missing
+                        sc.status = "ready" if not new_missing else "needs_info"
+
     flags = _dedupe_preserve(flags)
     all_hallucinated_slugs = _dedupe_preserve(all_hallucinated_slugs)
 
     ready_count = sum(1 for r in evaluated_reqs if r.status == "ready")
     needs_count = sum(1 for r in evaluated_reqs if r.status == "needs_info")
     if not evaluated_reqs:
-        overall_status = "no_action"
+        overall_status = "cancelled" if "all_requests_cancelled" in flags else "no_action"
     elif needs_count == 0:
         overall_status = "ready"
     elif ready_count > 0:

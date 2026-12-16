@@ -351,12 +351,27 @@ def test_patch_question_about_request_strips_stray_mutations() -> None:
     assert res.assistant_reply is not None and "360,000" in res.assistant_reply
 
 
-def test_choice_a_default_routing_initial_vs_followup() -> None:
+def test_patch_cancel_all_requests_returns_cancelled_status() -> None:
+    prior = {
+        "customer_name": "EDF",
+        "requests": [{"kind": "delivery", "region": "EMEA", "work_mode": "hard_onsite", "city": "Paris", "primary_skill_slugs": ["rag"]}],
+    }
+    patch = LLMCorrectionPatch(
+        intent="clarification_reply",
+        remove_request_indices=[0],
+    )
+    res = evaluate_intake(apply_correction_patch(prior, patch))
+    assert res.overall_status == "cancelled"
+    assert res.requests == []
+    assert "all_requests_cancelled" in res.policy_or_contradiction_flags
+
+
+def test_default_routing_unified_large_4_low_with_eval_overrides() -> None:
     agent = IntakeAgent(api_key="test_dummy_key_only_for_routing")
 
-    # Turn 1 (no prior_state) -> Small 4 + v2_patch (runs v2 extraction)
+    # Turn 1 (no prior_state) -> Large 4 (reasoning=low) + v2_patch (runs v2 FTS5 extraction)
     m1, v1, r1 = agent.resolve_routing(prior_state=None)
-    assert (m1, v1, r1) == ("mistral-small-latest", "v2_patch", None)
+    assert (m1, v1, r1) == ("mistral-large-latest", "v2_patch", "low")
 
     # Turn 2+ (prior_state exists) -> Large 4 (reasoning=low) + v2_patch (atomic ops)
     m2, v2, r2 = agent.resolve_routing(prior_state={"customer_name": "Customer X", "requests": []})
@@ -370,3 +385,190 @@ def test_choice_a_default_routing_initial_vs_followup() -> None:
         reasoning_effort=None,
     )
     assert (m3, v3, r3) == ("ministral-8b-latest", "v2", None)
+
+
+def test_patch_delivery_to_flexible_workshop_and_global_remote() -> None:
+    """EDF dogfooding trace: Turn 1 delivery -> Turn 2 1h audit in Feb -> Turn 3 full remote worldwide."""
+    prior_t1 = {
+        "customer_name": "EDF",
+        "requests": [
+            {
+                "kind": "delivery",
+                "commercial_scope": "customer_contract",
+                "headcount_needed": 1,
+                "fte_per_slot": 1.0,
+                "adhoc_hours": 0.0,
+                "start_date": None,
+                "end_date": None,
+                "region": None,
+                "work_mode": None,
+                "primary_skill_slugs": [],
+                "emerging_skills": ["ux_ui_design"],
+                "bio_keywords": ["ux", "ui", "design"],
+            }
+        ],
+    }
+
+    # Turn 2: "C'est juste 1h pour un audit, à caser n'importe quand en février"
+    patch_t2 = LLMCorrectionPatch(
+        intent="clarification_reply",
+        operations=[
+            PatchOperation(target_index=0, field="kind", value="workshop"),
+            PatchOperation(target_index=0, field="adhoc_hours", value="1.0"),
+            PatchOperation(target_index=0, field="start_date", value="2026-02-16"),
+            PatchOperation(target_index=0, field="end_date", value="2026-02-28"),
+        ],
+    )
+    res_t2 = evaluate_intake(apply_correction_patch(prior_t1, patch_t2))
+    assert res_t2.requests[0].kind == "workshop"
+    assert res_t2.requests[0].commercial_scope == "pre_sales"
+    assert res_t2.requests[0].fte_per_slot == 0.0
+    assert res_t2.requests[0].adhoc_hours == 1.0
+    assert res_t2.requests[0].start_date == "2026-02-16"
+    assert res_t2.requests[0].end_date == "2026-02-28"
+    assert res_t2.requests[0].missing_blocking_fields == ["region"]  # workshop defaults remote_ok, dates satisfied!
+
+    # Turn 3: "Full remote, la boite est elle même full remote" -> work_mode=remote_ok + region=GLOBAL -> READY!
+    prior_t2 = {
+        "customer_name": "EDF",
+        "requests": [res_t2.requests[0].model_dump()],
+    }
+    patch_t3 = LLMCorrectionPatch(
+        intent="clarification_reply",
+        operations=[
+            PatchOperation(target_index=0, field="work_mode", value="remote_ok"),
+            PatchOperation(target_index=0, field="region", value="GLOBAL"),
+        ],
+    )
+    res_t3 = evaluate_intake(apply_correction_patch(prior_t2, patch_t3))
+    assert res_t3.overall_status == "ready"
+    assert res_t3.requests[0].region == "GLOBAL"
+    assert res_t3.requests[0].work_mode == "remote_ok"
+    assert res_t3.requests[0].missing_blocking_fields == []
+
+
+def test_responder_deterministic_grounding_guard_catches_omitted_dates() -> None:
+    """Never allow natural responder prose to hide missing_blocking_fields still required in DB."""
+    from backend.domains.intake.responder import _enforce_missing_fields_grounding
+
+    verified_state = {
+        "overall_status": "needs_info",
+        "requests": [
+            {
+                "kind": "delivery",
+                "missing_blocking_fields": ["start_date", "end_date", "region"],
+            }
+        ],
+    }
+    hallucinated_reply = "Top, c'est noté pour 1h d'audit UX/UI en full remote sur EDF ! Il me manque juste la région pour finaliser."
+    guarded = _enforce_missing_fields_grounding(
+        hallucinated_reply,
+        verified_state,
+        "Full remote, la boite est elle même full remote",
+    )
+    assert "dates" in guarded.lower()
+    assert "région" in guarded.lower()
+
+    # When all fields are already mentioned, guard returns text untouched!
+    complete_reply = "Top ! Il me manque encore les dates de début et fin ainsi que la région pour lancer la recherche."
+    assert (
+        _enforce_missing_fields_grounding(complete_reply, verified_state, "Salut")
+        == complete_reply
+    )
+
+
+def test_job_bundle_weighted_skill_expansion_and_clean_turn2_job_swap() -> None:
+    """Verify Jobs expand ALL weighted skills cleanly (pure skills downstream!) and Turn-2 swap preserves explicit skills."""
+    from backend.domains.intake.skill_search import execute_search_jobs, execute_search_skills
+
+    # 1. Parallel FTS5 catalog precision
+    jobs_res = execute_search_jobs(["Forward Deployed Engineer FDE", "SA", "MLOps Engineer"])
+    job_slugs = {j["slug"] for j in jobs_res["unique_job_profiles"]}
+    assert {"fde", "solutions_architect", "mlops_engineer"} <= job_slugs
+    skills_res = execute_search_skills(["data analytics", "SNCF"])
+    skill_slugs = {s["slug"] for s in skills_res["unique_canonical_candidates"]}
+    assert "sql_analytics" in skill_slugs and "public_sector_defense" in skill_slugs
+
+    # 2. Pure job-only ask ("J'ai besoin d'un FDE") -> ALL 5 FDE skills at native weights, R3 skills satisfied!
+    job_only = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="EDF",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    start_date="2026-03-02",
+                    end_date="2026-03-27",
+                    region="EMEA",
+                    work_mode="remote_ok",
+                    matched_job_slugs=["fde"],
+                    primary_skill_slugs=[],
+                )
+            ],
+        )
+    )
+    assert job_only.overall_status == "ready"
+    r0 = job_only.requests[0]
+    assert r0.expanded_from_jobs == ["fde"]
+    assert r0.weighted_skills == {
+        "python": 1.0,
+        "backend_api": 0.9,
+        "rag": 0.8,
+        "agentic_workflows": 0.8,
+        "presales_architecture": 0.8,
+    }
+
+    # 3. Job + explicit specialty ("FDE + data analytics") -> explicit 1.5, ALL FDE skills at w*0.6
+    combo = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="SNCF",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    start_date="2026-03-02",
+                    end_date="2026-03-27",
+                    region="EMEA",
+                    city="Paris",
+                    work_mode="hard_onsite",
+                    matched_job_slugs=["fde"],
+                    primary_skill_slugs=["sql_analytics", "data_pipelines"],
+                )
+            ],
+        )
+    )
+    rc = combo.requests[0]
+    assert rc.weighted_skills["sql_analytics"] == 1.5
+    assert rc.weighted_skills["data_pipelines"] == 1.5
+    assert rc.weighted_skills["python"] == 0.6
+    assert rc.weighted_skills["backend_api"] == 0.54
+    assert rc.weighted_skills["presales_architecture"] == 0.48
+    assert rc.primary_skill_slugs[:2] == ["sql_analytics", "data_pipelines"]  # highest weights first!
+
+    # 4. Turn-2 job swap ("switch from FDE to SA") cleanly un-expands FDE and re-expands SA, keeping explicit skills!
+    prior = {
+        "customer_name": "SNCF",
+        "requests": [
+            {
+                "kind": "delivery",
+                "start_date": "2026-03-02",
+                "end_date": "2026-03-27",
+                "region": "EMEA",
+                "city": "Paris",
+                "work_mode": "hard_onsite",
+                "matched_job_slugs": rc.expanded_from_jobs,
+                "primary_skill_slugs": rc.explicit_primary_skill_slugs,
+            }
+        ],
+    }
+    swap = LLMCorrectionPatch(
+        intent="clarification_reply",
+        operations=[PatchOperation(target_index=0, field="replace_jobs", value="solutions_architect")],
+    )
+    swapped = evaluate_intake(apply_correction_patch(prior, swap))
+    rs = swapped.requests[0]
+    assert rs.expanded_from_jobs == ["solutions_architect"]
+    assert rs.weighted_skills["sql_analytics"] == 1.5  # preserved!
+    assert rs.weighted_skills["data_pipelines"] == 1.5  # preserved!
+    assert "executive_workshops" in rs.weighted_skills  # from SA!
+    assert "backend_api" not in rs.weighted_skills  # cleanly un-expanded from FDE!

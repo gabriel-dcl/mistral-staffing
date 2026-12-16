@@ -23,6 +23,7 @@ from backend.domains.intake.rules import (
     _parse_float_str,
     _parse_int_str,
     _parse_iso_date,
+    normalize_city_name,
 )
 from backend.domains.staffing.schemas import (
     EvaluatedChangeAction,
@@ -256,13 +257,20 @@ def evaluate_change_of_plan(
         new_work_mode = first("new_work_mode")
         if new_work_mode not in ("remote_ok", "hybrid", "hard_onsite"):
             new_work_mode = None
-        new_city = first("new_city")
+        new_city = normalize_city_name(first("new_city"))
         new_region = first("new_region")
-        if new_region not in ("EMEA", "NA", "APAC", "LATAM"):
+        if new_region not in ("EMEA", "NA", "APAC", "LATAM", "GLOBAL"):
             new_region = _infer_region_from_city(new_city) if new_city else None
         new_contract_value = _parse_float_str(first("new_contract_value_usd"))
         new_exclusive = _parse_bool_str(first("new_exclusive_focus"))
         added_skills = [v for v in params.get("added_skill", []) if v]
+        raw_kind = first("new_kind")
+        new_kind = raw_kind if raw_kind in ("delivery", "workshop", "scoping") else None
+        new_adhoc_hours = _parse_float_str(first("new_adhoc_hours"))
+        raw_scope = first("new_commercial_scope")
+        new_commercial_scope = (
+            raw_scope if raw_scope in ("customer_contract", "pre_sales", "internal") else None
+        )
 
         # Resolve effective_date & R7 immutability clamping
         eff_dt = _parse_iso_date(eff_raw_str)
@@ -273,7 +281,7 @@ def evaluate_change_of_plan(
                 action_cutover_dt = reference_date
             else:
                 action_cutover_dt = eff_dt
-        elif act.action_type in ("cancel_project", "cancel_request", "toggle_exclusive_focus"):
+        elif act.action_type in ("cancel_project", "cancel_request", "toggle_exclusive_focus", "convert_request_kind"):
             action_cutover_dt = reference_date
         elif act.action_type == "shift_dates":
             ns = _parse_iso_date(new_start_str)
@@ -411,6 +419,45 @@ def evaluate_change_of_plan(
         elif act.action_type == "toggle_exclusive_focus" and new_exclusive is None:
             act_missing.append("new_exclusive_focus")
 
+        elif act.action_type == "convert_request_kind":
+            requires_replan = True
+            if new_kind is None:
+                act_missing.append("new_kind")
+            elif new_kind == "workshop":
+                if new_commercial_scope is None:
+                    new_commercial_scope = "pre_sales"
+                if new_adhoc_hours is None or new_adhoc_hours <= 0.0:
+                    new_adhoc_hours = 1.0
+                eff_wm = new_work_mode or (req_obj.get("work_mode") if req_obj else None)
+                if new_fte is None:
+                    new_fte = 0.5 if eff_wm == "hard_onsite" else 0.0
+                if new_work_mode == "remote_ok":
+                    new_city = None
+                if not new_ws_iso and not (new_start_str and new_end_str):
+                    act_missing.append("new_workshop_datetime_iso")
+                elif new_ws_iso and not new_start_str:
+                    new_start_str = new_ws_iso[:10]
+                    new_end_str = new_ws_iso[:10]
+            elif new_kind in ("delivery", "scoping"):
+                if new_commercial_scope is None:
+                    new_commercial_scope = "pre_sales" if new_kind == "scoping" else "customer_contract"
+                new_adhoc_hours = 0.0
+                if new_fte is None:
+                    new_fte = 0.25 if new_kind == "scoping" else 1.0
+                ns_dt = _parse_iso_date(new_start_str)
+                ne_dt = _parse_iso_date(new_end_str)
+                if ns_dt is None:
+                    act_missing.append("new_start_date")
+                if ne_dt is None:
+                    act_missing.append("new_end_date")
+                if ns_dt is not None and ne_dt is not None and ne_dt < ns_dt:
+                    flags.append("contradictory_dates")
+                    act_missing.extend(["new_start_date", "new_end_date"])
+            if req_id:
+                for a in allocations:
+                    if a.get("req_id") == req_id:
+                        replaced_or_cancelled_alloc_ids.append(str(a["alloc_id"]))
+
         if action_cutover_dt is not None:
             cutover_dates.append(action_cutover_dt)
 
@@ -435,6 +482,9 @@ def evaluate_change_of_plan(
                 new_contract_value_usd=new_contract_value,
                 new_exclusive_focus=new_exclusive,
                 added_skills=added_skills,
+                new_kind=new_kind,  # type: ignore[arg-type]
+                new_adhoc_hours=new_adhoc_hours,
+                new_commercial_scope=new_commercial_scope,  # type: ignore[arg-type]
                 reason_summary=act.reason_summary,
                 missing_blocking_fields=act_missing,
             )

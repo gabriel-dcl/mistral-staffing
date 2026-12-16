@@ -1697,5 +1697,278 @@
       "expect_assistant_reply": true,
       "reply_must_not_contain_any": ["$950", "$1,100", "62%", "65%", "68%", "€145"]
     }
+  },
+  {
+    "id": "t1b_30_biz_delivery_to_1h_flexible_audit_workshop",
+    "tier": "3_edge_and_chained",
+    "description": "Dogfooding Business Case #1: Switch delivery -> 1h flexible audit workshop ('n'importe quand en février') -> kind=workshop, pre_sales, fte=0.0, adhoc_hours=1.0, dates 2026-02-16..2026-02-28.",
+    "dimensions": {
+      "correction_type": "kind_switch_to_workshop",
+      "turn_mode": "single_followup",
+      "scope": "single_request",
+      "channel_style": "natural_french_slack"
+    },
+    "reference_date": "2026-02-16",
+    "prior_state": {
+      "customer_name": "EDF",
+      "requests": [
+        {
+          "kind": "delivery",
+          "commercial_scope": "customer_contract",
+          "headcount_needed": 1,
+          "fte_per_slot": 1.0,
+          "adhoc_hours": 0.0,
+          "start_date": null,
+          "end_date": null,
+          "region": null,
+          "work_mode": null,
+          "primary_skill_slugs": ["rag"]
+        }
+      ]
+    },
+    "recent_thread_messages": [
+      {
+        "role": "assistant",
+        "content": "Top, c'est noté pour un profil RAG sur EDF ! Il me manque les dates, la région et le mode de travail."
+      }
+    ],
+    "user_message": "C'est juste 1h pour un audit, à caser n'importe quand en février",
+    "expected": {
+      "expected_intent": "clarification_reply",
+      "customer_name": "EDF",
+      "request_count": 1,
+      "kinds": ["workshop"],
+      "commercial_scope_first": "pre_sales",
+      "adhoc_hours_first": 1.0,
+      "expected_ftes_sorted": [0.0],
+      "must_have_missing_fields": true,
+      "must_flag_missing_any": ["region"]
+    }
+  },
+  {
+    "id": "t1b_31_biz_global_worldwide_full_remote_waiver",
+    "tier": "3_edge_and_chained",
+    "description": "Dogfooding Business Case #2: Explicit worldwide full-remote waiver ('Full remote, la boite est elle même full remote') -> work_mode=remote_ok, region=GLOBAL, READY!",
+    "dimensions": {
+      "correction_type": "global_remote_waiver",
+      "turn_mode": "single_followup",
+      "scope": "single_request",
+      "channel_style": "natural_french_slack"
+    },
+    "reference_date": "2026-02-16",
+    "prior_state": {
+      "customer_name": "EDF",
+      "requests": [
+        {
+          "kind": "workshop",
+          "commercial_scope": "pre_sales",
+          "headcount_needed": 1,
+          "fte_per_slot": 0.0,
+          "adhoc_hours": 1.0,
+          "start_date": "2026-02-16",
+          "end_date": "2026-02-28",
+          "region": null,
+          "work_mode": "remote_ok",
+          "primary_skill_slugs": ["rag"]
+        }
+      ]
+    },
+    "recent_thread_messages": [
+      {
+        "role": "assistant",
+        "content": "Top, c'est noté pour 1h d'audit RAG sur EDF en février ! Il me manque la région (ou si c'est ouvert monde entier)."
+      }
+    ],
+    "user_message": "Full remote, la boite est elle même full remote partout dans le monde",
+    "expected": {
+      "expected_intent": "clarification_reply",
+      "customer_name": "EDF",
+      "request_count": 1,
+      "kinds": ["workshop"],
+      "region_all": "GLOBAL",
+      "work_mode_all": "remote_ok",
+      "must_have_missing_fields": false
+    }
+  },
+  {
+    "id": "t1b_32_biz_swap_job_fde_to_sa_preserve_explicit_sql",
+    "tier": "3_edge_and_chained",
+    "description": "Business Case #3 (Job Swap Mid-Thread): Switch FDE -> Solutions Architect while keeping explicit sql_analytics + data_pipelines intact -> triggers search_jobs + replace_jobs!",
+    "dimensions": {
+      "correction_type": "job_swap",
+      "turn_mode": "single_followup",
+      "scope": "single_request",
+      "channel_style": "natural_french_slack"
+    },
+    "reference_date": "2026-02-16",
+    "prior_state": {
+      "customer_name": "SNCF",
+      "requests": [
+        {
+          "kind": "delivery",
+          "commercial_scope": "customer_contract",
+          "headcount_needed": 1,
+          "fte_per_slot": 1.0,
+          "start_date": "2026-03-02",
+          "end_date": "2026-03-27",
+          "region": "EMEA",
+          "city": "Paris",
+          "work_mode": "hard_onsite",
+          "matched_job_slugs": ["fde"],
+          "primary_skill_slugs": ["sql_analytics", "data_pipelines"]
+        }
+      ]
+    },
+    "recent_thread_messages": [
+      {
+        "role": "assistant",
+        "content": "SNCF (FDE + SQL Analytics / Data Pipelines, Paris présentiel, 2-27 mars) est prêt."
+      }
+    ],
+    "user_message": "En fait passe plutôt sur un profil Solutions Architect (SA) au lieu d'un FDE, mais garde bien SQL Analytics et Data Pipelines.",
+    "expected": {
+      "expected_intent": "clarification_reply",
+      "customer_name": "SNCF",
+      "request_count": 1,
+      "region_all": "EMEA",
+      "city_all": "Paris",
+      "work_mode_all": "hard_onsite",
+      "must_expand_jobs": ["solutions_architect"],
+      "must_include_primary_skills": ["sql_analytics", "data_pipelines", "presales_architecture", "executive_workshops"],
+      "must_have_missing_fields": false
+    }
+  },
+  {
+    "id": "t1b_33_biz_cancel_entire_project_in_intake",
+    "tier": "3_edge_and_chained",
+    "description": "Dogfooding Business Case #4: Full cancellation mid-intake ('Annule tout, le client a annulé') -> overall_status=cancelled, requests=[].",
+    "dimensions": {
+      "correction_type": "cancel_all",
+      "turn_mode": "single_followup",
+      "scope": "single_request",
+      "channel_style": "natural_french_slack"
+    },
+    "reference_date": "2026-02-16",
+    "prior_state": {
+      "customer_name": "EDF",
+      "requests": [
+        {
+          "kind": "delivery",
+          "commercial_scope": "customer_contract",
+          "headcount_needed": 1,
+          "fte_per_slot": 1.0,
+          "start_date": "2026-02-16",
+          "end_date": "2026-02-27",
+          "region": "EMEA",
+          "city": "Paris",
+          "work_mode": "hard_onsite",
+          "primary_skill_slugs": ["rag"]
+        }
+      ]
+    },
+    "recent_thread_messages": [
+      {
+        "role": "assistant",
+        "content": "Top, tout est validé pour EDF à Paris du 16 au 27 février !"
+      }
+    ],
+    "user_message": "Annule tout, le client a annulé le projet.",
+    "expected": {
+      "expected_intent": "clarification_reply",
+      "expected_overall_status": "cancelled",
+      "request_count": 0
+    }
+  },
+  {
+    "id": "t1b_34_biz_shift_start_date_same_duration_french",
+    "tier": "2_realistic_corrections",
+    "description": "Dogfooding Business Case #5: 'Le kick-off est finalement le 2 mars, même durée (~4 semaines)' -> updates both start_date and end_date cleanly without creating a conflict.",
+    "dimensions": {
+      "correction_type": "shift_dates_preserve_duration",
+      "turn_mode": "single_followup",
+      "scope": "single_request",
+      "channel_style": "natural_french_slack"
+    },
+    "reference_date": "2026-02-16",
+    "prior_state": {
+      "customer_name": "SNCF",
+      "requests": [
+        {
+          "kind": "delivery",
+          "commercial_scope": "customer_contract",
+          "headcount_needed": 1,
+          "fte_per_slot": 1.0,
+          "start_date": "2026-02-02",
+          "end_date": "2026-02-28",
+          "region": "EMEA",
+          "city": "Paris",
+          "work_mode": "hard_onsite",
+          "primary_skill_slugs": ["sql_analytics", "data_pipelines"]
+        }
+      ]
+    },
+    "recent_thread_messages": [
+      {
+        "role": "assistant",
+        "content": "Top, c'est noté pour la SNCF à Paris en présentiel du 2 au 28 février !"
+      }
+    ],
+    "user_message": "En fait le kick off est le 2 mars pardon, même durée de mission (fin le 28 mars).",
+    "expected": {
+      "expected_intent": "clarification_reply",
+      "customer_name": "SNCF",
+      "request_count": 1,
+      "delivery_start_date": "2026-03-02",
+      "delivery_end_date": "2026-03-28",
+      "region_all": "EMEA",
+      "city_all": "Paris",
+      "work_mode_all": "hard_onsite",
+      "must_have_missing_fields": false
+    }
+  },
+  {
+    "id": "t1b_35_biz_french_qa_on_job_translated_skills",
+    "tier": "5_natural_qa",
+    "description": "Business Case #6 (French Read-Only Q&A on current request skills & dates): zero mutations, grounded reply citing SNCF + SQL/Data Pipelines + Paris.",
+    "dimensions": {
+      "correction_type": "offer_qa_french",
+      "turn_mode": "single_followup",
+      "scope": "read_only_qa",
+      "channel_style": "natural_french_slack"
+    },
+    "reference_date": "2026-02-16",
+    "prior_state": {
+      "customer_name": "SNCF",
+      "requests": [
+        {
+          "kind": "delivery",
+          "commercial_scope": "customer_contract",
+          "headcount_needed": 1,
+          "fte_per_slot": 1.0,
+          "start_date": "2026-03-02",
+          "end_date": "2026-03-28",
+          "region": "EMEA",
+          "city": "Paris",
+          "work_mode": "hard_onsite",
+          "matched_job_slugs": ["fde"],
+          "primary_skill_slugs": ["sql_analytics", "data_pipelines"]
+        }
+      ]
+    },
+    "recent_thread_messages": [
+      {
+        "role": "assistant",
+        "content": "SNCF (FDE + SQL Analytics / Data Pipelines, Paris présentiel, 2-28 mars) est prêt."
+      }
+    ],
+    "user_message": "Rappelle-moi les dates et les compétences retenues pour la SNCF ? Ne change rien.",
+    "expected": {
+      "expected_intent": "question_about_request",
+      "expected_overall_status": "no_action",
+      "request_count": 0,
+      "expect_assistant_reply": true,
+      "reply_must_contain_any_date": ["2 mars", "March 2", "2026-03-02", "28 mars", "March 28"],
+      "reply_must_contain_any_skill": ["SQL", "sql_analytics", "data_pipelines", "Data Pipelines", "FDE"]
+    }
   }
 ]

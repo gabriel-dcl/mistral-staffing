@@ -1,9 +1,9 @@
--- Mistral Staffing — 17-Table 3NF SQLite / FTS5 Schema (Postgres-ready ANSI SQL)
+-- Mistral Staffing — 19-Table 3NF SQLite / FTS5 Schema (Postgres-ready ANSI SQL)
 -- Source of truth: docs/data-schema.md
 
 PRAGMA foreign_keys = ON;
 
--- Cluster 1: Shared Taxonomies (Skills & Languages)
+-- Cluster 1: Shared Taxonomies (Skills, Jobs & Languages)
 CREATE TABLE IF NOT EXISTS skills (
     id              TEXT PRIMARY KEY,
     slug            TEXT NOT NULL UNIQUE,
@@ -13,6 +13,22 @@ CREATE TABLE IF NOT EXISTS skills (
     created_at      TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_skills_category ON skills(category, is_canonical);
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id              TEXT PRIMARY KEY,
+    slug            TEXT NOT NULL UNIQUE,
+    display_name    TEXT NOT NULL,
+    aliases         TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS job_skills (
+    job_id          TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    skill_id        TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+    weight          REAL NOT NULL DEFAULT 1.0 CHECK (weight > 0),
+    PRIMARY KEY (job_id, skill_id)
+);
+CREATE INDEX IF NOT EXISTS idx_job_skills_skill ON job_skills(skill_id, weight);
 
 CREATE TABLE IF NOT EXISTS languages (
     code            TEXT PRIMARY KEY,
@@ -107,7 +123,7 @@ CREATE TABLE IF NOT EXISTS staffing_requests (
     start_date                   TEXT,
     end_date                     TEXT,
     workshop_datetime_utc        TEXT,
-    region                       TEXT CHECK (region IN ('EMEA', 'NA', 'APAC', 'LATAM')),
+    region                       TEXT CHECK (region IN ('EMEA', 'NA', 'APAC', 'LATAM', 'GLOBAL')),
     city                         TEXT,
     work_mode                    TEXT CHECK (work_mode IN ('remote_ok', 'hybrid', 'hard_onsite')),
     min_seniority                TEXT CHECK (min_seniority IN ('mid', 'senior', 'staff', 'principal')),
@@ -131,6 +147,7 @@ CREATE TABLE IF NOT EXISTS request_skills (
     request_id          TEXT NOT NULL REFERENCES staffing_requests(id) ON DELETE CASCADE,
     skill_id            TEXT NOT NULL REFERENCES skills(id),
     requirement_type    TEXT NOT NULL DEFAULT 'must_have' CHECK (requirement_type IN ('must_have', 'nice_to_have')),
+    weight              REAL NOT NULL DEFAULT 1.0 CHECK (weight > 0),
     PRIMARY KEY (request_id, skill_id)
 );
 CREATE INDEX IF NOT EXISTS idx_request_skills_skill ON request_skills(skill_id, requirement_type);

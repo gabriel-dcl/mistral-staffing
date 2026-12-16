@@ -23,8 +23,6 @@ from backend.domains.intake.prompts import (
     INTAKE_PROMPT_V1,
     INTAKE_V2_EXTRACT_PROMPT,
     INTAKE_V2_PATCH_PROMPT,
-    INTAKE_V2_TOOL_ROUTER_FOLLOWUP_PROMPT,
-    INTAKE_V2_TOOL_ROUTER_PROMPT,
 )
 from backend.domains.intake.rules import (
     apply_correction_patch,
@@ -36,7 +34,7 @@ from backend.domains.intake.schemas import (
     LLMCorrectionPatch,
     LLMIntakeExtraction,
 )
-from backend.domains.intake.skill_search import SEARCH_SKILLS_TOOL_SCHEMA, execute_search_skills
+from backend.domains.intake.thread_router import run_step1_thread_router
 
 # Approximate USD per 1M tokens (input, output) for cost observability in evals & logs.
 APPROX_PRICING_PER_1M: dict[str, tuple[float, float]] = {
@@ -93,6 +91,7 @@ def build_intake_user_prompt(
     prior_state: dict[str, Any] | None = None,
     recent_thread_messages: list[dict[str, str]] | None = None,
     skill_search_results: dict[str, Any] | None = None,
+    job_search_results: dict[str, Any] | None = None,
 ) -> str:
     """Construct XML-delimited Hybrid user prompt:
     calendar + authoritative DB state + sliding recent thread window + tool results + spotlighted user message.
@@ -116,6 +115,12 @@ def build_intake_user_prompt(
         sections.append(
             f"<recent_thread_messages>\n{formatted_msgs}\n</recent_thread_messages>"
         )
+    if job_search_results:
+        sections.append(
+            "<job_catalog_search_results>\n"
+            f"{json.dumps(job_search_results, indent=2, ensure_ascii=False)}\n"
+            "</job_catalog_search_results>"
+        )
     if skill_search_results:
         sections.append(
             "<skill_catalog_search_results>\n"
@@ -132,9 +137,12 @@ class IntakeAgent:
     Empirically routed defaults (see `docs/eval-decisions.md`):
     - Initial turn (`prior_state is None`): `mistral-small-latest` + `v2` (`search_skills` FTS5)
       -> 97% (32/33), 2.3s p50, $0.0007/req.
+    Production default routing (Empirically locked via T1 39-case dogfooding flywheel + T1b 32-case evals):
+    - Initial turn (`prior_state is None`): `mistral-large-latest` (`reasoning_effort="low"`) + `v2` (`search_skills` FTS5)
+      -> 95% (37/39, 0 hallucinated slugs; 5/6 = 83% on real FR shorthand/acronym dogfooding vs Small 4 2/6 = 33%).
     - Follow-up / correction turn (`prior_state` present): `mistral-large-latest` (`reasoning_effort="low"`)
-      + `v2_patch` (order-independent atomic `PatchOperation` list over Hybrid DB state + recent thread window)
-      -> 100% (28/28), 6.5s p50, $0.019/req.
+      + `v2_patch` (order-independent atomic `PatchOperation` list + Small 4 fast `SKIP_TOOLS` gate)
+      -> 100% (32/32), 6.7s p50, $0.019/req.
     Explicit `model`, `prompt_version`, or `reasoning_effort` arguments always override the defaults (e.g. in evals).
     """
 
@@ -142,9 +150,11 @@ class IntakeAgent:
         self,
         *,
         api_key: str | None = None,
-        default_model: str = "mistral-small-latest",
+        default_model: str = "mistral-large-latest",
+        default_reasoning_effort: str = "low",
         default_followup_model: str = "mistral-large-latest",
         default_followup_reasoning_effort: str = "low",
+        default_router_model: str = "mistral-small-latest",
         default_prompt_version: str = "v2_patch",
         max_transient_retries: int = 3,
     ) -> None:
@@ -156,8 +166,10 @@ class IntakeAgent:
             )
         self._client = Mistral(api_key=resolved_key, timeout_ms=90_000)
         self.default_model = default_model
+        self.default_reasoning_effort = default_reasoning_effort
         self.default_followup_model = default_followup_model
         self.default_followup_reasoning_effort = default_followup_reasoning_effort
+        self.default_router_model = default_router_model
         self.default_prompt_version = default_prompt_version
         self.max_transient_retries = max_transient_retries
 
@@ -169,7 +181,7 @@ class IntakeAgent:
         prompt_version: str | None = None,
         reasoning_effort: str | None = None,
     ) -> tuple[str, str, str | None]:
-        """Resolve `(model, prompt_version, reasoning_effort)` using Choice A empirical routing."""
+        """Resolve `(model, prompt_version, reasoning_effort)` using empirical production routing."""
         is_followup = bool(prior_state)
         active_ver = prompt_version or self.default_prompt_version
         if model is not None:
@@ -184,7 +196,11 @@ class IntakeAgent:
             )
         else:
             active_model = self.default_model
-            active_reasoning = reasoning_effort
+            active_reasoning = (
+                reasoning_effort
+                if reasoning_effort is not None
+                else self.default_reasoning_effort
+            )
         return active_model, active_ver, active_reasoning
 
     def verify_connection(self) -> list[str]:
@@ -204,79 +220,6 @@ class IntakeAgent:
                     continue
                 raise
         raise last_exc  # type: ignore[misc]
-
-    def _run_v2_skill_lookup(
-        self,
-        *,
-        model: str,
-        user_prompt: str,
-        reasoning_effort: str | None,
-        is_followup: bool = False,
-    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], int, int]:
-        """Turn 1 of v2: call `search_skills` over SQLite FTS5 if needed (strict on initial turns, selective on follow-ups)."""
-        router_prompt = (
-            INTAKE_V2_TOOL_ROUTER_FOLLOWUP_PROMPT if is_followup else INTAKE_V2_TOOL_ROUTER_PROMPT
-        )
-        cache_key = (
-            "mistral-staffing-intake-v2-router-followup"
-            if is_followup
-            else "mistral-staffing-intake-v2-router-initial"
-        )
-        kwargs: dict[str, Any] = {
-            "model": model,
-            "messages": [
-                {"role": "system", "content": router_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "tools": [SEARCH_SKILLS_TOOL_SCHEMA],
-            "tool_choice": "auto",
-            "temperature": 0.0,
-            "prompt_cache_key": cache_key,
-        }
-        if reasoning_effort is not None:
-            kwargs["reasoning_effort"] = reasoning_effort
-
-        resp = self._call_with_retry(self._client.chat.complete, **kwargs)
-        p_tok = resp.usage.prompt_tokens or 0 if resp.usage else 0
-        c_tok = resp.usage.completion_tokens or 0 if resp.usage else 0
-
-        msg = resp.choices[0].message
-        tool_calls = getattr(msg, "tool_calls", None) or []
-        if not tool_calls:
-            return None, [], p_tok, c_tok
-
-        all_queries: list[str] = []
-        records: list[dict[str, Any]] = []
-        top_k = 6
-        for tc in tool_calls:
-            if tc.function.name != "search_skills":
-                continue
-            raw_args = tc.function.arguments
-            args = (
-                json.loads(raw_args)
-                if isinstance(raw_args, str) and raw_args.strip()
-                else (raw_args if isinstance(raw_args, dict) else {})
-            )
-            queries = args.get("queries") or []
-            if isinstance(queries, str):
-                queries = [queries]
-            all_queries.extend(str(q) for q in queries if str(q).strip())
-            if args.get("top_k_per_query"):
-                top_k = int(args["top_k_per_query"])
-
-        if not all_queries:
-            return None, [], p_tok, c_tok
-
-        search_out = execute_search_skills(all_queries, top_k_per_query=top_k)
-        records.append(
-            {
-                "tool": "search_skills",
-                "queries": all_queries,
-                "candidate_count": len(search_out["unique_canonical_candidates"]),
-                "candidate_slugs": [c["slug"] for c in search_out["unique_canonical_candidates"]],
-            }
-        )
-        return search_out, records, p_tok, c_tok
 
     def _parse_structured(
         self,
@@ -328,6 +271,7 @@ class IntakeAgent:
         prior_state: dict[str, Any] | None = None,
         recent_thread_messages: list[dict[str, str]] | None = None,
         model: str | None = None,
+        router_model: str | None = None,
         prompt_version: str | None = None,
         reasoning_effort: str | None = None,
         temperature: float = 0.0,
@@ -348,6 +292,7 @@ class IntakeAgent:
         t0 = time.perf_counter()
         prompt_tokens = 0
         completion_tokens = 0
+        cost_usd = 0.0
         raw_content = ""
         tool_records: list[dict[str, Any]] = []
         final_user_prompt = base_prompt
@@ -357,20 +302,64 @@ class IntakeAgent:
             use_patch_mode = active_ver == "v2_patch" and bool(prior_state)
 
             if use_tool_router:
-                search_out, tool_records, p1, c1 = self._run_v2_skill_lookup(
-                    model=active_model,
-                    user_prompt=base_prompt,
-                    reasoning_effort=active_reasoning,
-                    is_followup=bool(prior_state),
+                # Unified Step 1 Topic, Casual-Chat & Catalog Router (`mistral-small-latest` by default
+                # across BOTH production and evals, overridable via `router_model` for A/B sweeps).
+                eff_router_model = router_model or self.default_router_model
+                eff_router_reasoning = (
+                    active_reasoning
+                    if (router_model is not None and "large" in eff_router_model)
+                    else None
                 )
-                prompt_tokens += p1
-                completion_tokens += c1
+                step1 = run_step1_thread_router(
+                    call_fn=self._call_with_retry,
+                    client_parse_fn=self._client.chat.parse,
+                    model=eff_router_model,
+                    user_prompt=base_prompt,
+                    stage="t1b" if prior_state else "t1",
+                    reasoning_effort=eff_router_reasoning,
+                )
+                prompt_tokens += step1.prompt_tokens
+                completion_tokens += step1.completion_tokens
+                cost_usd += estimate_cost_usd(
+                    eff_router_model, step1.prompt_tokens, step1.completion_tokens
+                )
+                tool_records = step1.tool_records
+
+                # 1-hop dynamic conversational reply (zero regex, zero Step 2 Large 4 call!)
+                if step1.casual_reply:
+                    latency_ms = (time.perf_counter() - t0) * 1000.0
+                    evaluated_casual = EvaluatedIntakeResult(
+                        intent="off_topic",
+                        requests=[],
+                        overall_status="no_action",
+                        assistant_reply=step1.casual_reply,
+                    )
+                    return IntakeRunTrace(
+                        model=eff_router_model,
+                        prompt_version=active_ver,
+                        schema_valid=True,
+                        evaluated=evaluated_casual,
+                        raw_extraction=None,
+                        input_prompt=base_prompt,
+                        raw_llm_json=json.dumps(
+                            {"tool": "reply_casual", "reply": step1.casual_reply},
+                            ensure_ascii=False,
+                        ),
+                        latency_ms=latency_ms,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        cost_usd=cost_usd,
+                        tool_calls=tool_records,
+                        error=None,
+                    )
+
                 final_user_prompt = build_intake_user_prompt(
                     user_message,
                     reference_date=reference_date,
                     prior_state=prior_state,
                     recent_thread_messages=recent_thread_messages,
-                    skill_search_results=search_out,
+                    skill_search_results=step1.skill_out,
+                    job_search_results=step1.job_out,
                 )
 
             if use_patch_mode and prior_state is not None:
@@ -385,6 +374,7 @@ class IntakeAgent:
                 )
                 prompt_tokens += p2
                 completion_tokens += c2
+                cost_usd += estimate_cost_usd(active_model, p2, c2)
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 if not isinstance(patch_obj, LLMCorrectionPatch):
                     return IntakeRunTrace(
@@ -398,7 +388,7 @@ class IntakeAgent:
                         latency_ms=latency_ms,
                         prompt_tokens=prompt_tokens,
                         completion_tokens=completion_tokens,
-                        cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                        cost_usd=cost_usd,
                         tool_calls=tool_records,
                         error="Parsed correction patch was empty or unexpected type.",
                     )
@@ -415,7 +405,7 @@ class IntakeAgent:
                     latency_ms=latency_ms,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
-                    cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                    cost_usd=cost_usd,
                     tool_calls=tool_records,
                     error=None,
                 )
@@ -438,6 +428,7 @@ class IntakeAgent:
             )
             prompt_tokens += p2
             completion_tokens += c2
+            cost_usd += estimate_cost_usd(active_model, p2, c2)
 
             # Shared guardrail retry (identical in v1 and v2): never allow empty `requests=[]`
             # when intent is a genuine staffing ask / clarification reply.
@@ -463,6 +454,7 @@ class IntakeAgent:
                 )
                 prompt_tokens += p3
                 completion_tokens += c3
+                cost_usd += estimate_cost_usd(active_model, p3, c3)
                 if isinstance(parsed_retry, LLMIntakeExtraction):
                     parsed = parsed_retry
                     raw_content = raw_retry
@@ -480,7 +472,7 @@ class IntakeAgent:
                     latency_ms=latency_ms,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
-                    cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                    cost_usd=cost_usd,
                     tool_calls=tool_records,
                     error="Parsed response was empty or unexpected type.",
                 )
@@ -497,7 +489,7 @@ class IntakeAgent:
                 latency_ms=latency_ms,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
-                cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                cost_usd=cost_usd,
                 tool_calls=tool_records,
                 error=None,
             )

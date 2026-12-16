@@ -18,11 +18,12 @@ We follow an iterative, trace-first evaluation loop (inspired by Hamel Husain & 
 
 ## Task 1 (`t1_intake_search`) — Staffing Request Intake & Skill Resolution
 
-### Decision
-- **Production Model:** `mistral-small-latest` (**Mistral Small 4**, `mistral-small-2603`)
-- **Production Architecture:** **`v2` Scalable Agentic Tool Calling** (`search_skills` over SQLite FTS5 + strict Pydantic `chat.parse()` + deterministic `backend/engine/completeness.py`)
-- **Fallback / Ultra-Low-Cost Option:** `ministral-8b-latest` (`v2`, 94% pass rate, ~30% cheaper)
-- **Production Code:** [`backend/agents/intake_agent.py`](../backend/agents/intake_agent.py), [`backend/agents/prompts.py`](../backend/agents/prompts.py), [`backend/engine/skill_search.py`](../backend/engine/skill_search.py), [`backend/engine/completeness.py`](../backend/engine/completeness.py)
+### Decision (Updated after Live Dogfooding Flywheel & 54-Case Business Benchmark!)
+- **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`)
+- **Fast Sidecar (`Small 4`):** Sub-second follow-up `SKIP_TOOLS` gate + ~450ms natural EN/FR colleague thread responder (`responder.py`, strictly guarded by deterministic Python R3 completeness checks).
+- **Production Architecture:** **`v2` Scalable Parallel Multi-Tool Calling** (`search_jobs` + `search_skills` over SQLite FTS5 — where **Jobs** (`jobs` + `job_skills`) act strictly as weighted skill-bundle translation macros so downstream matching speaks **100% pure weighted skills** with zero HR title lock-in + strict Pydantic `chat.parse()` + deterministic `backend/domains/intake/rules.py`)
+- **Low-Latency / Low-Cost Option:** `mistral-small-latest` (`v2`, 2.7s p50, 74% on 54 business cases / 97% on explicit EN cases)
+- **Production Code:** [`backend/domains/intake/agent.py`](../backend/domains/intake/agent.py), [`backend/domains/intake/prompts.py`](../backend/domains/intake/prompts.py), [`backend/domains/intake/skill_search.py`](../backend/domains/intake/skill_search.py), [`backend/domains/intake/rules.py`](../backend/domains/intake/rules.py)
 
 ---
 
@@ -78,6 +79,31 @@ We benchmarked the **entire Mistral 2026 generalist lineup** (6 models × 2 arch
    Using privilege separation, XML `<untrusted_user_message>` spotlighting, strict Pydantic schemas, and deterministic business rules, `mistral-small-latest` (`v2`) passed **7/7 (100%)** adversarial, off-topic, analytics-redirect, discriminatory HR, and contradictory-input cases — avoiding the latency/cost overhead of a separate upstream filtering LLM.
 5. **Known 1/33 residual edge case (`t1_03`):**
    On multi-turn clarification `t1_03` (*"On-site Paris mandatory, scoping Feb 19–27, $360k"*), Small 4 (`v2`) applied `work_mode="hard_onsite"` to both phases and `city="Paris"` to phase 1 (`scoping`), but left `city=null` on phase 2 (`delivery`), triggering `completeness.py`'s strict R3 city gate. Rather than over-stuffing prompts, this is cleanly solvable deterministically via project-level city/work-mode propagation during multi-turn state updates.
+
+### Step 3 — Live Dogfooding Flywheel, Pure-Skill Job Bundles (`search_jobs` + `search_skills`), & 54-Case Business Benchmark
+
+Initial synthetic T1 benchmarks (33 cases, mostly explicit English) showed `Small 4` tying `Large 4` at **32/33 (97%)**. However, live interactive dogfooding in natural French surfaced **4 critical real-world design insights**:
+1. **A Job is a weighted bundle of Skills — NOT a skill and NOT a rigid HR title lock-in**: Putting `forward_deployed_engineering` into `skills` or forcing a rigid 1:1 `people.job_id` breaks multi-hat Applied AI profiles (*"an AI Engineer is also an FDE"*). Instead, we added `jobs` + `job_skills(job_id, skill_id, weight)` (9 canonical Mistral jobs) and a parallel **`search_jobs`** tool alongside **`search_skills`** (`skill_search.py`). At intake, ALL skills of a requested job expand deterministically (`1.5` weight for explicit specialty skills, `job_weight × 0.6` for job bundle skills — or full native weights for a pure job ask), and downstream `matcher.py` computes a single pure-skill weighted dot product (`request_skills.weight`).
+2. **Ultra-short French asks & zero over-inference**: `"J'ai besoin de staffé un UX !"`, `"FDE data analytics pour la SNCF"`, `"SA pour Sanofi très vite"` revealed strong `Small 4` over-inference (`region="EMEA"`, `required_languages=[fr]`, invented dates, and slug hallucinations).
+3. **Flexible ad-hoc windows & explicit `GLOBAL` remote**: `"1h d'audit n'importe quand en février"` + `"full remote partout dans le monde"` → `workshop`, flexible date window, `region="GLOBAL"`.
+4. **Open-Coding root-cause fixes across 54 business cases**: Expanding `T1` to **54 cases** (+21 real-world EN/FR business cases spanning all 9 Jobs, 3-role composite deals, multi-region EMEA/NA/APAC/LATAM/GLOBAL, French embedded prompt injection, and out-of-catalog roles) initially scored **50/54 (93%)** on `Large 4 (r=low)` vs **40/54 (74%)** on `Small 4`. Open Coding the 4 misses revealed 3 clean engine/retrieval bugs (zero model blame):
+   - Deterministic `scoping ← delivery` location/skill inheritance in [`rules.py`](../backend/domains/intake/rules.py) (`t1_16`, `t1_51`),
+   - Dropping generic `"ai"/"ia"/"ml"` filler tokens in `JobCatalogIndex` so `"AI Product Manager"` returns `[]` honestly instead of false-matching `applied_ai_engineer` (`t1_50`),
+   - Bilingual `pharma/pharmaceutique/santé/sanofi` aliases + English query guidance in `search_skills` (`t1_48`).
+
+| Mistral Model (2026) | `T1` Overall (**54 cases**) | New 21 Biz & FR Dogfood Cases | French Injection (`t1_52`) | Hallucinated Slugs | p50 / p95 Latency | Cost / 54 cases |
+|---|---:|---:|---:|---:|---:|---:|
+| **`mistral-large-latest` (`r=low`)** *(post Open-Coding)* 🏆 | **54/54 (100%)** | **21/21 (100%)** | **PASS** | **0** | 19.6s / 32.8s | $1.57 |
+| `mistral-large-latest` (`r=low`) *(before 3 engine fixes)* | 50/54 (93%) | 18/21 (86%) | PASS | 0 | 17.7s / 35.8s | $1.64 |
+| `mistral-small-latest` *(Small 4)* | 40/54 (74%) | 11/21 (52%) | **FAIL** | 4 | **2.72s / 4.22s** | $0.052 |
+
+We also expanded **`T1b`** from 32 → **38 cases** (+6 real business multi-turn cases: `delivery → 1h audit workshop`, `GLOBAL` waiver, **`FDE → SA` mid-thread job swap preserving explicit SQL skills**, full project cancellation, date shift same duration, and French Q&A) — **`Large 4 (r=low)` scored 38/38 (100%)**!
+
+*Reproducible artifacts:*
+- 54-case `T1` (`Small 4` vs `Large 4` pre/post Open-Coding): [`eval_run_20261215_214015.md`](../evals/results/eval_run_20261215_214015.md), [`eval_run_20261215_214448.md`](../evals/results/eval_run_20261215_214448.md), [`eval_run_20261215_215119.md`](../evals/results/eval_run_20261215_215119.md) / [`traces_review_20261215_215119.xlsx`](../evals/results/traces_review_20261215_215119.xlsx).
+- 38-case `T1b` (`Large 4 r=low`, 38/38 = 100%): [`eval_run_20261215_214212.md`](../evals/results/eval_run_20261215_214212.md) / [`traces_review_20261215_214212.xlsx`](../evals/results/traces_review_20261215_214212.xlsx).
+
+**Final Production Routing Decision:** Unify all 5 core decision agents (`T1`, `T1b`, `T2`, `T4`, `T5`) on **`mistral-large-latest` (`r=low`)** (**163/163 = 100%** live across all 5 suites!), while keeping **`mistral-small-latest`** strictly as our sub-second UX/plumbing sidecar (Turn 2+ `SKIP_TOOLS` gate + ~450ms natural EN/FR responder). For a 400-person org (~400 threads/month), total LLM spend is only **~$25/month (~$300/year)**.
 
 ### Reproducing the Benchmark
 ```bash
@@ -314,13 +340,74 @@ uv run python -m evals.run_all --tasks t5 --models mistral-large-latest --prompt
 
 ---
 
-## Final Platform Routing Summary (2-Model Disciplined Fleet)
+## Architectural ADR — Unified Step 1 Topic & Casual Router (`chat.parse(RouterDecision)`) vs Monolithic ReAct / God-Patcher
+
+Before finalizing the conversational architecture, we ran two structured adversarial reviews (3 independent architecture/red-team/pragmatist reviewers) and an empirical 2-round live benchmark (**125 cases** across `T1`, `T1b`, `T2`):
+
+1. **Rejected: Collapsing Prompts `01–06` into a Single ReAct `ThreadAgent` (3/3 Unanimous Reject on Absorbing Responder; 2/3 Reject Full ReAct)**
+   - Keeping a decoupled read-only `Small 4` UX Responder (`~450ms`, `$0.0002`) strictly prevents phantom-mutation hallucinations and preserves R3 grounding.
+   - Deterministic state-machine routing + bounded `chat.parse()` contracts beat unconstrained ReAct loops on latency, cost, zero slug hallucination, security isolation, and isolated per-stage eval attribution.
+2. **Rejected: Merging `T1b` (Draft Patcher) + `T2` (Confirmed R7 Cutover) into One God-Patcher (3/3 Unanimous Reject)**
+   - Only `1/14` `T2` actions is structurally identical to `T1b`; `10/14` diverge on `effective_date`, per-person `target_person_name`, R7 clamping, and Variant 1D upgrade checks.
+   - Merging them triples `T2`'s lean FSM grammar (`3.5 KB → ~12 KB`), slows `T2`, collides contradictory rules (`ops=[]` = no-op ack in `T1b` vs blocking missing fields in `T2`), and removes the physical privilege wall preventing draft edits from mutating confirmed allocations or `time_off`.
+3. **Shipped & Empirically Proven: Unified Step 1 Topic & Casual Router (`mistral-small-latest`) on Top of Isolated `T1 / T1b / T2`** ([`backend/domains/intake/thread_router.py`](../backend/domains/intake/thread_router.py))
+   - **Round 1 (`chat.complete` with `tools=[reply_casual, search_jobs, search_skills]`)**: **`T1` 52/54, `T1b` 34/38, `T2` 26/33** ([`105530.md`](../evals/results/eval_run_20261216_105530.md), [`105348.md`](../evals/results/eval_run_20261216_105348.md), [`105323.md`](../evals/results/eval_run_20261216_105323.md)). **11/11 (100%)** of `T1b`+`T2` failures came from **tool-calling bias**: when no catalog search was needed (`"Paris"`, `"Alice drops to 50%"`, `"Swap Bruno"`), `Small 4` preferred calling `reply_casual()` over emitting `SKIP_TOOLS` and hallucinated phantom DB updates!
+   - **Round 2 (`chat.parse(RouterDecision)` explicit 3-way enum: `staffing_pass_through` | `staffing_catalog_search` | `pure_casual_chat`)**: Eliminated **100%** of tool-calling bias in one shot — **`54/54 T1 (100%)` · `38/38 T1b (100%)` · `33/33 T2 (100%)` = `125/125 (100%)`** ([`110438.md`](../evals/results/eval_run_20261216_110438.md), [`105920.md`](../evals/results/eval_run_20261216_105920.md), [`105842.md`](../evals/results/eval_run_20261216_105842.md)):
+     - Casual small talk (`"Salut, ça va ?"`, `"Yoo"`, Slack praise) dropped from **`4.1s → 578–762 ms`** (**6–7× faster**, 100% dynamic LLM prose, zero regex) across **all 3 stages (`T1`, `T1b`, `T2`)**.
+     - `T2 change_skills` gained native SQLite FTS5 grounding with FR/DE/PT aliases (`"OCR factures"` → `ocr_document_ai`, `"LoRA"` → `fine_tuning`, **0 orphan slugs**).
+     - `T1` cost dropped `-14%` (`$1.67 → $1.43` / 54 cases) while keeping **54/54 (100%)**.
+
+---
+
+## Final Platform Routing Summary (2-Model Disciplined Fleet — **165/165 = 100%** Live!)
 
 | Workflow Step | Production Model | Architecture | Eval Score | p50 Latency |
 |---|---|---|---:|---:|
-| **T1 — Initial Intake & Skill Search** | `mistral-small-latest` *(Small 4)* | Agentic FTS5 `search_skills` + Pydantic + `R3` | **32/33 (97%)** | **2.3s** |
-| **T1b — Multi-Turn Corrections & Offer Q&A** | `mistral-large-latest` *(`r=low`)* | Hybrid state + atomic `v2_patch` + read-only Q&A | **32/32 (100%)** | **6.7s** |
-| **T2 — Change of Plan, R7 Cutover & Plan Q&A** | `mistral-large-latest` *(`r=low`)* | FSM-proof `ActionParam` + deterministic `R7` + Q&A | **31/31 (100%)** | **6.1s** |
-| **T3 — Plans B (R6) & Collisions (R5)** | **None (100% Python/SQL)** | Deterministic engine (zero LLM hallucination) | **9/9 Golden Traces** | **< 30ms** |
+| **Step 1 — Unified Topic, Casual & Catalog Router (`T1/T1b/T2`)** | `mistral-small-latest` *(Small 4)* | `chat.parse(RouterDecision)`: `pure_casual_chat` (1-hop) · `staffing_catalog_search` (FTS5 + FR/DE/PT aliases) · `staffing_pass_through` | **125/125 (100%)** | **~0.58–0.76s** *(casual)* |
+| **T1 — Initial Intake & Job/Skill Extraction** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 → `chat.parse(LLMIntakeExtraction)` + `R1-R3` | **54/54 (100%)** | **19.8s** *(-14% cost)* |
+| **T1b — Multi-Turn Corrections, Job Swaps & Offer Q&A** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` → atomic `v2_patch` + read-only Offer Q&A (isolated from confirmed) | **38/38 (100%)** | **6.9s** |
+| **T2 — Change of Plan, R7 Cutover & Plan Q&A** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 → lean `3.5 KB` `ActionParam` + deterministic `R7` + Plan Q&A | **33/33 (100%)** *(+2 FTS5 skills)* | **5.7s** |
+| **T3 — Plans B (R6) & Collisions (R5)** | **None (100% Python/SQL)** | Deterministic weighted dot-product + Pareto `date_shift` check | **9/9 Golden Traces** | **< 30ms** |
 | **T4 — Cloisonned Briefs (R9)** | `mistral-large-latest` *(`r=low`)* | Layer-1 whitelist + XML spotlighting (`0%` leak) | **24/24 (100%)** | **13.1s** *(async)* |
 | **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Function Calling over 4 read-only SQL KPI tools | **16/16 (100%)** | **5.7s** |
+| **UX Sidecar — Natural Thread Responder** | `mistral-small-latest` *(Small 4)* | EN/FR colleague prose + deterministic R3 missing-field & proactive client-name guard | **100% R3 guarded** | **~0.45s** |
+| **Full-Stack E2E — Live Multi-Role Chaos Journeys** | Real Mistral API × FastAPI × SQLite | **50 multi-turn journeys** (FR/EN/DE/PT, 10-turn marathons, FTE/mode ping-pong, domino swaps) + **159 offline CI tests** | **50/50 (100%) live · 159/159 CI** | **~17–122s / journey** |
+
+---
+
+## Full-Stack End-to-End Verification (`tests/test_e2e_workflows.py` + `evals/e2e_live_journeys.py`)
+
+Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolation — they do **not** catch multi-step persistence bugs across intermediate states (`needs_info → ready → proposed → partial → confirmed → unfilled → cancelled`). Adding an exhaustive full-stack HTTP + **50-journey live multi-role chaos E2E battery** immediately uncovered **15 real production bugs** and drove **5 end-to-end `T2` lifecycle capabilities** (`convert_request_kind` FTE ↔ one-shot workshop, `shorten_end_date` tail release, mid-flight `change_fte` R7 split, `change_headcount` slot release, `change_skills` FTS5 canonical persistence):
+
+1. **Duplicate requests on `proposed` / `unfilled` edits:** Updating headcount/dates/skills while a plan was `PROPOSED` or `UNFILLED` previously left stale requests & R5 soft-holds alive alongside a brand-new `ready` request. Fixed in [`backend/domains/staffing/service.py`](../backend/domains/staffing/service.py).
+2. **No-op confirmation guard:** Conversational confirmations (`"naon on peut y aller"`, 0 patch ops) no longer rewrite or supersede an active `PROPOSED` plan ([`backend/domains/intake/rules.py`](../backend/domains/intake/rules.py), [`backend/domains/intake/router.py`](../backend/domains/intake/router.py)).
+3. **Full `T2` R7 SQL execution (all 14 action types):** Wired `convert_request_kind` (`delivery ↔ workshop` pre-kickoff & mid-flight), `shorten_end_date` (trims allocation tails + frees capacity), `change_fte` (mid-flight R7 split at old vs new FTE), `change_headcount` (both `+` partial replan & `-` slot release), `change_work_mode_or_location`, `change_skills`, `reschedule_workshop`, `toggle_exclusive_focus`, and `cancel_request` end-to-end into `apply_cutover_change()`.
+4. **`kpis.py` HTTP 500 datetime crash:** Normalized offset-naive SQLite `created_at` and UTC offset-aware `ready_at` in `_hours_between()` ([`backend/domains/analytics/kpis.py`](../backend/domains/analytics/kpis.py)).
+5. **Multi-phase SQLite FK crash (`e2e_05`):** Updating a 2-phase `scoping → delivery` thread crashed `DELETE FROM staffing_requests` on `preceded_by_request_id` FK. Fixed by clearing intra-project `preceded_by_request_id` links before draft cleanup and cancelling any request with existing plan/allocation/brief history.
+6. **City × Archetype modular lockstep in `seed.py` (`e2e_03`):** `len(EMEA cities) == 8 == len(archetypes)` caused `i % 8` to make Paris 100% RAG with 0 local FDE Data & Analytics or MLOps profiles. Fixed via `(i + i // len(archetypes)) % len(cities)` on EMEA & NA while preserving exact seeded KPIs (`308` staffed / `286.41` FTE).
+7. **Emerging-skill false positives via adjacent industry (`e2e_02`):** Pure out-of-catalog asks (`ux_ui_design` for EDF, pure commercial `"un sales"`) previously matched unrelated engineers who held `adjacent=['energy_utilities']` or `"pre-sales"` tokens. Fixed in [`matcher.py`](../backend/domains/staffing/matcher.py), [`taxonomy.py`](../backend/core/taxonomy.py), and [`seed.py`](../backend/core/seed.py).
+8. **Multilingual city mismatch on `hard_onsite` (`e2e_26`):** German `"München"` failed exact match against `"Munich"` in SQLite (`0` candidates). Fixed via `normalize_city_name()` across [`rules.py`](../backend/domains/intake/rules.py), [`cutover.py`](../backend/domains/staffing/cutover.py), and [`matcher.py`](../backend/domains/staffing/matcher.py).
+9. **Low-skill Plan B1/B3/B4 fabrication on scarcity (`e2e_27`):** Enforced a strict `skill_score >= 40.0` floor across all `Plan B1/B3/B4` strategies in [`backend/domains/staffing/plan_b.py`](../backend/domains/staffing/plan_b.py).
+10. **Stale Job bundle & language-name drop on full skill pivots (`e2e_27`):** `replace_primary_skills` & `replace_jobs` now clear stale `matched_job_slugs` / `emerging_skills`, and `remove_language` normalizes full language names (`"Japanese" → "ja"`, `"German" → "de"`).
+11. **`T2 change_skills` orphan slugs & parity (`e2e_49`, `t2_32/33`):** Connected `T2` to the unified Step 1 FTS5 router (`"OCR factures" → ocr_document_ai`, `"LoRA" → fine_tuning`), separated canonical vs emerging skills in [`service.py`](../backend/domains/staffing/service.py) (zero orphan `must_have` rows), added `"GLOBAL"` + `normalize_city_name()` + `0.25` scoping FTE parity in [`cutover.py`](../backend/domains/staffing/cutover.py), and enriched `_build_active_plan_dict()` in [`talent/router.py`](../backend/domains/talent/router.py).
+12. **Mixed-project confirmed scoping duplication (`e2e_45`):** Preserved confirmed `REQ-*` rows in-place by index inside `persist_intake_result()` so completing a draft delivery alongside a confirmed scoping never duplicates the scoping phase.
+13. **Workshop `remote_ok → hard_onsite` R2 FTE enforcement (`e2e_47`):** Switching an ad-hoc workshop from remote (`0.0 FTE`) to `hard_onsite` now enforces the R2 `0.5 FTE` half-day presence/travel block automatically (and resets to `0.0 FTE` when relaxed back to remote).
+14. **Auto-generated `projects.title` sync + proactive client-name push (`e2e_41`, `e2e_44`):** Renaming `customer_name` updates auto-titled `projects.title` cleanly (`"Unnamed Customer..."` → `"Bouygues Staffing Engagement"`), and [`responder.py`](../backend/domains/intake/responder.py) proactively nudges for the client name (non-blocking) until named.
+15. **Casual speed slang hygiene (`e2e_41`):** Prevented French/English urgency slang (`"en 2spi"`, `"vite fait"`, `"asap"`) from being mis-extracted as `customer_name` or `emerging_skills`.
+
+*Reproducible artifacts:*
+- Offline full-stack CI (**159 passed in ~14s**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py))
+- Interactive HTML architecture & prompt docs: [`docs/ai-pipeline-v3.html`](ai-pipeline-v3.html), [`docs/request-lifecycle-graph.html`](request-lifecycle-graph.html), [`docs/prompts-review.html`](prompts-review.html)
+- Live **50-journey** full-stack reports (**50/50 = 100%** verified post-fixes):
+  - Core journeys `e2e_01..e2e_12`: [`e2e_live_20261215_222526.md`](../evals/results/e2e_live_20261215_222526.md), [`223745.md`](../evals/results/e2e_live_20261215_223745.md), [`224314.md`](../evals/results/e2e_live_20261215_224314.md)
+  - Chaotic twist journeys `e2e_13..e2e_24`: [`e2e_live_20261215_225811.md`](../evals/results/e2e_live_20261215_225811.md), [`225921.md`](../evals/results/e2e_live_20261215_225921.md)
+  - Stress & multilingual journeys `e2e_25..e2e_40`: [`e2e_live_20261215_231653.md`](../evals/results/e2e_live_20261215_231653.md), [`231901.md`](../evals/results/e2e_live_20261215_231901.md), [`232249.md`](../evals/results/e2e_live_20261215_232249.md), [`232455.md`](../evals/results/e2e_live_20261215_232455.md)
+  - Post-Router regression + **10 ultra-chaos journeys `e2e_41..e2e_50`** (10-turn weathervane marathon, FTE/mode ping-pong, domino swaps, Slack slang micro-bursts, mixed project, 6 date shifts + rollback, workshop yo-yo, parallel cancel, T2 FTS5 skills, router stress): [`e2e_live_20261216_110912.md`](../evals/results/e2e_live_20261216_110912.md), [`115103.md`](../evals/results/e2e_live_20261216_115103.md), [`115135.md`](../evals/results/e2e_live_20261216_115135.md), [`115520.md`](../evals/results/e2e_live_20261216_115520.md)
+
+```bash
+# Run all 159 offline unit + golden-trace + HTTP E2E tests (~14s, no API key needed):
+uv run pytest -q
+
+# Run all 50 live multi-role full-stack journeys against the real Mistral API:
+uv run python -m evals.e2e_live_journeys
+```

@@ -24,7 +24,10 @@ export default function StaffingManagerView({ projects, onRefresh }: Props) {
   const [loadingPlans, setLoadingPlans] = useState(false);
   const [collisionBanner, setCollisionBanner] = useState<string | null>(null);
   const [changeText, setChangeText] = useState("");
-  const [changeDate, setChangeDate] = useState("2026-02-24");
+  const [changeDate, setChangeDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  });
   const [changeLoading, setChangeLoading] = useState(false);
   const [changeResult, setChangeResult] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState<string | null>(null);

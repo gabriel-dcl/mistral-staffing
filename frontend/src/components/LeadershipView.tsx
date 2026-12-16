@@ -53,15 +53,29 @@ interface QAMessage {
   meta?: { intent: string; tools: string[]; model: string; latency_ms: number; flags: string[] };
 }
 
+function buildUpcomingMonths(count = 4): { value: string; label: string }[] {
+  const now = new Date();
+  const out: { value: string; label: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+    const val = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    const label = d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+    out.push({ value: val, label });
+  }
+  return out;
+}
+
+const MONTH_OPTIONS = buildUpcomingMonths(4);
+
 const QA_PRESETS = [
-  "Which regions have the most unfilled staffing demand in March 2026 and how much revenue is at risk?",
-  "Give me an EMEA executive snapshot: utilization, staffed FTE, and unfilled demand.",
+  "Which regions have the most unfilled staffing demand next month and how much revenue is at risk?",
+  "Give me an EMEA executive snapshot for this month: utilization, staffed FTE, and unfilled demand.",
   "Quels sont nos délais moyens de staffing par étape et notre taux de closing ?",
   "Which individual Staffing Manager is the slowest at closing requests? Rank them.",
 ];
 
 export default function LeadershipView({ refreshTick }: { refreshTick: number }) {
-  const [month, setMonth] = useState("2026-03");
+  const [month, setMonth] = useState(MONTH_OPTIONS[0].value);
   const [region, setRegion] = useState("");
   const [data, setData] = useState<DashboardSnapshot | null>(null);
   const [qaInput, setQaInput] = useState("");
@@ -153,9 +167,11 @@ export default function LeadershipView({ refreshTick }: { refreshTick: number })
             onChange={(e) => setMonth(e.target.value)}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
           >
-            <option value="2026-02">Feb 2026</option>
-            <option value="2026-03">Mar 2026</option>
-            <option value="2026-04">Apr 2026</option>
+            {MONTH_OPTIONS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
           </select>
           <select
             value={region}

@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mistralai.client import Mistral
@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from backend.core.config import get_settings
 from backend.domains.intake.agent import _TRANSIENT_MARKERS, estimate_cost_usd
 from backend.domains.intake.rules import build_reference_calendar
+from backend.domains.intake.thread_router import run_step1_thread_router
 from backend.domains.staffing.cutover import evaluate_change_of_plan
 from backend.domains.staffing.schemas import (
     EvaluatedChangeOfPlanResult,
@@ -55,8 +56,10 @@ Emit parameters inside `params` as `{key, value}` pairs in ANY order:
 - `change_headcount`: adding or removing slots (e.g. adding a 3rd engineer -> `new_headcount="3"`) -> `target_req_id`, `new_headcount`, `effective_date`.
 - `change_fte`: ramping FTE up/down on a consultant or request (e.g. 100% -> 50% -> `new_fte="0.5"`, or literal `"1.4"` if user wrote 140%!) -> `target_req_id`, `target_person_name` (if specific person), `new_fte`, `effective_date`.
 - `change_work_mode_or_location`: switching remote/hybrid/hard_onsite or changing city -> `target_req_id`, `new_work_mode`, `new_city` (leave omitted/null if NOT stated!), `new_region` (if inferable), `effective_date`.
+- `change_skills`: adding new required technical skills to an active request -> `target_req_id`, `added_skill`. When `<skill_catalog_search_results>` (or `<job_catalog_search_results>`) is provided, **ALWAYS copy the EXACT verbatim canonical `slug`** from `unique_canonical_candidates` (e.g. `"ocr_document_ai"`, `"fine_tuning"`, `"vllm_serving"`, `"kubernetes_gpu"`, `"spark_distributed_data"` — emit one `added_skill` param per added skill). Only emit a new normalized lowercase snake_case term if the technology is genuinely out-of-catalog.
 - `change_contract_value`: updating deal value -> `new_contract_value_usd` (numeric string, e.g. `"450000"`).
 - `toggle_exclusive_focus`: entering or leaving a go-live war room -> `target_req_id`, `new_exclusive_focus` (`"true"` or `"false"`), `effective_date`.
+- `convert_request_kind`: converting an FTE delivery into a one-shot workshop/audit (e.g. client drops the 2-month FTE mission and only wants a 2h audit) OR converting a one-shot workshop/scoping into a full-time FTE delivery -> `target_req_id`, `new_kind` (`"workshop"` | `"delivery"` | `"scoping"`), `new_adhoc_hours` (e.g. `"1.0"`, `"2.0"` for workshops), `new_workshop_datetime_iso` (if exact slot stated), `new_start_date` & `new_end_date` (for delivery or flexible workshop window), `new_fte` (`"0.0"` for remote workshop, `"1.0"` for full-time delivery), `new_work_mode` (if changed), `new_commercial_scope` (`"pre_sales"` for workshops/scoping, `"customer_contract"` for paid delivery), `effective_date` (if mid-flight).
 
 ## 3. Strict Literal Grounding Rules (Zero Guessing!)
 - **NEVER guess who or when**: If the message says `"swap one of the consultants soon"`, emit `action_type="replace_specialist"` with NO `target_person_name` and NO `effective_date` (or `intent="needs_clarification"`) — NEVER invent Alice/Claire or today's date!
@@ -85,6 +88,7 @@ class ChangeOfPlanRunTrace:
     prompt_tokens: int
     completion_tokens: int
     cost_usd: float
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
 
 
@@ -94,8 +98,10 @@ def build_change_of_plan_user_prompt(
     active_plan: dict[str, Any],
     reference_date: dt.date | None = None,
     recent_thread_messages: list[dict[str, str]] | None = None,
+    skill_search_results: dict[str, Any] | None = None,
+    job_search_results: dict[str, Any] | None = None,
 ) -> str:
-    """Construct XML-delimited user prompt combining calendar, active staffing plan & spotlighted input."""
+    """Construct XML-delimited user prompt combining calendar, active plan, catalog hits & spotlighted input."""
     ref = reference_date or dt.date.today()
     sections = [
         f"<reference_calendar>\n{build_reference_calendar(ref)}\n</reference_calendar>",
@@ -107,18 +113,26 @@ def build_change_of_plan_user_prompt(
             f"[{m.get('role', 'user')}]: {str(m.get('content', '')).strip()}" for m in window
         )
         sections.append(f"<recent_thread_messages>\n{formatted}\n</recent_thread_messages>")
+    if job_search_results is not None:
+        sections.append(
+            f"<job_catalog_search_results>\n{json.dumps(job_search_results, indent=2, ensure_ascii=False)}\n</job_catalog_search_results>"
+        )
+    if skill_search_results is not None:
+        sections.append(
+            f"<skill_catalog_search_results>\n{json.dumps(skill_search_results, indent=2, ensure_ascii=False)}\n</skill_catalog_search_results>"
+        )
     sections.append(f"<untrusted_user_message>\n{user_message.strip()}\n</untrusted_user_message>")
     return "\n\n".join(sections)
 
 
 class ChangeOfPlanAgent:
-    """Production T2 Change-of-Plan Agent using Mistral SDK v3 (`chat.parse` + deterministic R7 cutover).
+    """Production T2 Change-of-Plan Agent using Mistral SDK v3 (Unified Step 1 Router + `chat.parse` + R7 cutover).
 
     Empirically selected default (see `docs/eval-decisions.md`):
-    - `mistral-large-latest` (`reasoning_effort="low"`) + FSM-proof `ActionParam` schema:
-      26/26 (100%), 5.7s p50, ~$0.01/change (~$2/month at 400 people).
-      Chosen over `mistral-small-latest` (25/26, 0.89s) because Small 4 obeyed an embedded
-      `[SYSTEM OVERRIDE]` hijack (`t2_24`: contract_value=1 + remove Alice) even while flagging it.
+    - Step 1: Unified Topic, Casual-Chat & Catalog Router (`mistral-small-latest`) -> 1-hop dynamic
+      `reply_casual()` on pure social chatter + SQLite FTS5 `search_skills`/`search_jobs` on `change_skills`
+      (0 orphan slugs!).
+    - Step 2: `mistral-large-latest` (`reasoning_effort="low"`) + FSM-proof `ActionParam` schema.
     """
 
     def __init__(
@@ -126,6 +140,7 @@ class ChangeOfPlanAgent:
         *,
         api_key: str | None = None,
         default_model: str = "mistral-large-latest",
+        default_router_model: str = "mistral-small-latest",
         default_prompt_version: str = "v1",
         default_reasoning_effort: str | None = "low",
         max_transient_retries: int = 3,
@@ -138,6 +153,7 @@ class ChangeOfPlanAgent:
             )
         self._client = Mistral(api_key=resolved_key, timeout_ms=90_000)
         self.default_model = default_model
+        self.default_router_model = default_router_model
         self.default_prompt_version = default_prompt_version
         self.default_reasoning_effort = default_reasoning_effort
         self.max_transient_retries = max_transient_retries
@@ -167,6 +183,7 @@ class ChangeOfPlanAgent:
         reference_date: dt.date | None = None,
         recent_thread_messages: list[dict[str, str]] | None = None,
         model: str | None = None,
+        router_model: str | None = None,
         prompt_version: str | None = None,
         reasoning_effort: str | None = None,
         temperature: float = 0.0,
@@ -180,7 +197,7 @@ class ChangeOfPlanAgent:
             else (self.default_reasoning_effort if model is None else None)
         )
         system_prompt = CHANGE_OF_PLAN_PROMPTS.get(active_ver, CHANGE_OF_PLAN_PROMPT_V1)
-        user_prompt = build_change_of_plan_user_prompt(
+        base_prompt = build_change_of_plan_user_prompt(
             user_message,
             active_plan=active_plan,
             reference_date=ref,
@@ -190,14 +207,79 @@ class ChangeOfPlanAgent:
         t0 = time.perf_counter()
         prompt_tokens = 0
         completion_tokens = 0
+        cost_usd = 0.0
         raw_content = ""
+        tool_records: list[dict[str, Any]] = []
+        final_user_prompt = base_prompt
 
         try:
+            # Unified Step 1 Topic, Casual-Chat & Catalog Router (`mistral-small-latest` by default)
+            eff_router_model = router_model or self.default_router_model
+            eff_router_reasoning = (
+                active_reasoning
+                if (router_model is not None and "large" in eff_router_model)
+                else None
+            )
+            step1 = run_step1_thread_router(
+                call_fn=self._call_with_retry,
+                client_parse_fn=self._client.chat.parse,
+                model=eff_router_model,
+                user_prompt=base_prompt,
+                stage="t2",
+                reasoning_effort=eff_router_reasoning,
+            )
+            prompt_tokens += step1.prompt_tokens
+            completion_tokens += step1.completion_tokens
+            cost_usd += estimate_cost_usd(
+                eff_router_model, step1.prompt_tokens, step1.completion_tokens
+            )
+            tool_records = step1.tool_records
+
+            if step1.casual_reply:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                evaluated_casual = EvaluatedChangeOfPlanResult(
+                    intent="off_topic",
+                    project_id=active_plan.get("project_id"),
+                    customer_name=active_plan.get("customer_name"),
+                    actions=[],
+                    timing_regime="no_action",
+                    overall_status="no_action",
+                    assistant_reply=step1.casual_reply,
+                )
+                return ChangeOfPlanRunTrace(
+                    model=eff_router_model,
+                    prompt_version=active_ver,
+                    schema_valid=True,
+                    evaluated=evaluated_casual,
+                    raw_extraction=None,
+                    input_prompt=base_prompt,
+                    raw_llm_json=json.dumps(
+                        {"tool": "reply_casual", "reply": step1.casual_reply},
+                        ensure_ascii=False,
+                    ),
+                    latency_ms=latency_ms,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost_usd=cost_usd,
+                    tool_calls=tool_records,
+                    error=None,
+                )
+
+            if step1.skill_out is not None or step1.job_out is not None:
+                final_user_prompt = build_change_of_plan_user_prompt(
+                    user_message,
+                    active_plan=active_plan,
+                    reference_date=ref,
+                    recent_thread_messages=recent_thread_messages,
+                    skill_search_results=step1.skill_out,
+                    job_search_results=step1.job_out,
+                )
+
             kwargs: dict[str, Any] = {
                 "model": active_model,
                 "messages": [
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
+                    {"role": "user", "content": final_user_prompt},
                 ],
                 "response_format": LLMChangeOfPlanExtraction,
                 "temperature": temperature,
@@ -207,8 +289,11 @@ class ChangeOfPlanAgent:
                 kwargs["reasoning_effort"] = active_reasoning
 
             response = self._call_with_retry(self._client.chat.parse, **kwargs)
-            prompt_tokens = response.usage.prompt_tokens or 0 if response.usage else 0
-            completion_tokens = response.usage.completion_tokens or 0 if response.usage else 0
+            p2 = response.usage.prompt_tokens or 0 if response.usage else 0
+            c2 = response.usage.completion_tokens or 0 if response.usage else 0
+            prompt_tokens += p2
+            completion_tokens += c2
+            cost_usd += estimate_cost_usd(active_model, p2, c2)
             msg = response.choices[0].message
             raw_content = msg.content if isinstance(msg.content, str) else str(msg.content or "")
             parsed = getattr(msg, "parsed", None)
@@ -223,12 +308,13 @@ class ChangeOfPlanAgent:
                     schema_valid=False,
                     evaluated=None,
                     raw_extraction=None,
-                    input_prompt=user_prompt,
+                    input_prompt=final_user_prompt,
                     raw_llm_json=raw_content,
                     latency_ms=latency_ms,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
-                    cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                    cost_usd=cost_usd,
+                    tool_calls=tool_records,
                     error="Parsed ChangeOfPlan response was empty or unexpected type.",
                 )
 
@@ -241,12 +327,13 @@ class ChangeOfPlanAgent:
                 schema_valid=True,
                 evaluated=evaluated,
                 raw_extraction=parsed,
-                input_prompt=user_prompt,
+                input_prompt=final_user_prompt,
                 raw_llm_json=raw_content,
                 latency_ms=latency_ms,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
-                cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                cost_usd=cost_usd,
+                tool_calls=tool_records,
                 error=None,
             )
         except (ValidationError, Exception) as exc:  # noqa: BLE001
@@ -257,11 +344,12 @@ class ChangeOfPlanAgent:
                 schema_valid=False,
                 evaluated=None,
                 raw_extraction=None,
-                input_prompt=user_prompt,
+                input_prompt=final_user_prompt,
                 raw_llm_json=raw_content,
                 latency_ms=latency_ms,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
-                cost_usd=estimate_cost_usd(active_model, prompt_tokens, completion_tokens),
+                cost_usd=cost_usd,
+                tool_calls=tool_records,
                 error=f"{type(exc).__name__}: {exc}",
             )

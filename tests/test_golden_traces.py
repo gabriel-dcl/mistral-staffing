@@ -427,3 +427,250 @@ def test_variants_2a_2b_2c_workshops_exclusive_focus_onsite_and_ics() -> None:
         start_iso="2026-03-05T14:00:00+01:00",
     )
     assert "calendar.google.com/calendar/render" in gcal
+
+
+def test_global_region_matching_and_emerging_skill_honest_scarcity() -> None:
+    """Verify region='GLOBAL' matches across all 4 regions AND emerging skills (e.g. UX/UI) don't match unrelated AI engineers."""
+    conn = connect(":memory:")
+    seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
+
+    # 1. GLOBAL remote RAG workshop matches specialists across multiple regions (EMEA, NA, APAC, LATAM)
+    global_rag = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="WorldwideAI",
+            requests=[
+                LLMExtractedRequest(
+                    kind="workshop",
+                    adhoc_hours=1.0,
+                    start_date="2026-02-16",
+                    end_date="2026-02-28",
+                    region="GLOBAL",
+                    work_mode="remote_ok",
+                    primary_skill_slugs=["rag"],
+                )
+            ],
+        )
+    )
+    req_global = persist_intake_result(conn, global_rag)["request_ids"][0]
+    cands_global = match_candidates_for_request(conn, req_global, limit=100)
+    matched_regions = {c.region for c in cands_global}
+    assert len(matched_regions) >= 2  # Spans multiple regions without cross-region fallback!
+
+    # 2. Emerging non-taxonomy skill (UX/UI design) with 0 matching bios -> 0 fake candidates -> honest is_unfilled=True!
+    ux_audit = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="EDF",
+            requests=[
+                LLMExtractedRequest(
+                    kind="workshop",
+                    adhoc_hours=1.0,
+                    start_date="2026-02-16",
+                    end_date="2026-02-28",
+                    region="GLOBAL",
+                    work_mode="remote_ok",
+                    primary_skill_slugs=[],
+                    emerging_skills=["ux_ui_design"],
+                    bio_keywords=["ux", "ui", "figma", "wireframing"],
+                )
+            ],
+        )
+    )
+    req_ux = persist_intake_result(conn, ux_audit)["request_ids"][0]
+    ux_plans = generate_staffing_plans(conn, req_ux)
+    assert ux_plans["candidates"] == []
+    assert ux_plans["is_unfilled"] is True
+
+
+def test_plan_b3_date_shift_never_recommends_shifting_same_already_free_person() -> None:
+    """SNCF dogfooding trace: if Elena Vance is already 100% free on exact dates (partial skill fit 53/100),
+    propose Plan A on exact dates — NEVER an absurd 'Shift +2w' for the exact same Elena Vance!"""
+    conn = connect(":memory:")
+    seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
+    sncf = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="SNCF",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    headcount_needed=1,
+                    fte_per_slot=1.0,
+                    start_date="2026-03-31",
+                    end_date="2026-04-02",
+                    region="EMEA",
+                    city="Paris",
+                    work_mode="hard_onsite",
+                    primary_skill_slugs=["data_pipelines", "spark_distributed_data", "sql_analytics"],
+                    adjacent_skill_slugs=["python", "feature_engineering"],
+                    bio_keywords=["data analytics", "sql", "python"],
+                )
+            ],
+        )
+    )
+    req_sncf = persist_intake_result(conn, sncf)["request_ids"][0]
+    out = generate_staffing_plans(conn, req_sncf)
+    assert out["plans"]
+    assert out["plans"][0]["strategy"] == "nominal"
+    assert out["plans"][0]["proposed_start_date"] == "2026-03-31"
+    assert out["plans"][0]["proposed_end_date"] == "2026-04-02"
+    top_person = out["plans"][0]["slots"][0]["person_name"]
+    assert top_person
+    # Verify NO redundant date_shift proposing the exact same already-free #1 specialist!
+    for p in out["plans"]:
+        if p["strategy"] == "date_shift":
+            assert {s["person_name"] for s in p["slots"]} != {top_person}
+
+
+def test_weighted_skill_dot_product_ranks_fde_plus_data_without_hr_title_bias() -> None:
+    """Verify weighted pure-skill dot product: (Data + FDE skills) > (Data-only) > (FDE without Data),
+    and an 'Applied AI Engineer' with identical skills ranks identically to an 'FDE' (100% pure skills!)."""
+    conn = connect(":memory:")
+    seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
+    from backend.core.seed import _insert_person
+
+    # Seed 3 controlled Paris candidates free in Mar 2026 with deliberately different HR titles!
+    _insert_person(
+        conn,
+        person_id="P-TEST-HYBRID-AIE",
+        full_name="Camille Hybrid",
+        email="camille.hybrid@test.ai",
+        role_title="Senior Applied AI Engineer",  # NOT titled FDE!
+        seniority="senior",
+        region="EMEA",
+        city="Paris",
+        tz_offset=1.0,
+        bio="Ships production SQL analytics, data pipelines, FastAPI backends, RAG, and client architecture.",
+        open_to_adhoc=1,
+        skills={
+            "sql_analytics": 5,
+            "data_pipelines": 5,
+            "python": 5,
+            "backend_api": 5,
+            "rag": 4,
+            "agentic_workflows": 4,
+            "presales_architecture": 4,
+        },
+        languages=[("en", "fluent"), ("fr", "native")],
+    )
+    _insert_person(
+        conn,
+        person_id="P-TEST-DATA-ONLY",
+        full_name="Lucas DataOnly",
+        email="lucas.data@test.ai",
+        role_title="Senior Data Engineer",
+        seniority="senior",
+        region="EMEA",
+        city="Paris",
+        tz_offset=1.0,
+        bio="SQL analytics and data pipelines engineer.",
+        open_to_adhoc=1,
+        skills={"sql_analytics": 5, "data_pipelines": 5, "python": 4},
+        languages=[("en", "fluent"), ("fr", "native")],
+    )
+    _insert_person(
+        conn,
+        person_id="P-TEST-FDE-NODATA",
+        full_name="Hugo FdeNoData",
+        email="hugo.fde@test.ai",
+        role_title="Senior Forward Deployed Engineer (FDE)",  # Titled FDE, ZERO data analytics!
+        seniority="senior",
+        region="EMEA",
+        city="Paris",
+        tz_offset=1.0,
+        bio="Forward Deployed Engineer building RAG and agentic backends.",
+        open_to_adhoc=1,
+        skills={"python": 5, "backend_api": 5, "rag": 5, "agentic_workflows": 5, "presales_architecture": 5},
+        languages=[("en", "fluent"), ("fr", "native")],
+    )
+    conn.commit()
+
+    ev = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="SNCF",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    start_date="2026-03-02",
+                    end_date="2026-03-27",
+                    region="EMEA",
+                    city="Paris",
+                    work_mode="hard_onsite",
+                    matched_job_slugs=["fde"],
+                    primary_skill_slugs=["sql_analytics", "data_pipelines"],
+                )
+            ],
+        )
+    )
+    rid = persist_intake_result(conn, ev)["request_ids"][0]
+    cands = {c.person_id: c for c in match_candidates_for_request(conn, rid, limit=50)}
+    assert cands["P-TEST-HYBRID-AIE"].skill_score > cands["P-TEST-DATA-ONLY"].skill_score
+    assert cands["P-TEST-DATA-ONLY"].skill_score > cands["P-TEST-FDE-NODATA"].skill_score
+    assert cands["P-TEST-HYBRID-AIE"].skill_score >= 85.0
+
+
+def test_update_proposed_request_supersedes_old_plan_without_duplicating_requests() -> None:
+    """When AL changes headcount (1 -> 2) while a plan is PROPOSED (pre-confirmation),
+    supersede the old 1x plan + release its R5 soft-hold and keep ONLY ONE active 2x request!"""
+    conn = connect(":memory:")
+    seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
+    ev1 = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="AirFrance",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    headcount_needed=1,
+                    fte_per_slot=1.0,
+                    start_date="2026-03-02",
+                    end_date="2026-04-30",
+                    region="EMEA",
+                    city="Paris",
+                    work_mode="hard_onsite",
+                    matched_job_slugs=["applied_ai_engineer"],
+                )
+            ],
+        )
+    )
+    saved1 = persist_intake_result(conn, ev1)
+    pid = saved1["project_id"]
+    rid1 = saved1["request_ids"][0]
+    plans1 = generate_staffing_plans(conn, rid1)
+    prop1 = propose_plan_for_request(conn, request_id=rid1, plan_dict=plans1["plans"][0])
+
+    # Now AL updates headcount from 1 -> 2 before confirmation!
+    ev2 = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="clarification_reply",
+            customer_name="AirFrance",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    headcount_needed=2,
+                    fte_per_slot=1.0,
+                    start_date="2026-03-02",
+                    end_date="2026-04-30",
+                    region="EMEA",
+                    city="Paris",
+                    work_mode="hard_onsite",
+                    matched_job_slugs=["applied_ai_engineer"],
+                )
+            ],
+        )
+    )
+    persist_intake_result(conn, ev2, project_id=pid)
+
+    active_reqs = conn.execute(
+        "SELECT id, status, headcount_needed FROM staffing_requests WHERE project_id = ? AND status != 'cancelled'",
+        (pid,),
+    ).fetchall()
+    assert len(active_reqs) == 1
+    assert active_reqs[0]["headcount_needed"] == 2
+    assert active_reqs[0]["status"] == "ready"
+    old_plan = conn.execute("SELECT al_approval_status FROM staffing_plans WHERE id = ?", (prop1["plan_id"],)).fetchone()
+    assert old_plan["al_approval_status"] == "superseded"
+    old_allocs = conn.execute("SELECT status FROM allocations WHERE request_id = ?", (rid1,)).fetchall()
+    assert all(a["status"] == "cancelled" for a in old_allocs)

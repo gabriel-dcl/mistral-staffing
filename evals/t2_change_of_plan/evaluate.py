@@ -220,6 +220,17 @@ def check_change_assertions(
             )
         )
 
+    if "added_skills_must_include" in expected:
+        got_skills = {sk for a in actions for sk in (a.added_skills or [])}
+        missing_sk = [s for s in expected["added_skills_must_include"] if s not in got_skills]
+        assertions.append(
+            AssertionResult(
+                name="added_skills_canonical",
+                passed=len(missing_sk) == 0,
+                details=f"got={sorted(got_skills)}, missing={missing_sk}",
+            )
+        )
+
     if "cutover_date" in expected:
         assertions.append(
             AssertionResult(

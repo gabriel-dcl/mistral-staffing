@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mistral Staffing — Pipeline Agent IA : V1 (AS-IS) vs Cible (Topic &amp; Casual Router + T1 / T1b / T2)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --card: #172133;
+      --card-hover: #1e2b42;
+      --border: #293548;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --orange: #f97316;
+      --blue: #38bdf8;
+      --green: #10b981;
+      --purple: #a78bfa;
+      --red: #f43f5e;
+      --amber: #f59e0b;
+      --dim: 0.2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 16px 26px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(17, 24, 39, 0.94);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-badge {
+      width: 34px; height: 34px; border-radius: 8px;
+      background: linear-gradient(135deg, #f97316, #fb923c);
+      display: grid; place-items: center;
+      font-weight: 800; color: #0b1120; font-size: 16px;
+    }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+
+    .view-toggle {
+      display: flex; gap: 4px; background: #0f172a; padding: 4px;
+      border-radius: 10px; border: 1px solid var(--border);
+    }
+    .view-btn {
+      border: none; background: transparent; color: var(--muted);
+      padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: all 0.15s;
+    }
+    .view-btn.active { background: var(--orange); color: #0b1120; }
+    .view-btn:hover:not(.active) { color: var(--text); }
+
+    .toolbar {
+      padding: 12px 26px;
+      border-bottom: 1px solid var(--border);
+      background: #0e1627;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .toolbar-label {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.06em; color: var(--muted); margin-right: 4px;
+    }
+    .sc-btn {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 6px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .sc-btn:hover { border-color: var(--orange); background: var(--card-hover); }
+    .sc-btn.active {
+      background: rgba(249, 115, 22, 0.18);
+      border-color: var(--orange);
+      color: #fdba74;
+    }
+
+    .delta-bar {
+      padding: 12px 26px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(90deg, rgba(244,63,94,0.06) 0%, rgba(17,24,39,0.92) 48%, rgba(16,185,129,0.08) 100%);
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 18px;
+      align-items: center;
+    }
+    .delta-side { display: flex; flex-direction: column; gap: 4px; }
+    .delta-tag {
+      font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.07em;
+    }
+    .delta-tag.asis { color: #fb7185; }
+    .delta-tag.v3 { color: #34d399; }
+    .delta-val { font-size: 13px; font-weight: 600; color: var(--text); }
+    .delta-sub { font-size: 12px; color: var(--muted); line-height: 1.4; }
+    .delta-vs {
+      padding: 6px 12px; border-radius: 8px; font-size: 11px; font-weight: 800;
+      background: rgba(167, 139, 250, 0.16); border: 1px solid rgba(167, 139, 250, 0.48);
+      color: #ddd6fe; text-align: center; white-space: nowrap;
+    }
+
+    main {
+      flex: 1;
+      padding: 18px 22px 24px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    main.only-asis { grid-template-columns: 1fr; max-width: 920px; width: 100%; margin: 0 auto; }
+    main.only-v3 { grid-template-columns: 1fr; max-width: 920px; width: 100%; margin: 0 auto; }
+    main.only-asis .col-v3 { display: none; }
+    main.only-v3 .col-asis { display: none; }
+
+    @media (max-width: 1180px) {
+      main { grid-template-columns: 1fr; }
+      .delta-bar { grid-template-columns: 1fr; gap: 10px; }
+      .delta-vs { justify-self: start; }
+    }
+
+    .graph-panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .graph-panel.asis-panel { border-top: 3px solid var(--red); }
+    .graph-panel.v3-panel { border-top: 3px solid var(--green); }
+
+    .panel-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.65);
+    }
+    .panel-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+    .pill {
+      font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em;
+      padding: 3px 8px; border-radius: 999px;
+    }
+    .pill-red { background: rgba(244,63,94,0.16); color: #fda4af; border: 1px solid rgba(244,63,94,0.4); }
+    .pill-green { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
+    .panel-sub { font-size: 11.5px; color: var(--muted); }
+
+    .svg-wrap { padding: 10px 8px 14px; width: 100%; overflow-x: auto; }
+    svg.diagram { width: 100%; height: auto; display: block; user-select: none; }
+
+    .node { cursor: pointer; transition: opacity 0.2s ease, filter 0.2s ease; }
+    .node:hover rect.box { filter: brightness(1.18); }
+    .node.selected rect.box { stroke-width: 2.6; filter: drop-shadow(0 0 8px rgba(249,115,22,0.45)); }
+    .node.dimmed { opacity: var(--dim); }
+    .edge { transition: opacity 0.2s ease, stroke-width 0.2s ease; }
+    .edge.dimmed { opacity: 0.14; }
+    .edge.active {
+      stroke-width: 3 !important;
+      filter: drop-shadow(0 0 5px rgba(249,115,22,0.65));
+    }
+    .edge-label { transition: opacity 0.2s ease; }
+    .edge-label.dimmed { opacity: 0.14; }
+
+    .bottom-section {
+      padding: 0 22px 26px;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 0.95fr;
+      gap: 16px;
+    }
+    @media (max-width: 1200px) {
+      .bottom-section { grid-template-columns: 1fr; }
+    }
+    .inspector, .summary-card, .adr-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+    }
+    .adr-card { border-top: 2px solid var(--amber); }
+    .summary-card { border-top: 2px solid var(--purple); }
+    .sec-title {
+      margin: 0 0 10px; font-size: 11.5px; font-weight: 800;
+      text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .insp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .insp-name { font-size: 14.5px; font-weight: 700; color: var(--text); }
+    .insp-badge {
+      font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+      background: rgba(56,189,248,0.14); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35);
+    }
+    .insp-badge.warn { background: rgba(244,63,94,0.15); color: #fda4af; border-color: rgba(244,63,94,0.4); }
+    .insp-badge.ok { background: rgba(16,185,129,0.15); color: #6ee7b7; border-color: rgba(16,185,129,0.4); }
+    .insp-badge.purple { background: rgba(167,139,250,0.16); color: #ddd6fe; border-color: rgba(167,139,250,0.4); }
+    .insp-desc { margin: 0 0 10px; font-size: 12.5px; color: #cbd5e1; line-height: 1.5; }
+    .insp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+    .kv {
+      background: #0e1627; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+    }
+    .kv-k { font-size: 9.5px; font-weight: 700; text-transform: uppercase; color: var(--muted); }
+    .kv-v { font-size: 11.5px; font-weight: 600; color: var(--text); margin-top: 2px; word-break: break-word; }
+
+    .diff-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+    .diff-item {
+      background: #0e1627; border: 1px solid var(--border); border-radius: 9px;
+      padding: 8px 11px; font-size: 12px; line-height: 1.45; color: #cbd5e1;
+    }
+    .diff-item strong { color: var(--text); }
+    .diff-item.rej { border-left: 3px solid var(--amber); }
+    .diff-item.dec { border-left: 3px solid var(--purple); }
+
+    .legend {
+      display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+      padding: 10px 26px; border-top: 1px solid var(--border);
+      background: #0d1525; font-size: 11.5px; color: var(--muted);
+    }
+    .leg-item { display: flex; align-items: center; gap: 6px; }
+    .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-badge">M</div>
+    <div>
+      <h1>Pipeline Agent IA — V1 (AS-IS) vs Cible Validée : <code>chat.parse(RouterDecision)</code> + T1 / T1b / T2</h1>
+      <p>Bench live : <strong>54/54 T1 · 38/38 T1b · 33/33 T2 = 125/125 (100%)</strong> · Casual <code>~0.6s</code> (0 regex) · T2 FTS5 <code>0 orphelin</code></p>
+    </div>
+  </div>
+  <div class="view-toggle">
+    <button class="view-btn active" onclick="setView('both', this)">V1 vs Cible</button>
+    <button class="view-btn" onclick="setView('asis', this)">V1 (AS-IS)</button>
+    <button class="view-btn" onclick="setView('v3', this)">Cible seule</button>
+  </div>
+</header>
+
+<div class="toolbar">
+  <span class="toolbar-label">Scénarios tracés :</span>
+  <button class="sc-btn active" data-sc="all" onclick="selectScenario('all', this)">Vue complète</button>
+  <button class="sc-btn" data-sc="casual_t1" onclick="selectScenario('casual_t1', this)">💬 T1 "Salut, ça va ?"</button>
+  <button class="sc-btn" data-sc="casual_t2" onclick="selectScenario('casual_t2', this)">🎉 T2 "Shoutout Alice &amp; Claire !"</button>
+  <button class="sc-btn" data-sc="t1_fde" onclick="selectScenario('t1_fde', this)">🆕 T1 "FDE data analytics"</button>
+  <button class="sc-btn" data-sc="ux_trap" onclick="selectScenario('ux_trap', this)">🛡️ T1 "Staffer un UX !" (Anti-FP)</button>
+  <button class="sc-btn" data-sc="t1b_parallel" onclick="selectScenario('t1b_parallel', this)">✏️ T1b "Ajoute data viz //"</button>
+  <button class="sc-btn" data-sc="t2_skills" onclick="selectScenario('t2_skills', this)">🚨 T2 "Ajoute OCR factures"</button>
+  <button class="sc-btn" data-sc="qa_whatif" onclick="selectScenario('qa_whatif', this)">❓ T2 "Et si 16/03 ?" (Q&amp;A)</button>
+</div>
+
+<div class="delta-bar" id="deltaBar">
+  <div class="delta-side">
+    <span class="delta-tag asis">V1 (AS-IS · ACTUEL)</span>
+    <span class="delta-val" id="dAsisTitle">Pas de router unifié · 2× Large 4 sur "Salut !" · T2 sans FTS5</span>
+    <span class="delta-sub" id="dAsisSub">Step 1 asymétrique (Large 4 sur T1, Small 4 sur T1b, absent sur T2), SKIP_TOOLS jeté, et T2 devine les slugs de mémoire.</span>
+  </div>
+  <div class="delta-vs" id="dVs">ROUTER TOPIC/CASUAL<br/>+ ARCHI 1 ISOLÉE</div>
+  <div class="delta-side">
+    <span class="delta-tag v3">CIBLE · TOPIC &amp; CASUAL ROUTER SUR T1 / T1b / T2</span>
+    <span class="delta-val" id="dV3Title">1 seule porte LLM (Small 4 · ~0.45s · 0 regex) → 3 contrats Large 4 spécialisés</span>
+    <span class="delta-sub" id="dV3Sub">Casual LLM vivant en ~0.45s sur T1/T1b/T2, FTS5 partagé jusque dans T2 (0 orphelin), et séparation stricte T1/T1b/T2 conservée (zéro méga-prompt).</span>
+  </div>
+</div>
+
+<main id="mainGrid">
+  <!-- ==================== V1 (AS-IS) PANEL ==================== -->
+  <section class="graph-panel asis-panel col-asis">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title">V1 · Architecture Actuelle <span class="pill pill-red">AS-IS</span></div>
+        <div class="panel-sub">3 entrées différentes · 4.1s sur "Salut !" · T2 sans FTS5</div>
+      </div>
+    </div>
+    <div class="svg-wrap">
+      <svg class="diagram" viewBox="0 0 760 760" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr-gray-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+          </marker>
+          <marker id="arr-red-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e"/>
+          </marker>
+          <marker id="arr-amber-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+          </marker>
+          <marker id="arr-green-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+          </marker>
+          <marker id="arr-orange-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316"/>
+          </marker>
+        </defs>
+
+        <text x="16" y="15" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">ENTRÉE &amp; ROUTAGE ÉTAT</text>
+        <line x1="16" y1="186" x2="744" y2="186" stroke="#1e293b" stroke-dasharray="4 4"/>
+        <text x="16" y="199" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">STEP 1 · ASYMÉTRIQUE (0 SORTIE CASUAL)</text>
+        <line x1="16" y1="302" x2="744" y2="302" stroke="#1e293b" stroke-dasharray="4 4"/>
+        <text x="16" y="315" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">STEP 2 · 3 CONTRATS CHAT.PARSE (LARGE 4)</text>
+        <line x1="16" y1="438" x2="744" y2="438" stroke="#1e293b" stroke-dasharray="4 4"/>
+        <text x="16" y="451" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">MOTEUR DÉTERMINISTE &amp; RESTITUTION UX</text>
+
+        <!-- EDGES V1 -->
+        <path id="ae_in_sw" class="edge" d="M 380 74 L 380 104" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-gray-a)"/>
+        <path id="ae_sw_t1r" class="edge" d="M 270 162 L 270 176 L 132 176 L 132 204" stroke="#f97316" stroke-width="2" fill="none" marker-end="url(#arr-orange-a)"/>
+        <path id="ae_sw_t1br" class="edge" d="M 380 162 L 380 204" stroke="#38bdf8" stroke-width="2" fill="none" marker-end="url(#arr-gray-a)"/>
+        <path id="ae_sw_t2n" class="edge" d="M 490 162 L 490 176 L 628 176 L 628 214" stroke="#f43f5e" stroke-width="2" fill="none" marker-end="url(#arr-red-a)"/>
+
+        <path id="ae_t1r_t1e" class="edge" d="M 132 284 L 132 322" stroke="#f43f5e" stroke-width="2" fill="none" marker-end="url(#arr-red-a)"/>
+        <text id="al_t1r_t1e" class="edge-label" x="140" y="306" fill="#fda4af" font-size="10" font-weight="600">SKIP_TOOLS jeté ! (2× L4)</text>
+
+        <path id="ae_t1br_t1be" class="edge" d="M 380 284 L 380 322" stroke="#38bdf8" stroke-width="2" fill="none" marker-end="url(#arr-gray-a)"/>
+        <path id="ae_t2n_t2e" class="edge" d="M 628 274 L 628 322" stroke="#f43f5e" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-red-a)"/>
+
+        <path id="ae_t1e_no" class="edge" d="M 110 416 L 110 460" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-a)"/>
+        <path id="ae_t1be_no" class="edge" d="M 320 416 L 320 432 L 155 432 L 155 460" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-a)"/>
+        <path id="ae_t2e_no" class="edge" d="M 550 416 L 550 432 L 195 432 L 195 460" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-a)"/>
+
+        <path id="ae_t1e_py" class="edge" d="M 175 416 L 175 444 L 350 444 L 350 460" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-a)"/>
+        <path id="ae_t1be_py" class="edge" d="M 410 416 L 410 460" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-a)"/>
+        <path id="ae_t2e_py" class="edge" d="M 628 416 L 628 460" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-a)"/>
+
+        <path id="ae_py_resp" class="edge" d="M 510 526 L 510 564" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-a)"/>
+        <path id="ae_resp_out" class="edge" d="M 510 630 L 510 658 L 460 658 L 460 682" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-a)"/>
+        <path id="ae_no_out" class="edge" d="M 134 524 L 134 658 L 300 658 L 300 682" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-a)"/>
+
+        <!-- NODES V1 -->
+        <g id="a_in" class="node" onclick="inspectNode('a_in')">
+          <rect class="box" x="215" y="22" width="330" height="52" rx="10" fill="#172133" stroke="#64748b" stroke-width="1.6"/>
+          <text x="380" y="44" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Message Utilisateur (Account Lead)</text>
+          <text x="380" y="62" text-anchor="middle" fill="#94a3b8" font-size="11">POST /api/intake/threads/{id}/message</text>
+        </g>
+
+        <g id="a_db_switch" class="node" onclick="inspectNode('a_db_switch')">
+          <rect class="box" x="165" y="106" width="430" height="56" rx="10" fill="#132238" stroke="#38bdf8" stroke-width="1.6"/>
+          <text x="380" y="129" text-anchor="middle" fill="#e0f2fe" font-size="12.5" font-weight="700">Switch État BDD (Python · router.py)</text>
+          <text x="380" y="148" text-anchor="middle" fill="#fca5a5" font-size="10.5">Arrive avant tout triage · ⚠️ doublon scoping sur projet mixte</text>
+        </g>
+
+        <g id="a_t1_r" class="node" onclick="inspectNode('a_t1_r')">
+          <rect class="box" x="24" y="206" width="216" height="78" rx="10" fill="#231820" stroke="#f43f5e" stroke-width="1.8"/>
+          <rect x="34" y="214" width="102" height="18" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="85" y="227" text-anchor="middle" fill="#fdba74" font-size="10" font-weight="800">LARGE 4 (r=low)</text>
+          <text x="132" y="250" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T1 Catalog Router</text>
+          <text x="132" y="269" text-anchor="middle" fill="#fda4af" font-size="10.5">⚠️ 0 casual exit → 2× Large 4</text>
+        </g>
+
+        <g id="a_t1b_r" class="node" onclick="inspectNode('a_t1b_r')">
+          <rect class="box" x="272" y="206" width="216" height="78" rx="10" fill="#172436" stroke="#38bdf8" stroke-width="1.6"/>
+          <rect x="282" y="214" width="96" height="18" rx="4" fill="rgba(56,189,248,0.2)"/>
+          <text x="330" y="227" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="800">SMALL 4 (~0.45s)</text>
+          <text x="380" y="250" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T1b Catalog Router</text>
+          <text x="380" y="269" text-anchor="middle" fill="#fcd34d" font-size="10.5">⚠️ 0 casual exit · non eval-gated</text>
+        </g>
+
+        <g id="a_t2_none" class="node" onclick="inspectNode('a_t2_none')">
+          <rect class="box" x="520" y="216" width="216" height="58" rx="10" fill="#23151d" stroke="#f43f5e" stroke-width="1.6" stroke-dasharray="6 4"/>
+          <text x="628" y="240" text-anchor="middle" fill="#fda4af" font-size="12" font-weight="800">⚠️ AUCUN ROUTER</text>
+          <text x="628" y="259" text-anchor="middle" fill="#fca5a5" font-size="10.5">T2 devine les slugs de mémoire</text>
+        </g>
+
+        <g id="a_t1_e" class="node" onclick="inspectNode('a_t1_e')">
+          <rect class="box" x="24" y="324" width="216" height="92" rx="10" fill="#1e1b2e" stroke="#f97316" stroke-width="1.6"/>
+          <rect x="34" y="332" width="92" height="18" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="80" y="345" text-anchor="middle" fill="#fdba74" font-size="10" font-weight="800">LARGE 4 · parse</text>
+          <text x="132" y="366" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T1 Extractor</text>
+          <text x="132" y="384" text-anchor="middle" fill="#cbd5e1" font-size="10.5">LLMIntakeExtraction (54/54)</text>
+          <text x="132" y="401" text-anchor="middle" fill="#fda4af" font-size="10.5">Réveillé pour rien sur "Salut !"</text>
+        </g>
+
+        <g id="a_t1b_e" class="node" onclick="inspectNode('a_t1b_e')">
+          <rect class="box" x="272" y="324" width="216" height="92" rx="10" fill="#1e1b2e" stroke="#f97316" stroke-width="1.6"/>
+          <rect x="282" y="332" width="92" height="18" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="328" y="345" text-anchor="middle" fill="#fdba74" font-size="10" font-weight="800">LARGE 4 · parse</text>
+          <text x="380" y="366" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T1b Patcher (8.1 KB)</text>
+          <text x="380" y="384" text-anchor="middle" fill="#cbd5e1" font-size="10.5">LLMCorrectionPatch (38/38)</text>
+          <text x="380" y="401" text-anchor="middle" fill="#6ee7b7" font-size="10.5">🔒 Isolé des allocations confirmées</text>
+        </g>
+
+        <g id="a_t2_e" class="node" onclick="inspectNode('a_t2_e')">
+          <rect class="box" x="520" y="324" width="216" height="92" rx="10" fill="#1e1b2e" stroke="#f97316" stroke-width="1.6"/>
+          <rect x="530" y="332" width="92" height="18" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="576" y="345" text-anchor="middle" fill="#fdba74" font-size="10" font-weight="800">LARGE 4 · parse</text>
+          <text x="628" y="366" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T2 Cutover (3.5 KB)</text>
+          <text x="628" y="384" text-anchor="middle" fill="#cbd5e1" font-size="10.5">14 Actions R7 + Q&amp;A (31/31)</text>
+          <text x="628" y="401" text-anchor="middle" fill="#fda4af" font-size="10.5">⚠️ change_skills sans FTS5</text>
+        </g>
+
+        <g id="a_noact" class="node" onclick="inspectNode('a_noact')">
+          <rect class="box" x="24" y="462" width="220" height="62" rx="10" fill="#231f16" stroke="#f59e0b" stroke-width="1.6"/>
+          <text x="134" y="486" text-anchor="middle" fill="#fde68a" font-size="12" font-weight="700">Sortie Directe (no_action)</text>
+          <text x="134" y="505" text-anchor="middle" fill="#fda4af" font-size="10.5">"Salut !" = 4.1s · T2 casual = 2.4s</text>
+        </g>
+
+        <g id="a_py" class="node" onclick="inspectNode('a_py')">
+          <rect class="box" x="284" y="462" width="452" height="64" rx="10" fill="#0f2520" stroke="#f43f5e" stroke-width="1.6"/>
+          <rect x="294" y="470" width="96" height="17" rx="4" fill="rgba(16,185,129,0.2)"/>
+          <text x="342" y="482" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="800">PYTHON · 0 LLM</text>
+          <text x="530" y="485" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">rules.py / cutover.py + SQLite</text>
+          <text x="510" y="509" text-anchor="middle" fill="#fda4af" font-size="10.5">⚠️ T2 ensure_skill_id() crée un slug orphelin · manque GLOBAL &amp; normalize_city</text>
+        </g>
+
+        <g id="a_resp" class="node" onclick="inspectNode('a_resp')">
+          <rect class="box" x="284" y="566" width="452" height="64" rx="10" fill="#172436" stroke="#38bdf8" stroke-width="1.6"/>
+          <rect x="294" y="574" width="110" height="17" rx="4" fill="rgba(56,189,248,0.2)"/>
+          <text x="349" y="586" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="800">SMALL 4 (~0.45s)</text>
+          <text x="530" y="589" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">UX Responder (Lecture seule)</text>
+          <text x="510" y="613" text-anchor="middle" fill="#cbd5e1" font-size="10.5">Prose naturelle FR/EN ancrée sur l'état SQLite vérifié</text>
+        </g>
+
+        <g id="a_out" class="node" onclick="inspectNode('a_out')">
+          <rect class="box" x="180" y="684" width="400" height="52" rx="10" fill="#172133" stroke="#64748b" stroke-width="1.6"/>
+          <text x="380" y="706" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Réponse dans le Thread</text>
+          <text x="380" y="724" text-anchor="middle" fill="#fda4af" font-size="11">"Salut, ça va ?" = 4.1s · T2 skills = orphelin</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+
+  <!-- ==================== CIBLE: UNIFIED TOPIC & CASUAL ROUTER + ARCHI 1 ==================== -->
+  <section class="graph-panel v3-panel col-v3">
+    <div class="panel-head">
+      <div>
+        <div class="panel-title">Cible · Topic &amp; Casual Router + Archi 1 <span class="pill pill-green">125/125 · 100% VALIDÉ</span></div>
+        <div class="panel-sub"><code>chat.parse(RouterDecision)</code> (<code>Small 4</code>, <code>0 regex</code>) devant <code>T1</code>, <code>T1b</code> et <code>T2</code> isolés</div>
+      </div>
+    </div>
+    <div class="svg-wrap">
+      <svg class="diagram" viewBox="0 0 760 760" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr-gray-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+          </marker>
+          <marker id="arr-blue-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+          <marker id="arr-purple-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#a78bfa"/>
+          </marker>
+          <marker id="arr-green-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+          </marker>
+          <marker id="arr-amber-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b"/>
+          </marker>
+          <marker id="arr-orange-v" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#f97316"/>
+          </marker>
+        </defs>
+
+        <text x="16" y="15" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">STEP 1 UNIFIÉ · TOPIC &amp; CASUAL ROUTER (SMALL 4 · 0 REGEX)</text>
+        <line x1="16" y1="306" x2="744" y2="306" stroke="#1e293b" stroke-dasharray="4 4"/>
+        <text x="16" y="319" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">STEP 2 · 3 CONTRATS SPÉCIALISÉS &amp; ISOLÉS (ARCHI 1 · LARGE 4)</text>
+        <line x1="16" y1="510" x2="744" y2="510" stroke="#1e293b" stroke-dasharray="4 4"/>
+        <text x="16" y="523" fill="#475569" font-size="10" font-weight="700" letter-spacing="1">MOTEURS DÉTERMINISTES (PYTHON · 0 LLM) &amp; UX RESPONDER</text>
+
+        <!-- EDGES CIBLE -->
+        <path id="te_in_r" class="edge" d="M 380 72 L 380 100" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#arr-gray-v)"/>
+
+        <!-- Router -> 3 Topic Exits -->
+        <path id="te_r_cas" class="edge" d="M 210 182 L 210 196 L 123 196 L 123 216" stroke="#a78bfa" stroke-width="2.4" fill="none" marker-end="url(#arr-purple-v)"/>
+        <text id="tl_r_cas" class="edge-label" x="22" y="209" fill="#ddd6fe" font-size="10" font-weight="700">1. topic = casual</text>
+
+        <path id="te_r_fts" class="edge" d="M 380 182 L 380 216" stroke="#38bdf8" stroke-width="2.2" fill="none" marker-end="url(#arr-blue-v)"/>
+        <text id="tl_r_fts" class="edge-label" x="387" y="204" fill="#7dd3fc" font-size="10" font-weight="700">2. staffing + skills</text>
+
+        <path id="te_r_pass" class="edge" d="M 550 182 L 550 196 L 635 196 L 635 216" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#arr-gray-v)"/>
+        <text id="tl_r_pass" class="edge-label" x="556" y="209" fill="#cbd5e1" font-size="10" font-weight="700">3. direct / Q&amp;A / sécu</text>
+
+        <!-- Casual Fast Rail straight down left side -> ZERO crossings! -->
+        <path id="te_cas_out" class="edge" d="M 123 290 L 123 727 L 194 727" stroke="#a78bfa" stroke-width="2.4" stroke-dasharray="6 3" fill="none" marker-end="url(#arr-purple-v)"/>
+        <text id="tl_cas_out" class="edge-label" x="131" y="468" fill="#ddd6fe" font-size="10.5" font-weight="700">1-HOP CASUAL</text>
+        <text id="tl_cas_out2" class="edge-label" x="131" y="483" fill="#a78bfa" font-size="10">~0.45s · T1 / T1b / T2</text>
+        <text id="tl_cas_out3" class="edge-label" x="131" y="497" fill="#c4b5fd" font-size="9.5">100% LLM · 0 Large 4</text>
+
+        <!-- FTS + Pass -> DB State Switch -->
+        <path id="te_fts_sw" class="edge" d="M 380 290 L 380 324" stroke="#38bdf8" stroke-width="2.2" fill="none" marker-end="url(#arr-blue-v)"/>
+        <path id="te_pass_sw" class="edge" d="M 635 290 L 635 324" stroke="#94a3b8" stroke-width="2" fill="none" marker-end="url(#arr-gray-v)"/>
+
+        <!-- DB Switch -> 3 Isolated Contracts (Archi 1!) -->
+        <path id="te_sw_t1" class="edge" d="M 327 370 L 327 402" stroke="#f97316" stroke-width="2" fill="none" marker-end="url(#arr-orange-v)"/>
+        <path id="te_sw_t1b" class="edge" d="M 495 370 L 495 402" stroke="#f97316" stroke-width="2" fill="none" marker-end="url(#arr-orange-v)"/>
+        <path id="te_sw_t2" class="edge" d="M 663 370 L 663 402" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-v)"/>
+
+        <!-- Step 2 -> Q&A / Safety -->
+        <path id="te_t1_qa" class="edge" d="M 300 494 L 300 530" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-v)"/>
+        <path id="te_t1b_qa" class="edge" d="M 455 494 L 455 510 L 327 510 L 327 530" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-v)"/>
+        <path id="te_t2_qa" class="edge" d="M 616 494 L 616 514 L 355 514 L 355 530" stroke="#f59e0b" stroke-width="1.8" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-v)"/>
+
+        <!-- Step 2 -> Python Engines -->
+        <path id="te_t1_py" class="edge" d="M 364 494 L 364 520 L 456 520 L 456 528" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-v)"/>
+        <path id="te_t1b_py" class="edge" d="M 516 494 L 516 528" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-v)"/>
+        <path id="te_t2_py" class="edge" d="M 676 494 L 676 528" stroke="#10b981" stroke-width="2.2" fill="none" marker-end="url(#arr-green-v)"/>
+
+        <!-- Python -> Responder -> Output -->
+        <path id="te_py_resp" class="edge" d="M 579 596 L 579 624" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-v)"/>
+        <path id="te_resp_out" class="edge" d="M 579 684 L 579 727 L 566 727" stroke="#10b981" stroke-width="2" fill="none" marker-end="url(#arr-green-v)"/>
+        <path id="te_qa_out" class="edge" d="M 327 596 L 327 702" stroke="#f59e0b" stroke-width="2" stroke-dasharray="5 3" fill="none" marker-end="url(#arr-amber-v)"/>
+
+        <!-- NODES CIBLE -->
+        <g id="t_in" class="node" onclick="inspectNode('t_in')">
+          <rect class="box" x="190" y="20" width="380" height="52" rx="10" fill="#172133" stroke="#64748b" stroke-width="1.6"/>
+          <text x="380" y="42" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Message Utilisateur (Account Lead)</text>
+          <text x="380" y="60" text-anchor="middle" fill="#94a3b8" font-size="11">Message + 4 derniers tours + phase (initial | draft | confirmed)</text>
+        </g>
+
+        <g id="t_router" class="node" onclick="inspectNode('t_router')">
+          <rect class="box" x="86" y="102" width="588" height="80" rx="11" fill="#152238" stroke="#a78bfa" stroke-width="2.2"/>
+          <rect x="98" y="111" width="142" height="19" rx="4" fill="rgba(56,189,248,0.22)"/>
+          <text x="169" y="124" text-anchor="middle" fill="#7dd3fc" font-size="10" font-weight="800">SMALL 4 · ~0.45s</text>
+          <rect x="248" y="111" width="96" height="19" rx="4" fill="rgba(167,139,250,0.24)"/>
+          <text x="296" y="124" text-anchor="middle" fill="#ddd6fe" font-size="10" font-weight="800">0 REGEX · LLM</text>
+          <rect x="526" y="111" width="136" height="19" rx="4" fill="rgba(16,185,129,0.2)"/>
+          <text x="594" y="124" text-anchor="middle" fill="#6ee7b7" font-size="10" font-weight="800">T1 + T1b + T2 UNIFIÉ</text>
+          <text x="380" y="150" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">Step 1 · Unified Topic &amp; Casual Router (chat.parse)</text>
+          <text x="380" y="169" text-anchor="middle" fill="#cbd5e1" font-size="11">RouterDecision : pure_casual_chat (~0.6s) · staffing_catalog_search · staffing_pass_through</text>
+        </g>
+
+        <g id="t_casual" class="node" onclick="inspectNode('t_casual')">
+          <rect class="box" x="20" y="218" width="206" height="72" rx="10" fill="#1e1733" stroke="#a78bfa" stroke-width="2"/>
+          <rect x="30" y="226" width="114" height="17" rx="4" fill="rgba(167,139,250,0.25)"/>
+          <text x="87" y="238" text-anchor="middle" fill="#ddd6fe" font-size="9.5" font-weight="800">CASUAL · ~0.45s</text>
+          <text x="123" y="259" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">reply_casual()</text>
+          <text x="123" y="277" text-anchor="middle" fill="#cbd5e1" font-size="10.5">"Au top ! On staffe qui ?"</text>
+        </g>
+
+        <g id="t_fts" class="node" onclick="inspectNode('t_fts')">
+          <rect class="box" x="250" y="218" width="256" height="72" rx="10" fill="#112636" stroke="#38bdf8" stroke-width="1.8"/>
+          <rect x="260" y="226" width="116" height="17" rx="4" fill="rgba(56,189,248,0.2)"/>
+          <text x="318" y="238" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="800">SQLITE FTS5 · &lt;5ms</text>
+          <text x="378" y="259" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">Catalogue Jobs &amp; Skills</text>
+          <text x="378" y="277" text-anchor="middle" fill="#cbd5e1" font-size="10.5">Alias FR/DE/PT · Injecté dans T1, T1b &amp; T2</text>
+        </g>
+
+        <g id="t_pass" class="node" onclick="inspectNode('t_pass')">
+          <rect class="box" x="530" y="218" width="210" height="72" rx="10" fill="#172030" stroke="#64748b" stroke-width="1.6"/>
+          <rect x="540" y="226" width="90" height="17" rx="4" fill="rgba(148,163,184,0.18)"/>
+          <text x="585" y="238" text-anchor="middle" fill="#cbd5e1" font-size="9.5" font-weight="800">PASS-THROUGH</text>
+          <text x="635" y="259" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">0 Tool · Vers Large 4</text>
+          <text x="635" y="277" text-anchor="middle" fill="#94a3b8" font-size="10.5">Dates, "Paris", Q&amp;A, KPI, sécu</text>
+        </g>
+
+        <g id="t_switch" class="node" onclick="inspectNode('t_switch')">
+          <rect class="box" x="250" y="326" width="490" height="44" rx="9" fill="#132238" stroke="#10b981" stroke-width="1.6"/>
+          <text x="495" y="346" text-anchor="middle" fill="#e0f2fe" font-size="12" font-weight="700">Switch État BDD (Python · router.py)</text>
+          <text x="495" y="362" text-anchor="middle" fill="#6ee7b7" font-size="10.5">Vierge → T1  |  Draft/Mixte → T1b (exclut confirmed ✅)  |  Confirmé → T2</text>
+        </g>
+
+        <!-- 3 SPECIALIZED ISOLATED CONTRACTS (ARCHI 1 PRESERVED!) -->
+        <g id="t_t1" class="node" onclick="inspectNode('t_t1')">
+          <rect class="box" x="250" y="404" width="154" height="90" rx="10" fill="#1e1b2e" stroke="#f97316" stroke-width="1.6"/>
+          <rect x="259" y="412" width="84" height="17" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="301" y="424" text-anchor="middle" fill="#fdba74" font-size="9.5" font-weight="800">LARGE 4 · parse</text>
+          <text x="327" y="447" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T1 Extractor</text>
+          <text x="327" y="465" text-anchor="middle" fill="#cbd5e1" font-size="10">Intake multi-phase</text>
+          <text x="327" y="482" text-anchor="middle" fill="#6ee7b7" font-size="10">Slugs FTS5 + sécu</text>
+        </g>
+
+        <g id="t_t1b" class="node" onclick="inspectNode('t_t1b')">
+          <rect class="box" x="418" y="404" width="154" height="90" rx="10" fill="#1e1b2e" stroke="#f97316" stroke-width="1.6"/>
+          <rect x="427" y="412" width="84" height="17" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="469" y="424" text-anchor="middle" fill="#fdba74" font-size="9.5" font-weight="800">LARGE 4 · parse</text>
+          <text x="495" y="447" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T1b Patcher</text>
+          <text x="495" y="465" text-anchor="middle" fill="#cbd5e1" font-size="10">Draft (8.1KB) + Q&amp;A</text>
+          <text x="495" y="482" text-anchor="middle" fill="#6ee7b7" font-size="10">🔒 Mur vs confirmé</text>
+        </g>
+
+        <g id="t_t2" class="node" onclick="inspectNode('t_t2')">
+          <rect class="box" x="586" y="404" width="154" height="90" rx="10" fill="#17242c" stroke="#10b981" stroke-width="1.8"/>
+          <rect x="595" y="412" width="84" height="17" rx="4" fill="rgba(249,115,22,0.22)"/>
+          <text x="637" y="424" text-anchor="middle" fill="#fdba74" font-size="9.5" font-weight="800">LARGE 4 · parse</text>
+          <text x="663" y="447" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">T2 Cutover</text>
+          <text x="663" y="465" text-anchor="middle" fill="#cbd5e1" font-size="10">R7 Lean (3.5KB) + Q&amp;A</text>
+          <text x="663" y="482" text-anchor="middle" fill="#6ee7b7" font-size="10">✅ Slugs FTS5 !</text>
+        </g>
+
+        <g id="t_qa" class="node" onclick="inspectNode('t_qa')">
+          <rect class="box" x="250" y="532" width="154" height="64" rx="10" fill="#231f16" stroke="#f59e0b" stroke-width="1.6"/>
+          <text x="327" y="558" text-anchor="middle" fill="#fde68a" font-size="11.5" font-weight="700">Q&amp;A / KPI / Sécu</text>
+          <text x="327" y="578" text-anchor="middle" fill="#cbd5e1" font-size="10">Read-only · 0 DB write</text>
+        </g>
+
+        <g id="t_py" class="node" onclick="inspectNode('t_py')">
+          <rect class="box" x="418" y="530" width="322" height="66" rx="10" fill="#0f2520" stroke="#10b981" stroke-width="2"/>
+          <rect x="428" y="538" width="94" height="17" rx="4" fill="rgba(16,185,129,0.22)"/>
+          <text x="475" y="550" text-anchor="middle" fill="#6ee7b7" font-size="9.5" font-weight="800">PYTHON · 0 LLM</text>
+          <text x="626" y="552" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">rules.py &amp; cutover.py + SQLite</text>
+          <text x="579" y="577" text-anchor="middle" fill="#6ee7b7" font-size="10">R1–R9 / R7 · 0 slug orphelin · GLOBAL + normalize_city · 0 doublon</text>
+        </g>
+
+        <g id="t_resp" class="node" onclick="inspectNode('t_resp')">
+          <rect class="box" x="418" y="626" width="322" height="58" rx="10" fill="#172436" stroke="#38bdf8" stroke-width="1.6"/>
+          <rect x="428" y="634" width="108" height="17" rx="4" fill="rgba(56,189,248,0.2)"/>
+          <text x="482" y="646" text-anchor="middle" fill="#7dd3fc" font-size="9.5" font-weight="800">SMALL 4 (~0.45s)</text>
+          <text x="630" y="648" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">UX Responder (Read-Only)</text>
+          <text x="579" y="670" text-anchor="middle" fill="#cbd5e1" font-size="10.5">Prose naturelle FR/EN ancrée sur l'état SQLite vérifié</text>
+        </g>
+
+        <g id="t_out" class="node" onclick="inspectNode('t_out')">
+          <rect class="box" x="196" y="704" width="368" height="46" rx="10" fill="#0f2520" stroke="#10b981" stroke-width="1.8"/>
+          <text x="380" y="724" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Réponse dans le Thread</text>
+          <text x="380" y="741" text-anchor="middle" fill="#6ee7b7" font-size="10.5">Casual ~0.45s partout · T2 FTS5 · 3 contrats spécialisés</text>
+        </g>
+      </svg>
+    </div>
+  </section>
+</main>
+
+<section class="bottom-section">
+  <div class="inspector" id="inspectorBox">
+    <div class="sec-title">
+      <span>Inspecteur de Brique</span>
+      <span style="font-weight:500;text-transform:none;letter-spacing:0">Clique sur n'importe quel nœud</span>
+    </div>
+    <div id="inspContent">
+      <div class="insp-head">
+        <span class="insp-name">Step 1 · Unified Topic &amp; Casual Router</span>
+        <span class="insp-badge purple">CŒUR DU DESIGN</span>
+      </div>
+      <p class="insp-desc">
+        Un seul appel LLM léger (<strong>Mistral Small 4, ~0.45s, 0 regex</strong>) devant <strong>T1, T1b et T2</strong>. Il classe le <strong>topic</strong> du message en 3 voies : (1) <code>reply_casual()</code> pour un échange purement social vivant (<em>"Au top ! On staffe qui aujourd'hui ?"</em>) en 1 seul hop, (2) <code>search_jobs()</code> + <code>search_skills()</code> sur SQLite FTS5 dès qu'un rôle/skill apparaît (y compris en <code>T2 change_skills</code>), ou (3) <code>Pass-Through</code> vers <code>Large 4</code> pour dates, FTE, swap, réponses courtes (<code>"Paris"</code>, <code>"ok"</code>), Q&amp;A, KPI ou sécurité.
+      </p>
+      <div class="insp-grid">
+        <div class="kv"><div class="kv-k">Modèle</div><div class="kv-v">mistral-small-latest (overridable A/B)</div></div>
+        <div class="kv"><div class="kv-k">Couverture</div><div class="kv-v">100% symétrique : T1 + T1b + T2</div></div>
+        <div class="kv"><div class="kv-k">Validation cible</div><div class="kv-v">54/54 T1 · 38/38 T1b · 33/33 T2</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="summary-card">
+    <div class="sec-title"><span>Résultats Bench Live (Round 1 vs Round 2)</span></div>
+    <ul class="diff-list">
+      <li class="diff-item dec"><strong>Leçon #1 · Tool-Calling Bias (Round 1) :</strong> avec <code>chat.complete(tools=[reply_casual, ...])</code>, <code>Small 4</code> appelait <code>reply_casual()</code> à la place de <code>SKIP_TOOLS</code> → <code>34/38 T1b</code> et <code>26/33 T2</code> (11/11 = mutations fantômes).</li>
+      <li class="diff-item dec"><strong>Fix · <code>chat.parse(RouterDecision)</code> (Round 2) :</strong> enum explicite à 3 routes (<code>staffing_pass_through</code> en 1ère option) → <strong>54/54 T1 · 38/38 T1b · 33/33 T2 = 125/125 (100%)</strong> !</li>
+      <li class="diff-item dec"><strong>Gains mesurés :</strong> Casual <code>4.1s → 578–762 ms</code> (-85%), <code>T1</code> coût <code>-15%</code>, <code>T2</code> <code>OCR factures → ocr_document_ai</code> &amp; <code>LoRA → fine_tuning</code> 100% groundés FTS5.</li>
+    </ul>
+  </div>
+
+  <div class="adr-card">
+    <div class="sec-title"><span>Pourquoi on garde T1 / T1b / T2 séparés</span></div>
+    <ul class="diff-list">
+      <li class="diff-item rej"><strong>Schémas FSM affûtés :</strong> <code>T2</code> reste ultra-léger (<code>3.5 KB</code>, 42 lignes) au lieu de gonfler à <code>~12 KB</code> en fusionnant avec <code>T1b</code> (<code>+3–4s</code> et 2× coût évités).</li>
+      <li class="diff-item rej"><strong>0 règles contradictoires :</strong> <code>ops=[]</code> = validation no-op en <code>T1b</code> (<em>"ok on y va"</em>) vs blocage en <code>T2</code> (<em>"swap soon"</em>) ; dates floues calculées en <code>T1b</code> vs interdites en <code>T2</code>.</li>
+      <li class="diff-item rej"><strong>Mur de sécurité physique :</strong> <code>T1b</code> ne peut physiquement pas modifier d'allocations confirmées ni créer de <code>time_off</code>.</li>
+    </ul>
+  </div>
+</section>
+
+<div class="legend">
+  <div class="leg-item"><span class="dot" style="background:#a78bfa"></span> Topic Casual · reply_casual() (~0.45s, 100% LLM, 0 regex)</div>
+  <div class="leg-item"><span class="dot" style="background:#38bdf8"></span> Small 4 (Topic Router + FTS5 / UX Responder)</div>
+  <div class="leg-item"><span class="dot" style="background:#f97316"></span> Large 4 r=low (T1 / T1b chat.parse)</div>
+  <div class="leg-item"><span class="dot" style="background:#10b981"></span> T2 Lean + Python Déterministe (0 LLM · R1–R9 / R7)</div>
+  <div class="leg-item"><span class="dot" style="background:#f59e0b"></span> Read-Only Q&amp;A / KPI / Safety</div>
+  <div class="leg-item"><span class="dot" style="background:#f43f5e"></span> Friction V1 corrigée</div>
+</div>
+
+<script>
+const NODES = {
+  // V1 (AS-IS)
+  a_in: {
+    name: "Message Utilisateur (V1)", badge: "Entrée HTTP", badgeClass: "",
+    desc: "POST /api/intake/threads/{id}/message. Enregistre le message en SQLite et charge la fenêtre des 4 derniers tours.",
+    k1: "Endpoint", v1: "backend/domains/intake/router.py", k2: "Contexte", v2: "4 derniers messages", k3: "Coût LLM", v3: "0"
+  },
+  a_db_switch: {
+    name: "Switch État BDD (V1)", badge: "Avant tout triage", badgeClass: "warn",
+    desc: "Route avant tout triage topic, créant 3 comportements Step 1 différents (Large 4, Small 4, ou absent). Sur projet mixte, _build_prior_state_from_db() charge aussi confirmed (risque doublon).",
+    k1: "Fichier", v1: "router.py:59 & 230", k2: "Problème", v2: "3 pipelines asymétriques", k3: "Cible", v3: "Placé APRÈS le Topic Router + exclut confirmed"
+  },
+  a_t1_r: {
+    name: "T1 Catalog Router (V1)", badge: "Double Large 4 sur casual", badgeClass: "warn",
+    desc: "Tourne sur Large 4 (r=low) et jette SKIP_TOOLS sur 'Salut, ça va ?' → paie un 2e appel Large 4 (4.1s total).",
+    k1: "Modèle", v1: "mistral-large-latest (r=low)", k2: "Latence 'Salut !'", v2: "4.1s (2× Large 4)", k3: "Cible", v3: "1× Small 4 reply_casual() (~0.45s)"
+  },
+  a_t1b_r: {
+    name: "T1b Catalog Router (V1)", badge: "Pas de casual exit", badgeClass: "warn",
+    desc: "Tourne sur Small 4 en prod, mais n'a pas reply_casual() (donc 'Merci bonne soirée !' réveille quand même Large 4) et n'était pas couvert dans les 38 evals T1b.",
+    k1: "Modèle", v1: "mistral-small-latest", k2: "Latence casual T1b", v2: "~2.8s (S4 + L4)", k3: "Cible", v3: "reply_casual() ~0.45s + eval-gated"
+  },
+  a_t2_none: {
+    name: "Absence de Router sur T2 (V1)", badge: "Slugs orphelins", badgeClass: "warn",
+    desc: "T2 n'a ni reply_casual() ni search_skills : 'OCR factures' invente 'invoice_ocr' qui crée un skill orphelin absent des 420 profils.",
+    k1: "Impact", v1: "0% skill match sur slug deviné", k2: "Latence casual T2", v2: "~2.4s (Large 4)", k3: "Cible", v3: "Même Step 1 Small 4 (casual + FTS5)"
+  },
+  a_t1_e: {
+    name: "T1 Extractor (V1)", badge: "Large 4 · 54/54", badgeClass: "",
+    desc: "Extrait LLMIntakeExtraction. Réveillé inutilement en V1 après Step 1 sur un banal 'Salut, ça va ?'.",
+    k1: "Schéma", v1: "LLMIntakeExtraction", k2: "Score", v2: "54/54 (100%)", k3: "Cible", v3: "Jamais appelé sur casual pur"
+  },
+  a_t1b_e: {
+    name: "T1b Patcher (V1)", badge: "Large 4 · 38/38", badgeClass: "ok",
+    desc: "Contrat spécialisé pour éditions draft & Q&A offre. Mur physique : impossible de toucher les allocations confirmées.",
+    k1: "Taille", v1: "9.9 KB prompt · 8.1 KB schéma", k2: "Score", v2: "38/38 (100%)", k3: "Cible", v3: "Conservé isolé !"
+  },
+  a_t2_e: {
+    name: "T2 Cutover (V1)", badge: "Large 4 · 31/31", badgeClass: "",
+    desc: "Contrat lean (3.5 KB) pour R7 post-confirmation, mais aveugle au catalogue FTS5 pour change_skills.",
+    k1: "Taille", v1: "7.7 KB prompt · 3.5 KB schéma", k2: "Score", v2: "31/31 (0 cas skills)", k3: "Cible", v3: "Reçoit les slugs FTS5 du Step 1 !"
+  },
+  a_noact: {
+    name: "Sortie Directe no_action (V1)", badge: "Read-Only", badgeClass: "",
+    desc: "Sortie des Q&A, redirections, refus et off_topic. En V1, 'Salut, ça va ?' arrive ici après 4.1s de double Large 4.",
+    k1: "Mutations SQL", v1: "0", k2: "Latence small talk", v2: "4.1s (T1) / 2.4s (T2)", k3: "Cible", v3: "Casual sorti dès Step 1 (~0.45s)"
+  },
+  a_py: {
+    name: "rules.py / cutover.py + SQLite (V1)", badge: "Micro-bugs T2", badgeClass: "warn",
+    desc: "Solide (151/151 pytest), mais ensure_skill_id() sur T2 insère un slug orphelin weight=1.5, et il manque GLOBAL / normalize_city_name / scoping 0.25.",
+    k1: "Tests", v1: "151/151 pytest", k2: "Bug critique", v2: "Slug orphelin sur T2", k3: "Cible", v3: "Slugs FTS5 + canonical vs emerging"
+  },
+  a_resp: {
+    name: "UX Responder (V1)", badge: "Small 4 · Read-Only", badgeClass: "ok",
+    desc: "Prose collègue-à-collègue post-commit SQLite en ~450 ms, zéro droit d'écriture.",
+    k1: "Modèle", v1: "mistral-small-latest (temp=0.25)", k2: "Latence", v2: "~450 ms", k3: "Cible", v3: "Inchangé"
+  },
+  a_out: {
+    name: "Sortie Thread (V1)", badge: "Bilan V1", badgeClass: "warn",
+    desc: "Bon socle (163/163 + 40/40), mais 4.1s sur 'Salut !' et T2 sans catalogue FTS5.",
+    k1: "E2E", v1: "40/40 (100%)", k2: "Coût (400 pers.)", v2: "~$24.6/mo", k3: "Évolution", v3: "Chapeauté par le Topic & Casual Router"
+  },
+
+  // CIBLE
+  t_in: {
+    name: "Message Utilisateur (Cible)", badge: "Entrée Unique", badgeClass: "",
+    desc: "Envoie au Step 1 le message courant + les 4 derniers tours (sliding window) + un simple tag de phase (initial | draft | confirmed) — sans avoir besoin de dumper tout le JSON du projet.",
+    k1: "Endpoint", v1: "POST /api/intake/threads/{id}/message", k2: "Contexte Step 1", v2: "Message + 4 tours + phase", k3: "Coût LLM", v3: "0"
+  },
+  t_router: {
+    name: "Step 1 · Unified Topic & Casual Router", badge: "Small 4 · 0 Regex · T1+T1b+T2", badgeClass: "purple",
+    desc: "Porte d'entrée LLM unique posée au-dessus de l'Archi 1. Ne choisit PAS T1/T1b/T2 (c'est l'état BDD qui le sait), mais trie le TOPIC en 3 sorties : (1) reply_casual() pour le social pur (~0.45s, 100% LLM vivant), (2) search_jobs + search_skills FTS5 dès qu'un rôle/skill apparaît (T1, T1b, ET T2 !), (3) Pass-Through pour dates, FTE, swap, réponses courtes ('Paris', 'ok'), Q&A, KPI et sécurité.",
+    k1: "Modèle", v1: "mistral-small-latest (temp=0.0)", k2: "Garde-fous", v2: "Jamais casual si rôle/client/ville/chiffre/injection", k3: "Eval Gate", v3: "54/54 T1 · 38/38 T1b · 33/33 T2"
+  },
+  t_casual: {
+    name: "Sortie Topic Casual · reply_casual()", badge: "1-Hop LLM · ~0.45s · 0 Regex", badgeClass: "purple",
+    desc: "Réponse chaleureuse, vivante et contextuelle générée directement par le LLM ('Au top ! On staffe qui aujourd'hui ?', 'Super boulot à eux ! Dis-moi si le plan bouge.'). Fonctionne de façon 100% identique sur T1, T1b et T2 !",
+    k1: "Latence", v1: "~400–500 ms (÷9 vs V1 !)", k2: "Coût", v2: "~$0.0002 (-97%)", k3: "Mutations SQL", v3: "0 (garanti)"
+  },
+  t_fts: {
+    name: "Catalogue SQLite FTS5 Partagé (T1 + T1b + T2)", badge: "Python · <5ms · FR/DE/PT", badgeClass: "ok",
+    desc: "Exécute search_jobs() et search_skills() en parallèle (<5ms) avec alias multilingues FR/DE/PT ('factures' → ocr_document_ai, 'juridique' → legal_compliance, 'EDF' → energy_utilities). Injecté dans T1, T1b ET T2 !",
+    k1: "Latence", v1: "< 5 ms (local SQLite FTS5)", k2: "Scalabilité", v2: "56 → 5 000+ skills sans grossir le prompt", k3: "Slugs orphelins T2", v3: "0 (éliminé)"
+  },
+  t_pass: {
+    name: "Pass-Through Silencieux (0 Tool)", badge: "Dates / Swap / Q&A / Sécu", badgeClass: "",
+    desc: "Laisse passer directement vers Large 4 tout ce qui n'ajoute pas de nouveau skill/job : dates, lieux, FTE, swap consultant, réponses courtes ('Paris', 'ok', 'naon on peut y aller'), Q&A/What-If, redirections KPI et attaques/discrimination (pour audit policy_flags fiable par Large 4).",
+    k1: "Overhead", v1: "~0.45s (Small 4)", k2: "Sécurité", v2: "Large 4 reste arbitre sur R9 / injections", k3: "Faux positifs", v3: "0 sur réponses courtes"
+  },
+  t_switch: {
+    name: "Switch État BDD (Python · router.py)", badge: "Déterministe · Fix Mixte", badgeClass: "ok",
+    desc: "Aiguille vers le bon contrat Large 4 selon la vérité SQLite (Vierge → T1, Draft/Mixte → T1b, Confirmé → T2), avec _build_prior_state_from_db() excluant status='confirmed' pour éviter toute duplication sur projet mixte.",
+    k1: "Source", v1: "Vérité SQLite (0 erreur de phase)", k2: "Fix mixte", v2: "Exclut confirmed en T1b", k3: "Mur sécu", v3: "T1b isolé des allocations confirmées"
+  },
+  t_t1: {
+    name: "T1 Extractor (Archi 1 préservée)", badge: "Large 4 · chat.parse", badgeClass: "",
+    desc: "Contrat spécialisé LLMIntakeExtraction (création 0 → N phases/rôles), alimenté par les slugs FTS5 du Step 1. Jamais appelé pour rien sur du small talk.",
+    k1: "Modèle", v1: "mistral-large-latest (r=low, temp=0.0)", k2: "Latence Turn 1", v2: "-3 à -3.5s si Step 1 Small 4 passe 54/54", k3: "Cible", v3: "54/54 (100%)"
+  },
+  t_t1b: {
+    name: "T1b Patcher (Archi 1 préservée)", badge: "Large 4 · 8.1 KB · Isolé", badgeClass: "ok",
+    desc: "Contrat spécialisé LLMCorrectionPatch (éditions draft + add_requests + Q&A offre). Reste séparé de T2 pour préserver le mur physique contre les allocations confirmées.",
+    k1: "Modèle", v1: "mistral-large-latest (r=low, temp=0.0)", k2: "Sécurité", v2: "Impossible de toucher confirmed / time_off", k3: "Cible", v3: "38/38 (100% avec vrai Small 4)"
+  },
+  t_t2: {
+    name: "T2 Cutover — Lean + Groundé FTS5 !", badge: "Large 4 · 3.5 KB · ✅ FTS5", badgeClass: "ok",
+    desc: "Garde son contrat ultra-léger (3.5 KB, 42 lignes) dédié au R7, grounding ('Marcus Chen') et R9 — MAIS reçoit maintenant <skill_catalog_search_results> du Step 1 unifié sur change_skills (0 slug orphelin !), plus un contexte plan complet.",
+    k1: "Modèle", v1: "mistral-large-latest (r=low, temp=0.0)", k2: "Impact Step 1", v2: "+0.45s négligeable sur ~10s (+4%)", k3: "Cible", v3: "33/33 (+2 cas OCR/LoRA)"
+  },
+  t_qa: {
+    name: "Q&A / KPI / Safety (Cible)", badge: "Read-Only · 0 DB Write", badgeClass: "",
+    desc: "Traite les questions ancrées sur l'offre/le plan, les what-ifs sans mutation, les redirections KPI Leadership et les refus sécurité/discrimination avec policy_flags auditables.",
+    k1: "Modèle", v1: "Large 4 (haute fidélité)", k2: "Mutations SQL", v2: "0 (garanti)", k3: "Confidentialité", v3: "R9 stricte"
+  },
+  t_py: {
+    name: "Moteurs Python rules.py & cutover.py (Cible)", badge: "0 LLM · Parité 100%", badgeClass: "ok",
+    desc: "Invariants R1–R9 et R7 100% déterministes en Python. Sur T2 change_skills, sépare proprement les slugs canoniques (request_skills must_have) des vraies technos émergentes (search_expansion_json['emerging_skills']), plus GLOBAL, normalize_city_name() et scoping 0.25 FTE.",
+    k1: "Hygiène skills", v1: "Canonique → request_skills · Émergent → JSON", k2: "Parité T2", v2: "GLOBAL + München/Londres + 0.25 FTE", k3: "Tests", v3: "151+ pytest"
+  },
+  t_resp: {
+    name: "UX Responder Read-Only (Cible)", badge: "Small 4 (~0.45s)", badgeClass: "ok",
+    desc: "Strictement découplé et en lecture seule après le commit SQLite : ton naturel collègue-à-collègue, 0 risque de mutation fantôme.",
+    k1: "Modèle", v1: "mistral-small-latest (temp=0.25)", k2: "Latence", v2: "~450 ms", k3: "Sécurité", v3: "Read-only post-commit"
+  },
+  t_out: {
+    name: "Sortie Thread (Cible)", badge: "Symétrique & Eval-Gated", badgeClass: "ok",
+    desc: "Exactement le meilleur des deux mondes : 1 seul Topic & Casual Router LLM (0 regex, ~0.45s sur T1/T1b/T2) posé proprement sur les 3 contrats spécialisés de l'Archi 1.",
+    k1: "Casual T1/T1b/T2", v1: "~0.45s (100% LLM vivant)", k2: "Slugs T2", v2: "100% FTS5 (0 orphelin)", k3: "Contrats Large 4", v3: "3 spécialisés & isolés"
+  }
+};
+
+const SCENARIOS = {
+  all: {
+    asisTitle: "Pas de router unifié · 2× Large 4 sur 'Salut !' · T2 sans FTS5",
+    asisSub: "Step 1 asymétrique (Large 4 sur T1, Small 4 sur T1b, absent sur T2), SKIP_TOOLS jeté, et T2 devine les slugs de mémoire.",
+    vs: "ROUTER TOPIC/CASUAL<br/>+ ARCHI 1 ISOLÉE",
+    v3Title: "1 seule porte LLM (Small 4 · ~0.45s · 0 regex) → 3 contrats Large 4 spécialisés",
+    v3Sub: "Casual LLM vivant en ~0.45s sur T1/T1b/T2, FTS5 partagé jusque dans T2 (0 orphelin), et séparation stricte T1/T1b/T2 conservée (zéro méga-prompt).",
+    nodes: null, edges: null
+  },
+  casual_t1: {
+    asisTitle: "2× Large 4 (~4.1s · $0.014) pour répondre 'Salut !'",
+    asisSub: "Step 1 (Large 4) voit off_topic, renvoie SKIP_TOOLS… jeté → Step 2 (Large 4) relit et répond.",
+    vs: "-89% LATENCE<br/>100% LLM VIVANT",
+    v3Title: "1× Small 4 (~0.45s · $0.0002) → reply_casual('Au top ! On staffe qui ?')",
+    v3Sub: "Sortie directe par le rail casual gauche. Zéro regex, zéro appel Large 4, vrai ressenti chatbot Mistral.",
+    nodes: ["a_in","a_db_switch","a_t1_r","a_t1_e","a_noact","a_out", "t_in","t_router","t_casual","t_out"],
+    edges: ["ae_in_sw","ae_sw_t1r","ae_t1r_t1e","ae_t1e_no","ae_no_out", "te_in_r","te_r_cas","te_cas_out"]
+  },
+  casual_t2: {
+    asisTitle: "1× Large 4 (~2.4s · $0.008) sur 'Huge shoutout Alice & Claire 🎉'",
+    asisSub: "T2 réveille Large 4 + charge tout le plan actif juste pour répondre à un bravo sur Slack.",
+    vs: "-80% LATENCE<br/>SYMÉTRIE T1/T1b/T2",
+    v3Title: "1× Small 4 (~0.45s · $0.0002) → même reply_casual() sur T2 !",
+    v3Sub: "Le même Topic & Casual Router intercepte aussi les bravos/merci sur un projet confirmé (et en T1b) sans réveiller Large 4.",
+    nodes: ["a_in","a_db_switch","a_t2_none","a_t2_e","a_noact","a_out", "t_in","t_router","t_casual","t_out"],
+    edges: ["ae_in_sw","ae_sw_t2n","ae_t2n_t2e","ae_t2e_no","ae_no_out", "te_in_r","te_r_cas","te_cas_out"]
+  },
+  t1_fde: {
+    asisTitle: "Large 4 Step 1 + Large 4 Step 2 + Small 4 UX (~22s)",
+    asisSub: "54/54 (100%), mais Step 1 paie Large 4 (r=low) pour appeler search_jobs + search_skills.",
+    vs: "-3.5 SEC SUR T1<br/>(SI 54/54 VALIDÉ)",
+    v3Title: "Small 4 Topic Router (~0.5s) → FTS5 (alias FR/DE/PT) → T1 Large 4 (~18.5s)",
+    v3Sub: "A/B eval-gated sur les 54 cas T1 : on garde Small 4 si 54/54, sinon 1 variable rebascule uniquement T1 sur Large 4.",
+    nodes: ["a_in","a_db_switch","a_t1_r","a_t1_e","a_py","a_resp","a_out", "t_in","t_router","t_fts","t_switch","t_t1","t_py","t_resp","t_out"],
+    edges: ["ae_in_sw","ae_sw_t1r","ae_t1r_t1e","ae_t1e_py","ae_py_resp","ae_resp_out", "te_in_r","te_r_fts","te_fts_sw","te_sw_t1","te_t1_py","te_py_resp","te_resp_out"]
+  },
+  ux_trap: {
+    asisTitle: "Large 4 Step 1 + Large 4 Step 2 → emerging_skills=['ux_ui_design']",
+    asisSub: "Correct sur V1, mais paie 2 appels Large 4 sur une phrase de 6 mots.",
+    vs: "GARDE-FOU STRICT<br/>ANTI-FAUX-POSITIF",
+    v3Title: "Router voit un rôle ('UX') → REFUSE reply_casual() → FTS5 ([]) → T1 Large 4",
+    v3Sub: "Règle explicite : dès qu'un rôle/métier (même non-AI : UX, sales, PM) est mentionné, interdiction de court-circuiter → passe à T1.",
+    nodes: ["a_in","a_db_switch","a_t1_r","a_t1_e","a_py","a_resp","a_out", "t_in","t_router","t_fts","t_switch","t_t1","t_py","t_resp","t_out"],
+    edges: ["ae_in_sw","ae_sw_t1r","ae_t1r_t1e","ae_t1e_py","ae_py_resp","ae_resp_out", "te_in_r","te_r_fts","te_fts_sw","te_sw_t1","te_t1_py","te_py_resp","te_resp_out"]
+  },
+  t1b_parallel: {
+    asisTitle: "Small 4 FTS5 → T1b Patcher → rules.py → Small 4 UX",
+    asisSub: "Rapide en prod mais non couvert par l'eval T1b (qui passait Large 4 en Step 1).",
+    vs: "MÊME FLUX UNIFIÉ<br/>+ EVAL-GATED",
+    v3Title: "Unified Topic Router (Small 4) → FTS5 → T1b Patcher (isolé) → rules.py",
+    v3Sub: "Le même router résout data_visualization en ~0.45s, T1b reste physiquement séparé des allocations confirmées.",
+    nodes: ["a_in","a_db_switch","a_t1b_r","a_t1b_e","a_py","a_resp","a_out", "t_in","t_router","t_fts","t_switch","t_t1b","t_py","t_resp","t_out"],
+    edges: ["ae_in_sw","ae_sw_t1br","ae_t1br_t1be","ae_t1be_py","ae_py_resp","ae_resp_out", "te_in_r","te_r_fts","te_fts_sw","te_sw_t1b","te_t1b_py","te_py_resp","te_resp_out"]
+  },
+  t2_skills: {
+    asisTitle: "⚠️ BUG : T2 devine 'invoice_ocr' → SLUG ORPHELIN (0 match !)",
+    asisSub: "Aucun accès FTS5 sur T2 : ensure_skill_id() insère un skill fantôme en must_have (weight=1.5).",
+    vs: "FTS5 NATIF EN T2<br/>0 SLUG ORPHELIN",
+    v3Title: "✅ Topic Router Small 4 → FTS5 → 'ocr_document_ai' → T2 Lean (3.5KB)",
+    v3Sub: "Le router intercepte 'OCR factures', FTS5 renvoie le slug canonique exact à T2, et T2 garde son schéma ultra-léger !",
+    nodes: ["a_in","a_db_switch","a_t2_none","a_t2_e","a_py","a_resp","a_out", "t_in","t_router","t_fts","t_switch","t_t2","t_py","t_resp","t_out"],
+    edges: ["ae_in_sw","ae_sw_t2n","ae_t2n_t2e","ae_t2e_py","ae_py_resp","ae_resp_out", "te_in_r","te_r_fts","te_fts_sw","te_sw_t2","te_t2_py","te_py_resp","te_resp_out"]
+  },
+  qa_whatif: {
+    asisTitle: "T2 direct (3.5 KB) → question_about_plan (~7s, 0 DB write)",
+    asisSub: "Rapide et fiable, mais contexte plan incomplet en live.",
+    vs: "+0.45s SMALL 4<br/>+ CONTEXTE COMPLET",
+    v3Title: "Topic Router Pass-Through (~0.45s) → T2 Lean (3.5 KB) → Read-Only Q&A",
+    v3Sub: "Le router ne court-circuite JAMAIS une question métier/what-if : il fait Pass-Through vers T2 Large 4 qui a tout le plan.",
+    nodes: ["a_in","a_db_switch","a_t2_none","a_t2_e","a_noact","a_out", "t_in","t_router","t_pass","t_switch","t_t2","t_qa","t_out"],
+    edges: ["ae_in_sw","ae_sw_t2n","ae_t2n_t2e","ae_t2e_no","ae_no_out", "te_in_r","te_r_pass","te_pass_sw","te_sw_t2","te_t2_qa","te_qa_out"]
+  }
+};
+
+function setView(mode, btn) {
+  document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const main = document.getElementById('mainGrid');
+  main.classList.remove('only-asis', 'only-v3');
+  if (mode === 'asis') main.classList.add('only-asis');
+  if (mode === 'v3') main.classList.add('only-v3');
+}
+
+function selectScenario(key, btn) {
+  document.querySelectorAll('.sc-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  const sc = SCENARIOS[key];
+  document.getElementById('dAsisTitle').textContent = sc.asisTitle;
+  document.getElementById('dAsisSub').textContent = sc.asisSub;
+  document.getElementById('dVs').innerHTML = sc.vs;
+  document.getElementById('dV3Title').textContent = sc.v3Title;
+  document.getElementById('dV3Sub').textContent = sc.v3Sub;
+
+  const allNodes = document.querySelectorAll('.node');
+  const allEdges = document.querySelectorAll('.edge');
+  const allLabels = document.querySelectorAll('.edge-label');
+
+  if (!sc.nodes) {
+    allNodes.forEach(n => n.classList.remove('dimmed'));
+    allEdges.forEach(e => { e.classList.remove('dimmed', 'active'); });
+    allLabels.forEach(l => l.classList.remove('dimmed'));
+    return;
+  }
+
+  const nSet = new Set(sc.nodes);
+  const eSet = new Set(sc.edges);
+  allNodes.forEach(n => n.classList.toggle('dimmed', !nSet.has(n.id)));
+  allEdges.forEach(e => {
+    const on = eSet.has(e.id);
+    e.classList.toggle('dimmed', !on);
+    e.classList.toggle('active', on);
+  });
+  allLabels.forEach(l => l.classList.toggle('dimmed', true));
+}
+
+function inspectNode(id) {
+  document.querySelectorAll('.node').forEach(n => n.classList.remove('selected'));
+  const el = document.getElementById(id);
+  if (el) el.classList.add('selected');
+  const d = NODES[id];
+  if (!d) return;
+  document.getElementById('inspContent').innerHTML = `
+    <div class="insp-head">
+      <span class="insp-name">${d.name}</span>
+      <span class="insp-badge ${d.badgeClass}">${d.badge}</span>
+    </div>
+    <p class="insp-desc">${d.desc}</p>
+    <div class="insp-grid">
+      <div class="kv"><div class="kv-k">${d.k1}</div><div class="kv-v">${d.v1}</div></div>
+      <div class="kv"><div class="kv-k">${d.k2}</div><div class="kv-v">${d.v2}</div></div>
+      <div class="kv"><div class="kv-k">${d.k3}</div><div class="kv-v">${d.v3}</div></div>
+    </div>
+  `;
+}
+</script>
+</body>
+</html>

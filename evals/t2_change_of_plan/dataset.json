@@ -1322,5 +1322,69 @@
       "reply_must_contain_any_date": ["Feb 24", "February 24", "2026-02-24"],
       "reply_must_contain_any_time": ["10:00", "10 am", "10am", "10h"]
     }
+  },
+  {
+    "id": "t2_32_change_skills_ocr_factures_fr_fts5",
+    "tier": "2_mid_flight_cutover",
+    "description": "French post-confirm skill addition ('OCR sur des factures') -> Step 1 Small 4 calls search_skills -> T2 emits exact canonical 'ocr_document_ai' (0 orphan slugs!).",
+    "dimensions": {
+      "change_category": "change_skills",
+      "timing": "pre_kickoff",
+      "complexity": "catalog_grounding",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-03-10",
+    "active_plan": {
+      "project_id": "PRJ-SANOFI",
+      "customer_name": "Sanofi",
+      "contract_value_usd": 420000,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "delivery", "commercial_scope": "customer_contract", "headcount_needed": 1, "fte_per_slot": 1.0, "start_date": "2026-04-01", "end_date": "2026-06-30", "region": "EMEA", "work_mode": "hybrid", "city": "Paris", "primary_skill_slugs": ["rag"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Alice Martin", "start_date": "2026-04-01", "end_date": "2026-06-30", "allocated_fte": 1.0, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "Le client vient d'ajouter un besoin critique en OCR sur des factures PDF pour le projet Sanofi.",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types": ["change_skills"],
+      "added_skills_must_include": ["ocr_document_ai"],
+      "requires_replan": true
+    }
+  },
+  {
+    "id": "t2_33_change_skills_lora_finetuning_fts5",
+    "tier": "2_mid_flight_cutover",
+    "description": "Post-confirm LoRA fine-tuning addition -> Step 1 Small 4 calls search_skills -> T2 emits exact canonical 'fine_tuning' (0 orphan slugs!).",
+    "dimensions": {
+      "change_category": "change_skills",
+      "timing": "mid_flight",
+      "complexity": "catalog_grounding",
+      "actor": "account_lead"
+    },
+    "reference_date": "2026-03-20",
+    "active_plan": {
+      "project_id": "PRJ-FB",
+      "customer_name": "FinBank",
+      "contract_value_usd": 380000,
+      "exclusive_focus": false,
+      "is_plan_b": false,
+      "requests": [
+        {"req_id": "REQ-1", "kind": "delivery", "commercial_scope": "customer_contract", "headcount_needed": 1, "fte_per_slot": 1.0, "start_date": "2026-03-01", "end_date": "2026-05-31", "region": "EMEA", "work_mode": "remote_ok", "primary_skill_slugs": ["rag"]}
+      ],
+      "allocations": [
+        {"alloc_id": "ALLOC-1", "req_id": "REQ-1", "slot_index": 1, "person_name": "Claire Moreau", "start_date": "2026-03-01", "end_date": "2026-05-31", "allocated_fte": 1.0, "status": "CONFIRMED", "is_handover": false}
+      ]
+    },
+    "user_message": "FinBank now also needs LoRA fine-tuning on REQ-1 in addition to RAG.",
+    "expected": {
+      "expected_intent": "change_of_plan",
+      "action_types": ["change_skills"],
+      "added_skills_must_include": ["fine_tuning"],
+      "requires_replan": true
+    }
   }
 ]

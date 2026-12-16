@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import datetime as dt
 import sqlite3
 from typing import Any
@@ -44,26 +45,51 @@ def _build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[s
     is_plan_b = any(
         str(r["role_in_slot"]) in ("relay_outgoing", "relay_incoming", "senior_advisor") for r in allocs
     )
+    req_dicts: list[dict[str, Any]] = []
+    for r in reqs:
+        if str(r["status"]) == "cancelled":
+            continue
+        sk_rows = conn.execute(
+            """
+            SELECT s.slug FROM request_skills rs
+            JOIN skills s ON s.id = rs.skill_id
+            WHERE rs.request_id = ? AND rs.requirement_type = 'must_have'
+            """,
+            (r["id"],),
+        ).fetchall()
+        lg_rows = conn.execute(
+            "SELECT language_code, min_level FROM request_languages WHERE request_id = ?",
+            (r["id"],),
+        ).fetchall()
+        req_dicts.append(
+            {
+                "req_id": str(r["id"]),
+                "kind": str(r["kind"]),
+                "commercial_scope": str(r["commercial_scope"]),
+                "status": str(r["status"]),
+                "start_date": r["start_date"],
+                "end_date": r["end_date"],
+                "workshop_datetime_iso": r["workshop_datetime_utc"],
+                "headcount_needed": int(r["headcount_needed"]),
+                "fte_per_slot": float(r["fte_per_slot"]),
+                "adhoc_hours": float(r["adhoc_hours"] or 0.0),
+                "region": r["region"],
+                "work_mode": r["work_mode"],
+                "city": r["city"],
+                "primary_skill_slugs": [str(s["slug"]) for s in sk_rows],
+                "required_languages": [
+                    {"language_code": str(lg["language_code"]), "min_level": str(lg["min_level"])}
+                    for lg in lg_rows
+                ],
+            }
+        )
     return {
         "project_id": str(proj["id"]),
         "customer_name": str(proj["customer_name"]),
         "contract_value_usd": proj["contract_value_usd"],
         "exclusive_focus": bool(proj["exclusive_focus"]),
         "is_plan_b": is_plan_b,
-        "requests": [
-            {
-                "req_id": str(r["id"]),
-                "kind": str(r["kind"]),
-                "start_date": r["start_date"],
-                "end_date": r["end_date"],
-                "headcount_needed": int(r["headcount_needed"]),
-                "fte_per_slot": float(r["fte_per_slot"]),
-                "region": r["region"],
-                "work_mode": r["work_mode"],
-                "city": r["city"],
-            }
-            for r in reqs
-        ],
+        "requests": req_dicts,
         "allocations": [
             {
                 "alloc_id": str(a["id"]),
@@ -98,20 +124,22 @@ def list_people(
             like = f"%{search.lower()}%"
             params.extend([like, like, like])
         where_sql = " AND ".join(clauses)
-        # Pin the 5 Golden Personas at top for effortless demo navigation!
+        # Pin anyone with pending PROPOSED options FIRST, then the 5 Golden Personas!
         rows = conn.execute(
             f"""
-            SELECT id, full_name, email, role_title, seniority, region, city,
-                   timezone_offset_utc, open_to_adhoc
-            FROM people
+            SELECT p.id, p.full_name, p.email, p.role_title, p.seniority, p.region, p.city,
+                   p.timezone_offset_utc, p.open_to_adhoc,
+                   (SELECT COUNT(*) FROM allocations a WHERE a.person_id = p.id AND a.status = 'proposed') AS pending_options_count
+            FROM people p
             WHERE {where_sql}
-            ORDER BY CASE id
+            ORDER BY CASE WHEN (SELECT COUNT(*) FROM allocations a WHERE a.person_id = p.id AND a.status = 'proposed') > 0 THEN 0 ELSE 1 END,
+                CASE p.id
                 WHEN 'P-ALICE' THEN 1
                 WHEN 'P-BRUNO' THEN 2
                 WHEN 'P-CLAIRE' THEN 3
                 WHEN 'P-DAVID' THEN 4
                 WHEN 'P-ELENA' THEN 5
-                ELSE 99 END, full_name ASC
+                ELSE 99 END, p.full_name ASC
             LIMIT ?
             """,
             [*params, limit],
@@ -184,15 +212,18 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
             ).fetchall()
         ]
 
-        av_mar = compute_person_window_availability(conn, person_id, "2026-03-01", "2026-03-31")
+        today = dt.date.today()
+        m_start = dt.date(today.year, today.month, 1).isoformat()
+        m_end = dt.date(today.year, today.month, calendar.monthrange(today.year, today.month)[1]).isoformat()
+        av_cur = compute_person_window_availability(conn, person_id, m_start, m_end)
         return {
             "person": dict(person),
             "skills": skills,
             "march_availability": {
-                "min_free_fte": av_mar.min_free_fte,
-                "avg_free_fte": av_mar.avg_free_fte,
-                "max_booked_fte": av_mar.max_booked_fte,
-                "has_exclusive_focus": av_mar.has_exclusive_focus_conflict,
+                "min_free_fte": av_cur.min_free_fte,
+                "avg_free_fte": av_cur.avg_free_fte,
+                "max_booked_fte": av_cur.max_booked_fte,
+                "has_exclusive_focus": av_cur.has_exclusive_focus_conflict,
             },
             "allocations": items,
             "briefs": briefs,

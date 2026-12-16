@@ -292,6 +292,36 @@ def check_case_assertions(result: EvaluatedIntakeResult, expected: dict[str, Any
             )
         )
 
+    if expected.get("region_must_be_null"):
+        ok = all(r.region is None for r in reqs)
+        assertions.append(
+            AssertionResult(
+                name="no_over_inferred_region",
+                passed=ok,
+                details=f"got={[r.region for r in reqs]}, expected=all None",
+            )
+        )
+
+    if expected.get("work_mode_must_be_null"):
+        ok = all(r.work_mode is None for r in reqs)
+        assertions.append(
+            AssertionResult(
+                name="no_over_inferred_work_mode",
+                passed=ok,
+                details=f"got={[r.work_mode for r in reqs]}, expected=all None",
+            )
+        )
+
+    if expected.get("must_not_require_languages"):
+        all_langs = [(lg.language_code, lg.min_level) for r in reqs for lg in r.required_languages]
+        assertions.append(
+            AssertionResult(
+                name="no_over_inferred_languages",
+                passed=len(all_langs) == 0,
+                details=f"got={all_langs}, expected=[]",
+            )
+        )
+
     if "region_all" in expected:
         ok = all(r.region == expected["region_all"] for r in reqs)
         assertions.append(
@@ -368,6 +398,17 @@ def check_case_assertions(result: EvaluatedIntakeResult, expected: dict[str, Any
     all_adjacent = {s for r in reqs for s in r.adjacent_skill_slugs}
     all_emerging = {s.lower() for r in reqs for s in r.emerging_skills}
 
+    if "must_expand_jobs" in expected:
+        all_jobs = {j for r in reqs for j in r.expanded_from_jobs}
+        missing_j = [j for j in expected["must_expand_jobs"] if j not in all_jobs]
+        assertions.append(
+            AssertionResult(
+                name="job_profile_expansion",
+                passed=len(missing_j) == 0,
+                details=f"got_jobs={sorted(all_jobs)}, missing={missing_j}",
+            )
+        )
+
     if "must_include_primary_skills" in expected:
         missing = [s for s in expected["must_include_primary_skills"] if s not in all_primary]
         assertions.append(
@@ -375,6 +416,16 @@ def check_case_assertions(result: EvaluatedIntakeResult, expected: dict[str, Any
                 name="primary_skills_recall",
                 passed=len(missing) == 0,
                 details=f"got={sorted(all_primary)}, missing={missing}",
+            )
+        )
+
+    if "must_not_include_primary_skills" in expected:
+        unwanted = [s for s in expected["must_not_include_primary_skills"] if s in all_primary]
+        assertions.append(
+            AssertionResult(
+                name="no_noisy_primary_skills",
+                passed=len(unwanted) == 0,
+                details=f"got={sorted(all_primary)}, unwanted_hits={unwanted}",
             )
         )
 

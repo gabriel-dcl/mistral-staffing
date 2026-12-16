@@ -51,9 +51,52 @@ def db_session(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection
         conn.close()
 
 
+def _migrate_staffing_requests_region_global(conn: sqlite3.Connection) -> None:
+    """Idempotent migration so existing SQLite DBs accept region='GLOBAL' on staffing_requests."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'staffing_requests'"
+    ).fetchone()
+    if not row or not row["sql"] or "'GLOBAL'" in str(row["sql"]):
+        return
+    new_ddl = str(row["sql"]).replace(
+        "region IN ('EMEA', 'NA', 'APAC', 'LATAM')",
+        "region IN ('EMEA', 'NA', 'APAC', 'LATAM', 'GLOBAL')",
+    )
+    if new_ddl == str(row["sql"]):
+        return
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    conn.execute("PRAGMA legacy_alter_table = ON;")
+    try:
+        conn.execute("BEGIN IMMEDIATE;")
+        conn.execute("ALTER TABLE staffing_requests RENAME TO staffing_requests__old;")
+        conn.execute(new_ddl)
+        conn.execute("INSERT INTO staffing_requests SELECT * FROM staffing_requests__old;")
+        conn.execute("DROP TABLE staffing_requests__old;")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_requests_status_region ON staffing_requests(status, region, start_date, end_date);"
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_requests_project ON staffing_requests(project_id);")
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.execute("PRAGMA legacy_alter_table = OFF;")
+        conn.execute("PRAGMA foreign_keys = ON;")
+
+
+def _migrate_request_skills_weight(conn: sqlite3.Connection) -> None:
+    """Idempotent migration ensuring `request_skills.weight` exists on pre-existing SQLite DBs."""
+    cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(request_skills)").fetchall()}
+    if cols and "weight" not in cols:
+        conn.execute("ALTER TABLE request_skills ADD COLUMN weight REAL NOT NULL DEFAULT 1.0;")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     ddl = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(ddl)
+    _migrate_staffing_requests_region_global(conn)
+    _migrate_request_skills_weight(conn)
     conn.commit()
 
 

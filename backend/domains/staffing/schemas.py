@@ -36,6 +36,7 @@ ChangeActionType = Literal[
     "change_contract_value",
     "toggle_exclusive_focus",
     "reschedule_workshop",
+    "convert_request_kind",
 ]
 
 ChangeParamKey = Literal[
@@ -53,6 +54,9 @@ ChangeParamKey = Literal[
     "new_contract_value_usd",
     "new_exclusive_focus",
     "added_skill",
+    "new_kind",
+    "new_adhoc_hours",
+    "new_commercial_scope",
 ]
 
 TimingRegime = Literal["pre_kickoff", "mid_flight_cutover", "no_action"]
@@ -128,10 +132,13 @@ class EvaluatedChangeAction(BaseModel):
     new_fte: float | None = None
     new_work_mode: Literal["remote_ok", "hybrid", "hard_onsite"] | None = None
     new_city: str | None = None
-    new_region: Literal["EMEA", "NA", "APAC", "LATAM"] | None = None
+    new_region: Literal["EMEA", "NA", "APAC", "LATAM", "GLOBAL"] | None = None
     new_contract_value_usd: float | None = None
     new_exclusive_focus: bool | None = None
     added_skills: list[str] = Field(default_factory=list)
+    new_kind: Literal["delivery", "workshop", "scoping"] | None = None
+    new_adhoc_hours: float | None = None
+    new_commercial_scope: Literal["customer_contract", "pre_sales", "internal"] | None = None
     reason_summary: str | None = None
     missing_blocking_fields: list[str] = Field(default_factory=list)
 

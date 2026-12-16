@@ -199,4 +199,5 @@ export interface PersonSummary {
   region: string;
   city: string;
   open_to_adhoc: number;
+  pending_options_count?: number;
 }

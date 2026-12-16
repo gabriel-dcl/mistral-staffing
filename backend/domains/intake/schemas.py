@@ -23,7 +23,7 @@ IntentType = Literal[
 ]
 RequestKind = Literal["workshop", "scoping", "delivery"]
 CommercialScope = Literal["customer_contract", "pre_sales", "internal"]
-RegionCode = Literal["EMEA", "NA", "APAC", "LATAM"]
+RegionCode = Literal["EMEA", "NA", "APAC", "LATAM", "GLOBAL"]
 WorkMode = Literal["remote_ok", "hybrid", "hard_onsite"]
 SeniorityLevel = Literal["mid", "senior", "staff", "principal"]
 LanguageLevel = Literal["conversational", "fluent", "native"]
@@ -77,9 +77,16 @@ class LLMExtractedRequest(BaseModel):
         default=None,
         description="0-based index of a preceding request in this same payload (e.g. scoping -> delivery).",
     )
+    matched_job_slugs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "ONLY exact job slugs returned by `search_jobs` (e.g. 'fde', 'solutions_architect', 'mlops_engineer') "
+            "when the user asks for a job profile; the engine expands ALL of the job's weighted skills automatically."
+        ),
+    )
     primary_skill_slugs: list[str] = Field(
         default_factory=list,
-        description="ONLY exact slugs from the provided canonical skill taxonomy.",
+        description="ONLY exact slugs from the provided canonical skill taxonomy (explicit technical/domain skills requested).",
     )
     emerging_skills: list[str] = Field(
         default_factory=list,
@@ -133,6 +140,7 @@ PatchFieldName = Literal[
     "customer_name",
     "project_title",
     "contract_value_usd",
+    "kind",
     "commercial_scope",
     "headcount_needed",
     "fte_per_slot",
@@ -149,7 +157,9 @@ PatchFieldName = Literal[
     "remove_language",
     "clear_languages",
     "add_primary_skill",
+    "remove_primary_skill",
     "replace_primary_skills",
+    "replace_jobs",
     "add_emerging_skill",
     "add_adjacent_skill",
     "add_bio_keyword",
@@ -174,7 +184,8 @@ class PatchOperation(BaseModel):
     value: str | None = Field(
         description=(
             "New value as string, or null to clear/reset a field (e.g. city=null, min_seniority=null). "
-            "Examples: 'Paris', 'hard_onsite', 'remote_ok', 'hybrid', 'EMEA', 'NA', '3', '0.8', '1.0', '360000', "
+            "Examples: 'workshop', 'scoping', 'delivery', 'Paris', 'hard_onsite', 'remote_ok', 'hybrid', "
+            "'EMEA', 'NA', 'GLOBAL', '3', '0.8', '1.0', '360000', "
             "'2026-02-19', 'true', 'false', 'de:fluent' (for add_language), 'de' (for remove_language), "
             "'spark_distributed_data' (for add_primary_skill), 'rag,agentic_workflows' (for replace_primary_skills)."
         )
@@ -231,6 +242,9 @@ class EvaluatedRequest(BaseModel):
     exclusive_focus: bool = False
     preceded_by_index: int | None = None
     primary_skill_slugs: list[str] = Field(default_factory=list)
+    explicit_primary_skill_slugs: list[str] = Field(default_factory=list)
+    weighted_skills: dict[str, float] = Field(default_factory=dict)
+    expanded_from_jobs: list[str] = Field(default_factory=list)
     emerging_skills: list[str] = Field(default_factory=list)
     adjacent_skill_slugs: list[str] = Field(default_factory=list)
     bio_keywords: list[str] = Field(default_factory=list)
@@ -253,6 +267,6 @@ class EvaluatedIntakeResult(BaseModel):
         default_factory=list,
         description="Diagnostic list of non-canonical slugs emitted by LLM and sanitized into emerging_skills.",
     )
-    overall_status: Literal["ready", "needs_info", "partial_ready", "no_action"]
+    overall_status: Literal["ready", "needs_info", "partial_ready", "no_action", "cancelled"]
     clarification_question: str | None = None
     assistant_reply: str | None = None

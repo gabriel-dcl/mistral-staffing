@@ -16,6 +16,14 @@ class CanonicalSkill:
     category: str
 
 
+@dataclass(frozen=True)
+class CanonicalJob:
+    slug: str
+    display_name: str
+    aliases: str
+    skills: tuple[tuple[str, float], ...]  # (canonical_skill_slug, weight in 0..1]
+
+
 CANONICAL_SKILLS: tuple[CanonicalSkill, ...] = (
     # Applied AI & ML
     CanonicalSkill("time_series", "Time Series Analysis", "Applied AI"),
@@ -81,6 +89,123 @@ CANONICAL_SKILLS: tuple[CanonicalSkill, ...] = (
 )
 
 CANONICAL_SKILL_SLUGS: frozenset[str] = frozenset(s.slug for s in CANONICAL_SKILLS)
+
+CANONICAL_JOBS: tuple[CanonicalJob, ...] = (
+    CanonicalJob(
+        slug="fde",
+        display_name="Forward Deployed Engineer (FDE)",
+        aliases="fde forward deployed engineer field delivery engineer embedded customer engineering client facing delivery",
+        skills=(
+            ("python", 1.0),
+            ("backend_api", 0.9),
+            ("rag", 0.8),
+            ("agentic_workflows", 0.8),
+            ("presales_architecture", 0.8),
+        ),
+    ),
+    CanonicalJob(
+        slug="solutions_architect",
+        display_name="AI Solutions Architect (SA)",
+        aliases="sa solutions architect solution architect presales architect solution engineer avant-vente technique customer architect",
+        skills=(
+            ("presales_architecture", 1.0),
+            ("executive_workshops", 1.0),
+            ("rag", 0.8),
+            ("agentic_workflows", 0.7),
+            ("cloud_aws", 0.6),
+        ),
+    ),
+    CanonicalJob(
+        slug="applied_ai_engineer",
+        display_name="Applied AI Engineer",
+        aliases="applied ai engineer ai engineer llm engineer genai engineer rag engineer agent engineer",
+        skills=(
+            ("rag", 1.0),
+            ("agentic_workflows", 0.9),
+            ("python", 0.9),
+            ("prompt_engineering", 0.8),
+            ("llm_evaluation", 0.8),
+            ("vector_search", 0.7),
+        ),
+    ),
+    CanonicalJob(
+        slug="research_scientist",
+        display_name="Post-Training & Research Scientist",
+        aliases="research scientist applied scientist post-training scientist fine-tuning scientist ml researcher rs",
+        skills=(
+            ("fine_tuning", 1.0),
+            ("rlhf_post_training", 0.9),
+            ("pytorch", 0.9),
+            ("llm_evaluation", 0.8),
+            ("distributed_training", 0.7),
+        ),
+    ),
+    CanonicalJob(
+        slug="mlops_engineer",
+        display_name="MLOps & Inference Platform Engineer",
+        aliases="mlops engineer inference engineer platform engineer gpu infra engineer ml platform",
+        skills=(
+            ("mlops", 1.0),
+            ("kubernetes_gpu", 1.0),
+            ("vllm_serving", 0.9),
+            ("inference_optimization", 0.8),
+            ("observability_monitoring", 0.7),
+        ),
+    ),
+    CanonicalJob(
+        slug="data_scientist",
+        display_name="Applied Data Scientist",
+        aliases="data scientist forecasting scientist quantitative analyst econometrician statistician",
+        skills=(
+            ("time_series", 1.0),
+            ("statistical_modeling", 0.9),
+            ("demand_forecasting", 0.8),
+            ("econometrics", 0.8),
+            ("scikit_learn", 0.7),
+            ("python", 0.7),
+        ),
+    ),
+    CanonicalJob(
+        slug="data_engineer",
+        display_name="Data & Analytics Engineer",
+        aliases="data engineer analytics engineer bi engineer etl engineer spark engineer streaming engineer",
+        skills=(
+            ("data_pipelines", 1.0),
+            ("sql_analytics", 1.0),
+            ("spark_distributed_data", 0.9),
+            ("streaming_kafka", 0.7),
+            ("feature_engineering", 0.7),
+            ("python", 0.7),
+        ),
+    ),
+    CanonicalJob(
+        slug="ai_security_architect",
+        display_name="Enterprise AI Security & Sovereign Architect",
+        aliases="ai security architect security architect ai safety lead safety architect sovereign cloud architect air-gapped architect compliance architect",
+        skills=(
+            ("on_prem_airgapped", 1.0),
+            ("security_compliance_ai", 1.0),
+            ("ai_safety_guardrails", 0.9),
+            ("kubernetes_gpu", 0.7),
+            ("legal_compliance", 0.7),
+        ),
+    ),
+    CanonicalJob(
+        slug="cv_multimodal_engineer",
+        display_name="Computer Vision & Multimodal AI Engineer",
+        aliases="computer vision engineer cv engineer document ai engineer ocr engineer multimodal engineer",
+        skills=(
+            ("computer_vision", 1.0),
+            ("ocr_document_ai", 0.9),
+            ("multimodal_llm", 0.9),
+            ("pytorch", 0.8),
+            ("python", 0.7),
+        ),
+    ),
+)
+
+CANONICAL_JOB_SLUGS: frozenset[str] = frozenset(j.slug for j in CANONICAL_JOBS)
+CANONICAL_JOBS_BY_SLUG: dict[str, CanonicalJob] = {j.slug: j for j in CANONICAL_JOBS}
 
 CANONICAL_LANGUAGES: dict[str, str] = {
     "en": "English",

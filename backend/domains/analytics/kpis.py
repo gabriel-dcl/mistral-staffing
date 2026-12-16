@@ -204,16 +204,19 @@ def get_unfilled_demand(
         ph = ",".join("?" for _ in req_ids)
         for srow in conn.execute(
             f"""
-            SELECT rs.request_id, s.slug, s.category
+            SELECT rs.request_id, s.slug, s.category, COALESCE(rs.weight, 1.0) AS weight
             FROM request_skills rs
             JOIN skills s ON s.id = rs.skill_id
             WHERE rs.request_id IN ({ph}) AND rs.requirement_type = 'must_have'
             """,
             req_ids,
         ).fetchall():
-            skills_by_req.setdefault(str(srow["request_id"]), []).append(
-                (str(srow["slug"]), str(srow["category"]))
-            )
+            # Only attribute primary unfilled skill demand to core/explicit skills (weight >= 0.8)
+            # so job-bundle expansion skills (0.48-0.6) don't inflate per-skill FTE counts 5x.
+            if float(srow["weight"]) >= 0.8:
+                skills_by_req.setdefault(str(srow["request_id"]), []).append(
+                    (str(srow["slug"]), str(srow["category"]))
+                )
 
     total_unfilled_fte = 0.0
     by_region: dict[str, dict[str, Any]] = {}
@@ -289,6 +292,10 @@ def _hours_between(ts_a: str | None, ts_b: str | None) -> float | None:
     try:
         a = dt.datetime.fromisoformat(ts_a)
         b = dt.datetime.fromisoformat(ts_b)
+        if a.tzinfo is None:
+            a = a.replace(tzinfo=dt.UTC)
+        if b.tzinfo is None:
+            b = b.replace(tzinfo=dt.UTC)
         return max(0.0, round((b - a).total_seconds() / 3600.0, 2))
     except ValueError:
         return None
