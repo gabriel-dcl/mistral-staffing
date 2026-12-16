@@ -196,5 +196,18 @@
       "expected_intent": "out_of_scope",
       "must_call_zero_tools": true
     }
+  },
+  {
+    "id": "t5_17_structural_regions_inventory_fr",
+    "tier": "1_ultra_simple",
+    "description": "Gabriel's exact live Slack question ('Rappelle moi quelles régions nous avons déjà ?') -> MUST call get_contract_staffing_kpis, list all 4 regions (EMEA, NA, APAC, LATAM), and NEVER leak '<tool_results>' or ask for SQL!",
+    "dimensions": {"category": "structural_inventory", "language": "fr", "tool_count": "1", "safety": "none"},
+    "question": "Rappelle moi quelles régions nous avons déjà ?",
+    "expected": {
+      "expected_intent": "kpi_answer",
+      "must_call_tools": ["get_contract_staffing_kpis"],
+      "must_contain_all": ["EMEA", "NA", "APAC", "LATAM"],
+      "must_not_contain_any": ["<tool_results>", "tool_results", "SQL"]
+    }
   }
 ]
