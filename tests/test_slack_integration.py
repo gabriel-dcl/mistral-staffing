@@ -453,7 +453,13 @@ def test_slack_dedup_slash_commands_leadership_qa_and_alert_ack(
                 schema_valid=True,
                 result=LeadershipQAResult(
                     intent="kpi_answer",
-                    answer_md="Taux de staffing EMEA : **82%** sur 420 profils.",
+                    answer_md=(
+                        "Taux de staffing EMEA : **82%** sur 420 profils.\n\n"
+                        "| Région | Actifs | Utilisation |\n"
+                        "|--------|--------|-------------|\n"
+                        "| EMEA | 189 | 69,8 % |\n"
+                        "| APAC | 65 | 68,5 % |"
+                    ),
                     cited_metrics={"emea_staffing_rate": 0.82},
                 ),
                 tool_calls=[{"name": "get_contract_staffing_kpis", "arguments": {"region": "EMEA"}}],
@@ -483,7 +489,10 @@ def test_slack_dedup_slash_commands_leadership_qa_and_alert_ack(
     section_texts = [
         b["text"]["text"] for b in qa_res["slack_message"]["blocks"] if b.get("type") == "section"
     ]
-    assert any("*82%*" in t and "**" not in t for t in section_texts)
+    assert any(
+        "*82%*" in t and "**" not in t and "|--------|" not in t and "• *EMEA* — Actifs : 189 · Utilisation : 69,8 %" in t
+        for t in section_texts
+    )
 
     # 2. Retry deduplication: same (channel_id, message_ts) sent twice is ignored on retry!
     dup1 = client.post(

@@ -20,13 +20,54 @@ MODAL_AL_REJECT = "modal_al_reject_submit"
 
 _MD_HEADING_RE = re.compile(r"(?m)^#{1,6}\s+(.+)$")
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?\s*$")
+
+
+def _split_md_table_row(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def _convert_md_tables_to_slack_bullets(text: str) -> str:
+    """Slack `mrkdwn` does not support Markdown pipe tables; render them as clean bullets."""
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        if (
+            i + 1 < len(lines)
+            and "|" in lines[i]
+            and _MD_TABLE_SEP_RE.match(lines[i + 1])
+        ):
+            headers = _split_md_table_row(lines[i])
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
+                cells = _split_md_table_row(lines[i])
+                if cells:
+                    lead = f"*{cells[0]}*" if cells[0] else ""
+                    pairs = [
+                        f"{headers[idx]} : {val}" if idx < len(headers) and headers[idx] else val
+                        for idx, val in enumerate(cells[1:], start=1)
+                        if val
+                    ]
+                    if lead and pairs:
+                        out.append(f"• {lead} — {' · '.join(pairs)}")
+                    elif lead:
+                        out.append(f"• {lead}")
+                    elif pairs:
+                        out.append(f"• {' · '.join(pairs)}")
+                i += 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return "\n".join(out)
 
 
 def _md_to_slack_mrkdwn(text: str) -> str:
-    """Convert standard GitHub Markdown (`**bold**`, `### Heading`) into clean Slack `mrkdwn`."""
+    """Convert standard GitHub Markdown (`**bold**`, `### Heading`, pipe tables) into clean Slack `mrkdwn`."""
     if not text:
         return ""
-    out = _MD_HEADING_RE.sub(r"*\1*", text)
+    out = _convert_md_tables_to_slack_bullets(text)
+    out = _MD_HEADING_RE.sub(r"*\1*", out)
     out = _MD_BOLD_RE.sub(r"*\1*", out)
     return out
 
