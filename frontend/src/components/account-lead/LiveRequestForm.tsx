@@ -170,7 +170,7 @@ export function LiveRequestForm({
   }, [syncKey]);
 
   const isWorkshop = activeReq?.kind === "workshop";
-  const isConfirmed = activeReq?.status === "confirmed";
+  const isConfirmed = activeReq?.status === "confirmed" || activeReq?.status === "partial";
   const isCancelled = activeReq?.status === "cancelled" || isConfirmed;
 
   // Completeness calculation

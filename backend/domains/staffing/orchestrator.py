@@ -18,7 +18,11 @@ from backend.core.db import connect, db_session
 from backend.core.llm import is_mistral_configured
 from backend.domains.briefs.schemas import BriefLanguage
 from backend.domains.briefs.service import generate_and_persist_project_briefs
-from backend.domains.staffing.plan_b import generate_staffing_plans
+from backend.domains.staffing.plan_b import (
+    generate_staffing_plans,
+    load_preview_request,
+    plan_preview_token,
+)
 from backend.domains.staffing.plan_service import (
     confirm_plan,
     decide_plan_by_account_lead,
@@ -200,19 +204,20 @@ def execute_confirm_plan(
     return res
 
 
-def execute_sm_propose_top1(request_id: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """Atomically match Top #1 plan and propose it under `BEGIN IMMEDIATE` (shared by Slack & SM quick actions)."""
+def execute_sm_propose_top1(
+    request_id: str, *, preview_token: str
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Revalidate the exact nominal team shown on the card under the proposal lock."""
+    stale = {
+        "error": "Cette proposition a changé ou a déjà été traitée. Vérifiez le plan dans le Cockpit SM.",
+        "stale_preview": True,
+    }
     with db_session(immediate=True) as conn:
-        req_row = conn.execute(
-            """
-            SELECT sr.id, sr.project_id, pr.customer_name
-            FROM staffing_requests sr JOIN projects pr ON pr.id = sr.project_id
-            WHERE sr.id = ?
-            """,
-            (request_id,),
-        ).fetchone()
+        req_row = load_preview_request(conn, request_id)
         if req_row is None:
             return None, {"error": f"Demande introuvable : {request_id}", "not_found": True}
+        if not preview_token or req_row["status"] != "ready":
+            return None, stale
         plans = generate_staffing_plans(conn, request_id).get("plans") or []
         if not plans:
             return None, {
@@ -222,6 +227,8 @@ def execute_sm_propose_top1(request_id: str) -> tuple[dict[str, Any] | None, dic
                 "customer_name": str(req_row["customer_name"]),
             }
         top_plan = plans[0]
+        if top_plan["strategy"] != "nominal" or plan_preview_token(req_row, top_plan) != preview_token:
+            return None, stale
         prop = propose_plan_for_request(conn, request_id=request_id, plan_dict=top_plan)
         team_names = list(
             dict.fromkeys(

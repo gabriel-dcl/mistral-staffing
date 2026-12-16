@@ -438,14 +438,11 @@ def handle_slack_action(
 
         if action_id == ACTION_SM_PROPOSE_TOP1:
             settings = get_settings()
-            prop, meta = execute_sm_propose_top1(value)
+            request_id, _, token = value.partition(":")
+            prop, meta = execute_sm_propose_top1(request_id, preview_token=token)
             if prop is None:
                 if channel_id:
-                    err_txt = (
-                        f"⚠️ Demande introuvable : `{value}`."
-                        if meta.get("not_found")
-                        else "⚠️ Aucun plan disponible à cet instant — ouvrez le Cockpit SM pour arbitrer ou escalader."
-                    )
+                    err_txt = f"⚠️ {meta['error']}"
                     tx.post_message(channel=channel_id, thread_ts=message_ts or None, text=err_txt)
                 return {"action": "sm_propose_top1", "error": str(meta.get("error") or "Erreur proposition")}
 
@@ -461,14 +458,14 @@ def handle_slack_action(
                     ts=message_ts,
                     text=f"Plan {plan_title} proposé pour {customer_name}",
                     blocks=build_sm_ready_resolved_blocks(
-                        request_id=value,
+                        request_id=request_id,
                         project_id=project_id,
                         customer_name=customer_name,
                         plan_title=plan_title,
                         team_names=team_names,
                         app_url=settings.app_public_url,
                     ),
-                    metadata={"kind": "sm_top1_proposed", "request_id": value, "plan_id": prop["plan_id"]},
+                    metadata={"kind": "sm_top1_proposed", "request_id": request_id, "plan_id": prop["plan_id"]},
                 )
             return {"action": "sm_propose_top1", "result": prop, "slack_update": slack_res}
 

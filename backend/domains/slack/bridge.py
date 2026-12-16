@@ -29,7 +29,11 @@ from backend.domains.slack.blocks import (
     build_staff_checkin_blocks,
 )
 from backend.domains.slack.transport import SlackTransport, get_slack_transport
-from backend.domains.staffing.plan_b import generate_staffing_plans
+from backend.domains.staffing.plan_b import (
+    generate_staffing_plans,
+    load_preview_request,
+    plan_preview_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -177,17 +181,7 @@ class SlackEventBridge:
             with self._dedup_lock:
                 if rid in self._notified_ready_reqs:
                     continue
-            row = conn.execute(
-                """
-                SELECT sr.id, sr.project_id, sr.kind, sr.status, sr.headcount_needed, sr.fte_per_slot,
-                       sr.adhoc_hours, sr.start_date, sr.end_date, sr.region, sr.city, sr.work_mode,
-                       sr.skills_summary, pr.customer_name
-                FROM staffing_requests sr
-                JOIN projects pr ON pr.id = sr.project_id
-                WHERE sr.id = ?
-                """,
-                (rid,),
-            ).fetchone()
+            row = load_preview_request(conn, rid)
             if row is None or str(row["status"]) != "ready":
                 continue
             with self._dedup_lock:
@@ -216,6 +210,7 @@ class SlackEventBridge:
                 work_mode=row["work_mode"],
                 skills_summary=str(row["skills_summary"] or ""),
                 top_plan=top_plan,
+                preview_token=plan_preview_token(row, top_plan) if top_plan else None,
                 app_url=app_url,
                 demo_prefix=demo_prefix,
             )
@@ -542,14 +537,17 @@ class SlackEventBridge:
             """,
             (project_id,),
         ).fetchall()
+        include_internal = bool(payload.get("include_internal", True))
         al_ch, al_ts = self._resolve_al_destination(conn, project_id, tx)
         for b in briefs:
+            role = str(b["recipient_role"])
+            if not include_internal and role != "client_external":
+                continue
             bid = str(b["id"])
             with self._dedup_lock:
                 if bid in self._posted_brief_ids:
                     continue
                 self._posted_brief_ids.add(bid)
-            role = str(b["recipient_role"])
             if role == "client_external" and al_ch:
                 blocks = build_client_brief_blocks(
                     customer_name=customer_name,

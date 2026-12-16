@@ -104,6 +104,7 @@ def generate_project_briefs(
             output_language=lang,
             free_text_notes=notes,
             agent=agent,
+            include_internal=include_internal,
         )
         if not include_internal:
             res = {

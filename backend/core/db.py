@@ -160,6 +160,19 @@ def _migrate_staffing_plans_al_bypassed(conn: sqlite3.Connection) -> None:
         conn.execute("PRAGMA foreign_keys = ON;")
 
 
+def _migrate_completed_commercial_terms(conn: sqlite3.Connection) -> None:
+    """Old allocations fall back to their request until a conversion freezes their terms."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(allocations)")}
+    if "completed_commercial_scope" not in cols:
+        conn.execute(
+            "ALTER TABLE allocations ADD COLUMN completed_commercial_scope TEXT "
+            "CHECK (completed_commercial_scope IN ('customer_contract', 'pre_sales', 'internal'))"
+        )
+    for column in ("completed_contract_start", "completed_contract_end"):
+        if column not in cols:
+            conn.execute(f"ALTER TABLE allocations ADD COLUMN {column} TEXT")
+
+
 def init_schema(conn: sqlite3.Connection) -> None:
     ddl = SCHEMA_PATH.read_text(encoding="utf-8")
     conn.executescript(ddl)
@@ -167,6 +180,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
     _migrate_request_skills_weight(conn)
     _migrate_plan_requested_dates(conn)
     _migrate_staffing_plans_al_bypassed(conn)
+    _migrate_completed_commercial_terms(conn)
     conn.commit()
 
 

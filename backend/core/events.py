@@ -39,7 +39,24 @@ def _sanitize_sse_payload_for_role(event_type: str, payload: dict[str, Any], rol
     if role in ("sm", "lead"):
         return payload
     if event_type == "collision_superseded":
-        return {"request_id": payload.get("request_id"), "plan_id": payload.get("plan_id"), "status": "superseded"}
+        return {
+            "request_id": payload.get("loser_request_id") or payload.get("request_id"),
+            "plan_id": payload.get("loser_plan_id") or payload.get("plan_id"),
+            "status": "superseded",
+        }
+    if role == "al" and event_type == "staff_checkin_updated":
+        return {
+            "request_id": payload.get("request_id"),
+            "plan_id": payload.get("plan_id"),
+            "plan_superseded": bool(payload.get("plan_superseded", False)),
+            "promoted_to_al": bool(payload.get("promoted_to_al", False)),
+            "auto_confirmed": bool(payload.get("auto_confirmed", False)),
+        }
+    if role == "al" and event_type == "plan_withdrawn":
+        return {
+            "plan_id": payload.get("plan_id"),
+            "request_id": payload.get("request_id"),
+        }
     clean: dict[str, Any] = {}
     for k, v in payload.items():
         if k in _AL_REDACTED_KEYS:

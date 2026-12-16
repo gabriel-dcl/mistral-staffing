@@ -336,7 +336,7 @@ def apply_change_on_project(project_id: str, payload: ApplyChangePayload) -> dic
     # Step 1: Read active plan & optimistic-concurrency state version in a short DB session
     with db_session() as conn:
         try:
-            active_plan = build_active_plan_dict(conn, project_id)
+            active_plan = build_active_plan_dict(conn, project_id, include_internal=True)
             snapshot_version = compute_project_state_version(conn, project_id)
         except DomainError as exc:
             raise_http_for_domain_error(exc)
@@ -352,7 +352,11 @@ def apply_change_on_project(project_id: str, payload: ApplyChangePayload) -> dic
         raise HTTPException(status_code=502, detail=trace.error or "Change parsing failed.")
 
     # Step 3: Persist deterministic R7 cutover under `BEGIN IMMEDIATE` + OCC version check
-    will_mutate = trace.evaluated.overall_status == "ready_for_replan" and bool(trace.evaluated.actions)
+    will_mutate = (
+        trace.evaluated.intent == "change_of_plan"
+        and trace.evaluated.overall_status == "ready_for_replan"
+        and bool(trace.evaluated.actions)
+    )
     with db_session(immediate=will_mutate) as conn:
         try:
             if will_mutate and snapshot_version and compute_project_state_version(conn, project_id) != snapshot_version:

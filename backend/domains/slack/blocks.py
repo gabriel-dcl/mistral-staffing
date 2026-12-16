@@ -614,6 +614,7 @@ def build_sm_ready_request_blocks(
     work_mode: str | None,
     skills_summary: str,
     top_plan: dict[str, Any] | None,
+    preview_token: str | None = None,
     app_url: str = "http://127.0.0.1:5173",
     demo_prefix: bool = False,
 ) -> list[dict[str, Any]]:
@@ -637,7 +638,7 @@ def build_sm_ready_request_blocks(
             dict.fromkeys(str(s.get("person_name") or "") for s in (top_plan.get("slots") or []) if s.get("person_name"))
         )
         match_preview = f"🎯 *Top match (#1)* : *{names or top_plan.get('title', 'Plan #1')}* (`{strategy}` · fit {score}%)"
-        if strategy == "nominal":
+        if strategy == "nominal" and preview_token:
             btn_lbl = f"⚡ Proposer Top #1 ({names})" if names and len(names) <= 28 else "⚡ Proposer Top #1"
             actions.append(
                 {
@@ -645,7 +646,7 @@ def build_sm_ready_request_blocks(
                     "style": "primary",
                     "text": {"type": "plain_text", "text": _truncate(btn_lbl, 72)},
                     "action_id": ACTION_SM_PROPOSE_TOP1,
-                    "value": request_id,
+                    "value": f"{request_id}:{preview_token}",
                 }
             )
     actions.append(

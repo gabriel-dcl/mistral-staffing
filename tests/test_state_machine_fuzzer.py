@@ -307,7 +307,7 @@ def assert_global_invariants(conn: sqlite3.Connection, client: TestClient, step_
         SELECT id FROM staffing_requests
         WHERE project_id NOT LIKE 'PRJ-SEED-%'
           AND commercial_scope = 'customer_contract'
-          AND status IN ('ready', 'partial', 'unfilled')
+          AND status IN ('ready', 'proposed', 'partial', 'unfilled')
           AND (start_date IS NULL OR start_date <= '2026-03-31')
           AND (end_date IS NULL OR end_date >= '2026-03-01')
         """

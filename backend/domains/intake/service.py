@@ -99,7 +99,7 @@ def process_intake_thread_message(
 
         ev = trace.evaluated
         applied = None
-        if ev.overall_status == "ready_for_replan":
+        if ev.intent == "change_of_plan" and ev.overall_status == "ready_for_replan":
             with db_session(immediate=True) as conn:
                 if snapshot_version and compute_project_state_version(conn, project_id) != snapshot_version:
                     raise ConflictError(
@@ -109,7 +109,7 @@ def process_intake_thread_message(
                 applied = apply_cutover_change(conn, project_id=project_id, evaluated=ev, reference_date=ref)
 
         responder_ms = 0.0
-        if ev.overall_status == "ready_for_replan":
+        if ev.intent == "change_of_plan" and ev.overall_status == "ready_for_replan":
             fallback_parts = [f"Change of plan applied ({ev.timing_regime}, cutover {ev.cutover_date})."]
             if ev.upgrade_opportunity_check:
                 fallback_parts.append("Pre-kickoff upgrade scan triggered in Staffing Manager cockpit.")
@@ -119,6 +119,8 @@ def process_intake_thread_message(
             r5_fte_blocks = [
                 rid for rid, opt in replan_opts.items() if isinstance(opt, dict) and opt.get("fte_raise_blocked_r5")
             ]
+            if r5_fte_blocks:
+                fallback_parts.append("FTE increase blocked by R5 capacity limit; Staffing Manager alerted.")
             ex_conflict_count = sum(
                 len(opt["exclusive_focus_conflicts"])
                 for opt in replan_opts.values()
@@ -188,7 +190,7 @@ def process_intake_thread_message(
             "project_id": project_id,
             "bot_message": bot_msg,
             "evaluated": ev.model_dump(),
-            "applied": applied,
+            "applied": safe_applied_for_thread,
             "model": trace.model,
             "latency_ms": total_ms,
         }

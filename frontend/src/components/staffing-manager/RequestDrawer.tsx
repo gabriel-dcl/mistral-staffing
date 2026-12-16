@@ -14,6 +14,7 @@ import { BriefsTab } from "./request-drawer/BriefsTab";
 import { CutoverTab } from "./request-drawer/CutoverTab";
 import { PatchTab } from "./request-drawer/PatchTab";
 import { PlansTab } from "./request-drawer/PlansTab";
+import { MissingFields } from "./request-drawer/MissingFields";
 
 export type DrawerTab = "plans" | "patch" | "t2" | "briefs";
 
@@ -202,7 +203,7 @@ export function RequestDrawer({
         end_date: replacementData.end_date,
         allocated_fte: replacementData.allocated_fte,
       });
-      onToast(`${fullName} assigné(e) sur le poste #${replacementData.slot_index} !`);
+      onToast(`${fullName} affecté(e) par dérogation au poste #${replacementData.slot_index}.`);
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur assignation", "error");
@@ -274,7 +275,11 @@ export function RequestDrawer({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-5 py-4">
-          {tab === "plans" && (
+          {request.status === "needs_info" && (tab === "plans" || tab === "patch") && (
+            <MissingFields fields={request.missing_blocking_fields}
+              onEdit={tab === "plans" ? () => setTab("patch") : undefined} />
+          )}
+          {tab === "plans" && request.status !== "needs_info" && (
             <PlansTab
               request={request}
               activePlan={activePlan}

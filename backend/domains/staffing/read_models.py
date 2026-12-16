@@ -12,23 +12,52 @@ from backend.domains.staffing.cutover.service import describe_partial_cutover
 _SEED_GOLDEN_PROJECT_IDS = ("PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA")
 
 
-def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[str, Any]:
-    """Assemble the authoritative active staffing plan snapshot used by T2 Change-of-Plan & unavailability."""
+def build_active_plan_dict(
+    conn: sqlite3.Connection,
+    project_id: str,
+    *,
+    include_internal: bool = False,
+) -> dict[str, Any]:
+    """Assemble the authoritative active staffing plan snapshot used by T2 Change-of-Plan & unavailability.
+
+    When `include_internal=False` (default for Account Lead threads), enforces R9 Staff-First
+    isolation: excludes internal SM `draft` proposed allocations and internal `rationale_md`.
+    """
     proj = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
     if proj is None:
         raise NotFoundError(f"Project not found: {project_id}")
 
     reqs = conn.execute("SELECT * FROM staffing_requests WHERE project_id = ?", (project_id,)).fetchall()
-    allocs = conn.execute(
-        """
-        SELECT a.*, p.full_name AS person_name
-        FROM allocations a
-        JOIN people p ON p.id = a.person_id
-        JOIN staffing_requests sr ON sr.id = a.request_id
-        WHERE sr.project_id = ? AND a.status IN ('confirmed', 'proposed')
-        """,
-        (project_id,),
-    ).fetchall()
+    if include_internal:
+        allocs = conn.execute(
+            """
+            SELECT a.*, p.full_name AS person_name
+            FROM allocations a
+            JOIN people p ON p.id = a.person_id
+            JOIN staffing_requests sr ON sr.id = a.request_id
+            WHERE sr.project_id = ? AND a.status IN ('confirmed', 'proposed')
+            """,
+            (project_id,),
+        ).fetchall()
+    else:
+        allocs = conn.execute(
+            """
+            SELECT a.*, p.full_name AS person_name
+            FROM allocations a
+            JOIN people p ON p.id = a.person_id
+            JOIN staffing_requests sr ON sr.id = a.request_id
+            LEFT JOIN staffing_plans sp ON sp.id = a.plan_id
+            WHERE sr.project_id = ?
+              AND (
+                  a.status = 'confirmed'
+                  OR (
+                      a.status = 'proposed'
+                      AND (sp.id IS NULL OR sp.al_approval_status IN ('sent_to_al', 'approved', 'bypassed_by_sm'))
+                  )
+              )
+            """,
+            (project_id,),
+        ).fetchall()
     is_plan_b = any(
         str(r["role_in_slot"]) in ("relay_outgoing", "relay_incoming", "senior_advisor") for r in allocs
     ) or bool(
@@ -99,7 +128,11 @@ def build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[st
         (project_id,),
     ).fetchone()
     plan_summary = (
-        f"{plan_summary_row['title']}: {plan_summary_row['rationale_md']}"
+        (
+            f"{plan_summary_row['title']}: {plan_summary_row['rationale_md']}"
+            if include_internal
+            else str(plan_summary_row["title"])
+        )
         if plan_summary_row
         else None
     )

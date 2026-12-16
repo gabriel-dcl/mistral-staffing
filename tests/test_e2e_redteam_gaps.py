@@ -599,7 +599,8 @@ def test_e2e_t2_change_fte_r5_block_keeps_request_fte_and_valid_raise_supersedes
         f"/api/intake/threads/{tid_a}/message",
         json={"message": "Raise to 100% FTE starting March 16", "reference_date": "2026-03-10"},
     ).json()
-    assert res_blk["applied"]["replan_options"][rid_a]["fte_raise_blocked_r5"] == [alloc_a[0]]
+    assert "replan_options" not in res_blk["applied"]
+    assert "R5" in res_blk["bot_message"]["content"] or "capacity" in res_blk["bot_message"]["content"].lower()
 
     conn = connect(db_file)
     # Request fte_per_slot MUST stay 0.5 (NOT corrupted to 1.0!)
@@ -796,7 +797,7 @@ def test_e2e_t2_toggle_exclusive_focus_supersedes_proposed_workshops_and_flags_c
     e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, db_file = e2e_env
-    tid, pid, rid, allocs = _create_and_confirm_delivery(
+    _tid, pid, rid, allocs = _create_and_confirm_delivery(
         client, monkeypatch, customer="WarRoomCo", start_date="2026-03-02", end_date="2026-04-30"
     )
     conn = connect(db_file)
@@ -829,7 +830,7 @@ def test_e2e_t2_toggle_exclusive_focus_supersedes_proposed_workshops_and_flags_c
         ],
     )
     res = client.post(
-        f"/api/intake/threads/{tid}/message",
+        f"/api/staffing/projects/{pid}/apply-change",
         json={"message": "Enter war room exclusive focus March 16", "reference_date": "2026-03-10"},
     ).json()
     conflicts = res["applied"]["replan_options"][rid]["exclusive_focus_conflicts"]

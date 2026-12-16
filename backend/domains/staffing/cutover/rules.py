@@ -647,8 +647,12 @@ def evaluate_change_of_plan(
     clarification_q = _build_change_clarification(
         all_missing, flags, staffed_names, unknown_names
     ) or (raw.assistant_reply if raw.intent == "needs_clarification" else None)
+    if raw.intent == "needs_clarification" and not clarification_q:
+        clarification_q = (
+            "Could you clarify the exact change and effective date before I apply any update?"
+        )
 
-    if all_missing or clarification_q is not None:
+    if raw.intent == "needs_clarification" or all_missing or clarification_q is not None:
         overall_status = "needs_info"
     elif evaluated_actions:
         overall_status = "ready_for_replan"

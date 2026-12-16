@@ -887,8 +887,8 @@ def _apply_change_skills(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
     if cur_row and str(cur_row["status"]) == "proposed":
         supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
         restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
-    elif cur_row and str(cur_row["status"]) == "confirmed" and (act.replaced_job_slug or act.replaced_skills):
-        # Full role/skill pivot on a confirmed request -> R7 release & reopen for matching!
+    elif cur_row and str(cur_row["status"]) in ("confirmed", "partial") and (act.replaced_job_slug or act.replaced_skills):
+        # Full role/skill pivot on a confirmed/partial request -> R7 release/split & derive real status ('ready' pre-kickoff vs 'partial' mid-flight)!
         cut_d, day_before = _action_cutover(ctx, act)
         allocs = conn.execute(
             "SELECT * FROM allocations WHERE request_id = ? AND status IN ('confirmed', 'proposed')",
@@ -905,9 +905,10 @@ def _apply_change_skills(ctx: CutoverContext, act: EvaluatedChangeAction) -> Non
                 released_ids=ctx.released_ids,
             )
         supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        new_status = derive_request_status_from_coverage(conn, act.target_req_id)
         conn.execute(
-            "UPDATE staffing_requests SET status = 'ready', updated_at = ? WHERE id = ?",
-            (ctx.now_iso, act.target_req_id),
+            "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
+            (new_status, ctx.now_iso, act.target_req_id),
         )
     ctx.replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
 
@@ -939,6 +940,21 @@ def _apply_convert_request_kind(ctx: CutoverContext, act: EvaluatedChangeAction)
     new_fte_v = float(act.new_fte) if act.new_fte is not None else (0.0 if act.new_kind == "workshop" else 1.0)
     new_hrs = float(act.new_adhoc_hours) if act.new_adhoc_hours is not None else (1.0 if act.new_kind == "workshop" else 0.0)
     new_scope = act.new_commercial_scope or ("pre_sales" if act.new_kind in ("workshop", "scoping") else "customer_contract")
+
+    # The request ID persists across conversions. Freeze both directions (paid
+    # work to pre-sales and vice versa), only once per completed segment.
+    conn.execute(
+        """
+        UPDATE allocations
+        SET (completed_commercial_scope, completed_contract_start, completed_contract_end) = (
+            SELECT sr.commercial_scope, pr.contract_start_date, pr.contract_end_date
+            FROM staffing_requests sr JOIN projects pr ON pr.id = sr.project_id
+            WHERE sr.id = allocations.request_id
+        )
+        WHERE request_id = ? AND status = 'completed' AND completed_commercial_scope IS NULL
+        """,
+        (act.target_req_id,),
+    )
 
     conn.execute(
         """

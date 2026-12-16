@@ -207,14 +207,14 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
 @router.post("/people/{person_id}/unavailability")
 def report_specialist_unavailability(person_id: str, payload: ReportUnavailabilityRequest) -> dict[str, Any]:
     """Specialist reports unexpected unavailability (Variant 1E) -> runs deterministic R7 cutover & replacement scan!"""
-    with db_session() as conn:
+    with db_session(immediate=True) as conn:
         person = conn.execute("SELECT full_name FROM people WHERE id = ?", (person_id,)).fetchone()
         if person is None:
             raise HTTPException(status_code=404, detail=f"Person not found: {person_id}")
 
         ref = payload.reference_date or dt.date.today()
         try:
-            active_plan = build_active_plan_dict(conn, payload.project_id)
+            active_plan = build_active_plan_dict(conn, payload.project_id, include_internal=True)
         except DomainError as exc:
             raise_http_for_domain_error(exc)
 

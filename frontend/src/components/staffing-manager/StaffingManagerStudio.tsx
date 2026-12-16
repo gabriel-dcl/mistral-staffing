@@ -19,7 +19,9 @@ interface StaffingManagerStudioProps {
   onToast: (text: string, kind?: "ok" | "error") => void;
 }
 
-type FilterMode = "all" | "to_match" | "proposed" | "confirmed" | "urgent";
+type FilterMode = "all" | "needs_info" | "to_match" | "proposed" | "confirmed" | "urgent";
+
+const isMatchable = (request: RequestItem) => ["ready", "unfilled"].includes(request.status);
 
 export function StaffingManagerStudio({
   activePage,
@@ -55,9 +57,8 @@ export function StaffingManagerStudio({
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return flatRows.filter(({ project, request }) => {
-      if (filter === "to_match" && !["ready", "needs_info", "unfilled"].includes(request.status)) {
-        return false;
-      }
+      if (filter === "to_match" && !isMatchable(request)) return false;
+      if (filter === "needs_info" && request.status !== "needs_info") return false;
       if (filter === "proposed" && request.status !== "proposed") return false;
       if (filter === "confirmed" && !["confirmed", "completed"].includes(request.status)) return false;
       if (filter === "urgent" && !urgentRequestIds.has(request.id)) {
@@ -129,10 +130,8 @@ export function StaffingManagerStudio({
               {(
                 [
                   ["all", `Tous (${flatRows.length})`],
-                  [
-                    "to_match",
-                    `À matcher (${flatRows.filter((x) => ["ready", "needs_info", "unfilled"].includes(x.request.status)).length})`,
-                  ],
+                  ["needs_info", `À compléter (${flatRows.filter((x) => x.request.status === "needs_info").length})`],
+                  ["to_match", `À matcher (${flatRows.filter((x) => isMatchable(x.request)).length})`],
                   [
                     "proposed",
                     `Proposés (${flatRows.filter((x) => x.request.status === "proposed").length})`,
@@ -241,7 +240,7 @@ export function StaffingManagerStudio({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        openDrawer(project.id, request.id);
+                        openDrawer(project.id, request.id, request.status === "needs_info" ? "patch" : "plans");
                       }}
                       className={`inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 text-[12px] font-semibold transition ${
                         request.status === "partial" || hasDecline
@@ -249,7 +248,9 @@ export function StaffingManagerStudio({
                           : "bg-[#141413] text-white hover:bg-[#FA500F]"
                       }`}
                     >
-                      {request.status === "partial"
+                        {request.status === "needs_info"
+                          ? "Compléter"
+                          : request.status === "partial"
                         ? "Remplacer"
                         : request.status === "proposed"
                           ? "Suivi & Confirm"

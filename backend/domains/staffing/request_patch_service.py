@@ -140,9 +140,9 @@ def patch_staffing_request(
     if cur_status == "cancelled":
         raise ConflictError(f"Cannot edit cancelled staffing request {request_id}.")
     request_fields_touched = bool(set(updates.keys()) - {"customer_name", "project_title", "contract_value_usd"})
-    if cur_status == "confirmed" and request_fields_touched and set(updates.keys()) - {"customer_name", "project_title", "contract_value_usd", "exclusive_focus"}:
+    if cur_status in ("confirmed", "partial") and request_fields_touched and set(updates.keys()) - {"customer_name", "project_title", "contract_value_usd", "exclusive_focus"}:
         raise ConflictError(
-            f"Cannot manually PATCH structural specs on confirmed request {request_id}. Use Change of Plan (T2) to preserve R7 history."
+            f"Cannot manually PATCH structural specs on {cur_status} request {request_id}. Use Change of Plan (T2) to preserve R7 history."
         )
 
     project_id = str(req["project_id"])

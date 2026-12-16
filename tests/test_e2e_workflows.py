@@ -660,7 +660,8 @@ def test_e2e_all_12_t2_actions_persisted_cleanly_over_http(
     ).json()
     assert res_rep["applied"]["completed_allocation_ids"]
     assert res_rep["applied"]["released_allocation_ids"]
-    repl_cands = res_rep["applied"]["replan_options"][del_req_id]["replacement_candidates"]
+    assert "replan_options" not in res_rep["applied"]
+    repl_cands = client.get(f"/api/staffing/requests/{del_req_id}/replacement-candidates").json()["candidates"]
     assert repl_cands
 
     # Assign replacement via HTTP!
@@ -1925,7 +1926,8 @@ def test_e2e_midflight_consultant_unavailable_preserves_teammate_and_assigns_rep
         json={"message": f"{drop_name} ne peut plus continuer a partir du 20 mars, garde {keep_name}", "reference_date": "2026-03-16"},
     ).json()
     assert drop_alloc in r2["applied"]["completed_allocation_ids"]
-    repls = r2["applied"]["replan_options"][rid]["replacement_candidates"]
+    assert "replan_options" not in r2["applied"]
+    repls = client.get(f"/api/staffing/requests/{rid}/replacement-candidates").json()["candidates"]
     assert repls and all(c["person_id"] != slots[1]["person_id"] for c in repls)
 
     conn = connect(db_file)

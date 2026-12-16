@@ -46,6 +46,19 @@ export function PatchTab({
     setIsPatchDirty(false);
   }, [request.id]);
 
+  const initialSkills = useMemo(() => {
+    const expSkills = [
+      ...(request.search_expansion?.explicit_primary_skills ?? []),
+      ...(request.search_expansion?.emerging_skills ?? []),
+    ];
+    return expSkills.length > 0
+      ? Array.from(new Set(expSkills))
+      : (request.skills_summary || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+  }, [request.search_expansion, request.skills_summary]);
+
   useEffect(() => {
     if (isPatchDirty) return;
     setPCustomer(project.customer_name || "");
@@ -57,18 +70,7 @@ export function PatchTab({
     setPRegion(request.region || "");
     setPMode(request.work_mode || "");
     setPCity(request.city || "");
-    const expSkills = [
-      ...(request.search_expansion?.explicit_primary_skills ?? []),
-      ...(request.search_expansion?.emerging_skills ?? []),
-    ];
-    setPSkills(
-      expSkills.length > 0
-        ? Array.from(new Set(expSkills))
-        : (request.skills_summary || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean)
-    );
+    setPSkills(initialSkills);
   }, [
     isPatchDirty,
     project.customer_name,
@@ -82,8 +84,7 @@ export function PatchTab({
     request.region,
     request.work_mode,
     request.city,
-    request.skills_summary,
-    request.search_expansion,
+    initialSkills,
   ]);
 
   const availableSkills = useMemo(
@@ -125,13 +126,9 @@ export function PatchTab({
     if (nextCity !== (request.city || "")) {
       payload.city = nextCity || null;
     }
-    const origSkills = (request.skills_summary || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
     if (
-      pSkills.length !== origSkills.length ||
-      pSkills.some((sk, idx) => sk !== origSkills[idx])
+      pSkills.length !== initialSkills.length ||
+      pSkills.some((sk, idx) => sk !== initialSkills[idx])
     ) {
       payload.primary_skill_slugs = pSkills;
     }
@@ -155,11 +152,14 @@ export function PatchTab({
     }
   };
 
-  if (request.status === "confirmed") {
+  if (request.status === "confirmed" || request.status === "partial") {
     return (
       <div className="space-y-3.5">
         <div className="rounded-2xl border border-amber-300 bg-[#FFFBEB] p-4 text-[13px] text-[#92400E]">
-          <div className="font-bold">Demande déjà confirmée — édition directe verrouillée</div>
+          <div className="font-bold">
+            Demande déjà {request.status === "partial" ? "en cours (relai partiel)" : "confirmée"} —
+            édition directe verrouillée
+          </div>
           <p className="mt-1 text-[12.5px]">
             Pour modifier dates, charge, mode ou profil sans casser l&apos;historique confirmé,
             utilise l&apos;onglet <strong>Changement de plan</strong>.

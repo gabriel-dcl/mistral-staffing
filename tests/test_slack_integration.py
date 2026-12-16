@@ -247,14 +247,18 @@ def test_slack_status_and_full_4role_split_screen_lifecycle(
     sm_card = sm_ready_cards[0]
     sm_blob = json.dumps(sm_card["blocks"])
     assert f"/?role=sm&project={pid}&request={rid}" in sm_blob
-    assert "sm_propose_top1" in sm_blob
+    button = next(
+        el for block in sm_card["blocks"] for el in block.get("elements", [])
+        if el.get("action_id") == "sm_propose_top1"
+    )
+    assert button["value"].startswith(f"{rid}:")
 
     # SM clicks 1-click Top #1 button in Slack -> proposes plan & auto-sends Specialist Check-in DM!
     top1_res = client.post(
         "/api/slack/simulate/action",
         json={
             "action_id": "sm_propose_top1",
-            "value": rid,
+            "value": button["value"],
             "channel_id": sm_card["channel"],
             "message_ts": sm_card["ts"],
         },

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from functools import lru_cache
@@ -38,9 +39,15 @@ TRANSIENT_MARKERS: tuple[str, ...] = (
 )
 
 
+_UNTRUSTED_CLOSING_TAG_RE = re.compile(
+    r"</\s*(untrusted_[a-z0-9_]*|latest_user_[a-z0-9_]*|recent_thread(?:_messages)?|cloisonned_context|authoritative_current_state|active_staffing_plan|verified_state)\b",
+    re.IGNORECASE,
+)
+
+
 def sanitize_xml_untrusted(text: str) -> str:
-    """Escape closing XML tags for spotlighted untrusted blocks to prevent delimiter breakout."""
-    return (text or "").replace("</untrusted_", "&lt;/untrusted_").replace("</latest_user_", "&lt;/latest_user_")
+    """Escape closing XML tags (case-insensitively) for spotlighted prompt blocks to prevent delimiter breakout."""
+    return _UNTRUSTED_CLOSING_TAG_RE.sub(lambda m: f"&lt;{m.group(0)[1:]}", text or "")
 
 T = TypeVar("T")
 ModelT = TypeVar("ModelT", bound=BaseModel)

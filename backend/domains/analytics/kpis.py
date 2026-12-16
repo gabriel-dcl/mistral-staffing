@@ -61,13 +61,15 @@ def get_contract_staffing_kpis(
         f"""
         SELECT a.id, a.person_id, a.start_date, a.end_date, a.allocated_fte,
                sr.id AS request_id, sr.project_id,
-               pr.customer_name, pr.contract_value_usd, pr.contract_start_date, pr.contract_end_date,
+               pr.customer_name, pr.contract_value_usd,
+               COALESCE(a.completed_contract_start, pr.contract_start_date) AS contract_start_date,
+               COALESCE(a.completed_contract_end, pr.contract_end_date) AS contract_end_date,
                p.region AS person_region
         FROM allocations a
         JOIN staffing_requests sr ON sr.id = a.request_id
         JOIN projects pr ON pr.id = sr.project_id
         JOIN people p ON p.id = a.person_id
-        WHERE sr.commercial_scope = 'customer_contract'
+        WHERE COALESCE(a.completed_commercial_scope, sr.commercial_scope) = 'customer_contract'
           AND a.status IN ('confirmed', 'completed')
           AND a.start_date <= ?
           AND a.end_date >= ?
@@ -184,8 +186,12 @@ def get_unfilled_demand(
     region: str | None = None,
     skill_slug: str | None = None,
 ) -> dict[str, Any]:
-    """Compute R8 Unfilled Demand (open FTE + revenue at risk) by region and canonical skill."""
-    clauses = ["sr.status IN ('ready', 'partial', 'unfilled')", "sr.commercial_scope = 'customer_contract'"]
+    """Compute R8 Unfilled Demand (open FTE + revenue at risk) by region and canonical skill.
+
+    Includes `'proposed'` requests because unconfirmed soft-holds do not reduce unfilled demand
+    until allocations are actually `confirmed` (spec H3).
+    """
+    clauses = ["sr.status IN ('ready', 'proposed', 'partial', 'unfilled')", "sr.commercial_scope = 'customer_contract'"]
     params: list[Any] = []
     w_start: dt.date | None = None
     w_end: dt.date | None = None

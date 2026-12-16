@@ -117,6 +117,10 @@ export function PlansTab({
 
           {replacementData && replacementData.candidates.length > 0 && (
             <div className="space-y-2">
+              <p className="text-xs text-[#92400E]">
+                Une affectation directe réserve le créneau sans accord préalable du spécialiste
+                ni de l’Account Lead. Le journal indiquera une dérogation du Staffing Manager.
+              </p>
               {replacementData.candidates.slice(0, 8).map((c) => (
                 <div
                   key={c.person_id}
@@ -141,7 +145,7 @@ export function PlansTab({
                     className="inline-flex items-center gap-1 rounded-lg bg-[#FA500F] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#D93F06] disabled:opacity-50"
                   >
                     {busyAction === c.person_id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    Assigner 1-clic
+                    Affecter par dérogation
                   </button>
                 </div>
               ))}

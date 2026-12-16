@@ -14,6 +14,8 @@ Zero LLM calls here (per ADR in docs/eval-decisions.md):
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
@@ -31,6 +33,25 @@ from backend.domains.talent.capacity import (
     parse_date,
     working_days_between,
 )
+
+
+def load_preview_request(conn: sqlite3.Connection, request_id: str) -> sqlite3.Row | None:
+    """Include the last proposal so withdrawing one cannot revive an earlier card."""
+    return conn.execute(
+        """
+        SELECT sr.*, pr.customer_name, pr.contract_value_usd,
+               (SELECT id FROM staffing_plans WHERE request_id = sr.id ORDER BY rowid DESC LIMIT 1) AS last_plan_id
+        FROM staffing_requests sr JOIN projects pr ON pr.id = sr.project_id
+        WHERE sr.id = ?
+        """,
+        (request_id,),
+    ).fetchone()
+
+
+def plan_preview_token(request: sqlite3.Row, plan: dict[str, Any]) -> str:
+    """Bind the click to both the request shown and its particular recommended team."""
+    state = json.dumps([dict(request), plan], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(state.encode()).hexdigest()
 
 
 @dataclass
@@ -207,8 +228,17 @@ def generate_staffing_plans(
 
     raw_start = req["start_date"] or (str(req["workshop_datetime_utc"])[:10] if req["workshop_datetime_utc"] else None)
     raw_end = req["end_date"] or raw_start
-    if not raw_start or not raw_end:
-        return {"request_id": request_id, "status": "needs_info", "is_unfilled": False, "plans": [], "candidates": []}
+    if req["status"] == "needs_info" or not raw_start or not raw_end:
+        # A partial specification must not inherit the matcher's fallback location.
+        return {
+            "request_id": request_id,
+            "customer_name": req["customer_name"],
+            "status": "needs_info",
+            "missing_blocking_fields": json.loads(req["missing_blocking_fields_json"] or "[]"),
+            "is_unfilled": False,
+            "plans": [],
+            "candidates": [],
+        }
 
     req_start = parse_date(raw_start)
     req_end = parse_date(raw_end)

@@ -55,8 +55,15 @@ def generate_and_persist_project_briefs(
     output_language: BriefLanguage = "en",
     free_text_notes: str = "",
     agent: BriefAgent | None = None,
+    include_internal: bool = True,
 ) -> dict[str, Any]:
-    """Generate and persist Client External + Staff Mission (+ Handover if relay) briefs for a project."""
+    """Generate and persist cloisonned briefs for a project.
+
+    Enforces R9 Staff-First isolation:
+    - Excludes unaccepted internal SM `draft` plans from ALL brief contexts before LLM invocation.
+    - When `include_internal=False` (Account Lead client-draft trigger), generates ONLY `client_external`
+      without creating/overwriting internal `staff_mission`/`staff_handover` briefs or triggering staff Slack DMs.
+    """
     brief_agent = agent or BriefAgent()
 
     # Step 1: Short read-only DB session to snapshot project, requests & active allocations
@@ -75,7 +82,16 @@ def generate_and_persist_project_briefs(
             FROM allocations a
             JOIN people p ON p.id = a.person_id
             JOIN staffing_requests sr ON sr.id = a.request_id
-            WHERE sr.project_id = ? AND sr.status != 'cancelled' AND a.status IN ('proposed', 'confirmed')
+            LEFT JOIN staffing_plans sp ON sp.id = a.plan_id
+            WHERE sr.project_id = ?
+              AND sr.status != 'cancelled'
+              AND (
+                  a.status = 'confirmed'
+                  OR (
+                      a.status = 'proposed'
+                      AND (sp.id IS NULL OR sp.al_approval_status IN ('sent_to_al', 'approved', 'bypassed_by_sm'))
+                  )
+              )
             ORDER BY CASE sr.kind WHEN 'delivery' THEN 0 WHEN 'scoping' THEN 1 ELSE 2 END,
                      a.slot_index ASC, a.start_date ASC
             """,
@@ -87,8 +103,9 @@ def generate_and_persist_project_briefs(
             FROM allocations a
             JOIN people p ON p.id = a.person_id
             JOIN staffing_requests sr ON sr.id = a.request_id
-            WHERE sr.project_id = ? AND sr.status != 'cancelled' AND a.status IN ('completed', 'released')
-            ORDER BY a.end_date DESC
+            WHERE sr.project_id = ? AND sr.status != 'cancelled'
+              AND a.status = 'completed' AND a.role_in_slot != 'senior_advisor'
+            ORDER BY a.end_date DESC, a.rowid DESC
             """,
             (project_id,),
         ).fetchall()
@@ -177,112 +194,119 @@ def generate_and_persist_project_briefs(
         }
     ]
 
-    # 2b. Staff Mission Briefs (prioritize delivery over scoping/workshop; one per (person, request))
-    seen_person_reqs: set[tuple[str, str]] = set()
-    for a in allocs:
-        pid = str(a["person_id"])
-        rid_a = str(a["request_id"])
-        if (pid, rid_a) in seen_person_reqs:
-            continue
-        seen_person_reqs.add((pid, rid_a))
-        teammates = [str(x["full_name"]) for x in allocs if str(x["person_id"]) != pid]
-        alloc_skills = [s.strip() for s in str(a["skills_summary"] or "").split(",") if s.strip()] or skills
-        m_ctx = {
-            "recipient_name": a["full_name"],
-            "customer_name": proj["customer_name"],
-            "project_title": proj["title"],
-            "kind": a["kind"],
-            "start_date": a["start_date"],
-            "end_date": a["end_date"],
-            "allocated_fte": float(a["allocated_fte"]),
-            "adhoc_hours": float(a["adhoc_hours"] or 0.0),
-            "region": a["region"],
-            "work_mode": a["work_mode"],
-            "city": a["city"],
-            "exclusive_focus": bool(proj["exclusive_focus"]),
-            "skills": alloc_skills,
-            "teammates": list(dict.fromkeys(teammates)),
-            "free_text_notes": free_text_notes,
-        }
-        jobs.append(
-            {
-                "brief_type": "staff_mission",
-                "context": m_ctx,
-                "request_id": a["request_id"],
-                "recipient_person_id": pid,
-                "recipient_name": str(a["full_name"]),
-                "visibility": "internal_only",
+    # 2b & 2c. Internal Staff Mission & Handover Briefs ONLY when `include_internal=True` (never triggered by AL draft!)
+    if include_internal:
+        seen_person_reqs: set[tuple[str, str]] = set()
+        for a in allocs:
+            pid = str(a["person_id"])
+            rid_a = str(a["request_id"])
+            if (pid, rid_a) in seen_person_reqs:
+                continue
+            seen_person_reqs.add((pid, rid_a))
+            teammates = [str(x["full_name"]) for x in allocs if str(x["person_id"]) != pid]
+            alloc_skills = [s.strip() for s in str(a["skills_summary"] or "").split(",") if s.strip()] or skills
+            m_ctx = {
+                "recipient_name": a["full_name"],
+                "customer_name": proj["customer_name"],
+                "project_title": proj["title"],
+                "kind": a["kind"],
+                "start_date": a["start_date"],
+                "end_date": a["end_date"],
+                "allocated_fte": float(a["allocated_fte"]),
+                "adhoc_hours": float(a["adhoc_hours"] or 0.0),
+                "region": a["region"],
+                "work_mode": a["work_mode"],
+                "city": a["city"],
+                "exclusive_focus": bool(proj["exclusive_focus"]),
+                "skills": alloc_skills,
+                "teammates": list(dict.fromkeys(teammates)),
+                "free_text_notes": free_text_notes,
             }
-        )
+            jobs.append(
+                {
+                    "brief_type": "staff_mission",
+                    "context": m_ctx,
+                    "request_id": a["request_id"],
+                    "recipient_person_id": pid,
+                    "recipient_name": str(a["full_name"]),
+                    "visibility": "internal_only",
+                }
+            )
 
-    # 2c. Handover Briefs for Plan B1 relays AND Variant 1E mid-flight replacements (all relayed slots!)
-    handover_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
-    seen_ho_keys: set[tuple[str, int, str]] = set()
-    for inc in allocs:
-        if inc["role_in_slot"] != "relay_incoming":
-            continue
-        ho_key = (str(inc["request_id"]), int(inc["slot_index"]), str(inc["person_id"]))
-        if ho_key in seen_ho_keys:
-            continue
-        out_match = next(
-            (
-                o
-                for o in allocs
-                if o["role_in_slot"] == "relay_outgoing"
-                and o["request_id"] == inc["request_id"]
-                and o["slot_index"] == inc["slot_index"]
-                and str(o["person_id"]) != str(inc["person_id"])
-            ),
-            None,
-        )
-        if out_match is None:
+        # 2c. Handover Briefs for Plan B1 relays AND Variant 1E mid-flight replacements (all relayed slots!)
+        handover_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        seen_ho_keys: set[tuple[str, int, str]] = set()
+        for inc in allocs:
+            if inc["role_in_slot"] != "relay_incoming":
+                continue
+            ho_key = (str(inc["request_id"]), int(inc["slot_index"]), str(inc["person_id"]))
+            if ho_key in seen_ho_keys:
+                continue
             out_match = next(
                 (
                     o
-                    for o in historical_outgoing
-                    if o["request_id"] == inc["request_id"]
+                    for o in allocs
+                    if o["role_in_slot"] == "relay_outgoing"
+                    and o["plan_id"] == inc["plan_id"]
+                    and o["start_date"] <= inc["start_date"]
+                    and o["request_id"] == inc["request_id"]
                     and o["slot_index"] == inc["slot_index"]
                     and str(o["person_id"]) != str(inc["person_id"])
                 ),
                 None,
             )
-        if out_match is not None:
-            seen_ho_keys.add(ho_key)
-            handover_pairs.append((out_match, inc))
+            if out_match is None:
+                out_match = next(
+                    (
+                        o
+                        for o in historical_outgoing
+                        if o["request_id"] == inc["request_id"]
+                        and o["slot_index"] == inc["slot_index"]
+                        and o["start_date"] <= inc["start_date"]
+                        and (not inc["cutover_from_allocation_id"] or o["id"] == inc["cutover_from_allocation_id"])
+                        and str(o["person_id"]) != str(inc["person_id"])
+                    ),
+                    None,
+                )
+            if out_match is not None:
+                seen_ho_keys.add(ho_key)
+                handover_pairs.append((out_match, inc))
 
-    for outgoing, incoming in handover_pairs:
-        continuing = [
-            str(a["full_name"])
-            for a in allocs
-            if str(a["person_id"]) not in (str(outgoing["person_id"]), str(incoming["person_id"]))
-        ]
-        overlap_txt = (
-            f"{incoming['start_date']} to {outgoing['end_date']}"
-            if str(outgoing["end_date"]) >= str(incoming["start_date"])
-            else f"Cutover on {incoming['start_date']} (handover from {outgoing['full_name']})"
-        )
-        ho_ctx = {
-            "customer_name": proj["customer_name"],
-            "project_title": proj["title"],
-            "outgoing_person": outgoing["full_name"],
-            "outgoing_dates": f"{outgoing['start_date']} to {outgoing['end_date']}",
-            "incoming_person": incoming["full_name"],
-            "incoming_dates": f"{incoming['start_date']} to {incoming['end_date']}",
-            "overlap_window": overlap_txt,
-            "continuing_teammates": continuing,
-            "skills": skills,
-            "free_text_notes": free_text_notes or "Transfer code repository, feature pipelines, and stakeholder notes during handover.",
-        }
-        jobs.append(
-            {
-                "brief_type": "staff_handover",
-                "context": ho_ctx,
-                "request_id": incoming["request_id"],
-                "recipient_person_id": incoming["person_id"],
-                "recipient_name": f"{outgoing['full_name']} -> {incoming['full_name']}",
-                "visibility": "internal_only",
+        for outgoing, incoming in handover_pairs:
+            continuing = [
+                str(a["full_name"])
+                for a in allocs
+                if str(a["person_id"]) not in (str(outgoing["person_id"]), str(incoming["person_id"]))
+            ]
+            overlap_start = max(incoming["start_date"], outgoing["start_date"])
+            overlap_end = min(incoming["end_date"], outgoing["end_date"])
+            overlap_txt = (
+                f"{overlap_start} to {overlap_end}"
+                if overlap_start <= overlap_end
+                else f"Cutover on {incoming['start_date']} (handover from {outgoing['full_name']})"
+            )
+            ho_ctx = {
+                "customer_name": proj["customer_name"],
+                "project_title": proj["title"],
+                "outgoing_person": outgoing["full_name"],
+                "outgoing_dates": f"{outgoing['start_date']} to {outgoing['end_date']}",
+                "incoming_person": incoming["full_name"],
+                "incoming_dates": f"{incoming['start_date']} to {incoming['end_date']}",
+                "overlap_window": overlap_txt,
+                "continuing_teammates": continuing,
+                "skills": skills,
+                "free_text_notes": free_text_notes or "Transfer code repository, feature pipelines, and stakeholder notes during handover.",
             }
-        )
+            jobs.append(
+                {
+                    "brief_type": "staff_handover",
+                    "context": ho_ctx,
+                    "request_id": incoming["request_id"],
+                    "recipient_person_id": incoming["person_id"],
+                    "recipient_name": f"{outgoing['full_name']} -> {incoming['full_name']}",
+                    "visibility": "internal_only",
+                }
+            )
 
     def _run_job(j: dict[str, Any]) -> Any:
         return brief_agent.run(
@@ -382,7 +406,10 @@ def generate_and_persist_project_briefs(
             actor_role="mistral_ai",
             payload={"count": len(created), "skipped_count": len(skipped_or_rejected)},
         )
-        event_bus.publish("briefs_generated", {"project_id": project_id, "count": len(created)})
+        event_bus.publish(
+            "briefs_generated",
+            {"project_id": project_id, "count": len(created), "include_internal": include_internal},
+        )
 
     return {
         "project_id": project_id,

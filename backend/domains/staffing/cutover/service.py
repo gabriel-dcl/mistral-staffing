@@ -236,28 +236,29 @@ def assign_slot_replacement(
                 f"for {start_date} -> {end_date} (requested {int(allocated_fte * 100)}%)."
             )
 
-    has_prior_slot_occupant = bool(
-        conn.execute(
-            """
-            SELECT 1 FROM allocations
-            WHERE request_id = ? AND slot_index = ? AND status IN ('released', 'completed')
-            LIMIT 1
-            """,
-            (request_id, slot_index),
-        ).fetchone()
-    )
-    role_in_slot = "relay_incoming" if has_prior_slot_occupant else "primary"
-    is_handover = 1 if has_prior_slot_occupant else 0
+    # Only an actual period worked can be the source of a handover. Released
+    # reservations (including cancellations before kickoff) are not attendance.
+    predecessor = conn.execute(
+        """
+        SELECT id FROM allocations
+        WHERE request_id = ? AND slot_index = ? AND status = 'completed'
+          AND role_in_slot != 'senior_advisor' AND end_date < ? AND person_id != ?
+        ORDER BY end_date DESC, rowid DESC LIMIT 1
+        """,
+        (request_id, slot_index, start_date, person_id),
+    ).fetchone()
+    role_in_slot = "relay_incoming" if predecessor else "primary"
 
     aid = f"ALLOC-{uuid.uuid4().hex[:6].upper()}"
     conn.execute(
         """
         INSERT INTO allocations (
             id, request_id, slot_index, person_id, start_date, end_date,
-            allocated_fte, role_in_slot, is_handover_overlap, status, staff_approval_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'approved')
+            allocated_fte, role_in_slot, cutover_from_allocation_id, status, staff_approval_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'pending')
         """,
-        (aid, request_id, slot_index, person_id, start_date, end_date, allocated_fte, role_in_slot, is_handover),
+        (aid, request_id, slot_index, person_id, start_date, end_date, allocated_fte,
+         role_in_slot, predecessor["id"] if predecessor else None),
     )
 
     winner_exclusive = bool(req["exclusive_focus"] or req["project_exclusive"])
@@ -299,6 +300,21 @@ def assign_slot_replacement(
             "request_status": new_req_status,
         },
     )
+    # A direct assignment is an explicit manager override, not a check-in.
+    log_activity(
+        conn,
+        entity_type="allocation",
+        entity_id=aid,
+        event_type="SM_FORCED_CONFIRM_OVERRIDE",
+        actor_role="staffing_manager",
+        payload={
+            "request_id": request_id,
+            "forced_staff_approval": True,
+            "forced_al_approval": True,
+            "overridden_pending_allocation_ids": [aid],
+            "note": "Staffing Manager directly assigned an open slot without prior specialist or AL approval.",
+        },
+    )
     event_bus.publish(
         "replacement_confirmed",
         {"allocation_id": aid, "request_id": request_id, "request_status": new_req_status},
@@ -306,6 +322,8 @@ def assign_slot_replacement(
     return {
         "allocation_id": aid,
         "status": "confirmed",
+        "staff_approval_status": "pending",
+        "al_approval_status": "bypassed_by_sm",
         "role_in_slot": role_in_slot,
         "request_status": new_req_status,
         "superseded_collisions": superseded_collisions,
@@ -320,7 +338,11 @@ def apply_cutover_change(
     reference_date: dt.date,
 ) -> dict[str, Any]:
     """Execute a validated T2 Change of Plan against SQLite via atomic action handlers."""
-    if evaluated.overall_status != "ready_for_replan" or not evaluated.actions:
+    if (
+        evaluated.intent != "change_of_plan"
+        or evaluated.overall_status != "ready_for_replan"
+        or not evaluated.actions
+    ):
         return {
             "applied": False,
             "status": evaluated.overall_status,

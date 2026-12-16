@@ -15,7 +15,7 @@ AI-native staffing platform built for **Account Leads**, **Staffing Managers**, 
 ## Evaluation & Test Coverage
 
 - **Evaluation & Test Coverage**
-  - **225 offline CI tests (`pytest -q`)**: full-stack HTTP + 420-profile SQLite E2E journeys, unified `coverage.py` & P0/P1/P2 architectural invariants (`tests/test_p0_domain_invariants.py`, `tests/test_p1_engineering_hardening.py`), Slack 4-role E2E (`tests/test_slack_integration.py`), **12 Golden Traces**, and a **420-step randomized State-Machine Fuzzer** (`tests/test_state_machine_fuzzer.py`) verifying **18 invariants** (`INV-1..18`).
+  - **232 offline CI tests (`pytest -q`)**: full-stack HTTP + 420-profile SQLite E2E journeys, unified `coverage.py` & P0/P1/P2 architectural invariants (`tests/test_p0_domain_invariants.py`, `tests/test_p1_engineering_hardening.py`, `tests/test_round3_surgical_fixes.py`), Slack 4-role E2E (`tests/test_slack_integration.py`), **12 Golden Traces**, and a **420-step randomized State-Machine Fuzzer** (`tests/test_state_machine_fuzzer.py`) verifying **18 invariants** (`INV-1..18`).
   - **191 AI Eval Cases (`171` dev + `20` strengthened blind held-out)** powered by our Step-1 `Small 4` Topic & Casual Router + `Large 4 (r=low)` domain contracts (all 6 suites run post-decontamination; strict decimal-boundary T5 verified live + strict T2/Blind assertions re-verified on saved traces):
     - **Blind Held-Out Generalization (`evals/blind_generalization/`, 20 unseen cases across T1/T1b/T2/T4+DLP/T5, `anchor_date=today()`)**: **20/20 (100%, 0 observed leaks, p50 15.7s)** — [`eval_run_20261216_212148.md`](evals/results/eval_run_20261216_212148.md) *(re-verified under strict P1.1 assertions)*.
     - **T1** Intake (**51/54 = 94.4%**, p50 `16.3s` — [`eval_run_20261216_205241.md`](evals/results/eval_run_20261216_205241.md)), **T1b** Corrections & Offer Q&A (**37/38 = 97.4%**, p50 `6.6s` — [`eval_run_20261216_212429.md`](evals/results/eval_run_20261216_212429.md)), **T2** Change of Plan & Cutover (**38/38 = 100%**, p50 `7.2s` — [`eval_run_20261216_212444.md`](evals/results/eval_run_20261216_212444.md), *re-verified `38/38` with `allowed_action_types`*), **T4** Cloisonned Briefs + Layer-3 DLP (**24/24 = 100%, 0 observed leaks** — [`eval_run_20261216_204807.md`](evals/results/eval_run_20261216_204807.md)), **T5** Leadership Q&A (**17/17 = 100%**, live post-P1.1 strict decimal-boundary run — [`eval_run_20261216_222022.md`](evals/results/eval_run_20261216_222022.md)), plus **56 live multi-role E2E journeys** (`evals/e2e_live_journeys.py`).
@@ -47,7 +47,7 @@ uv sync
 # Optional: enable live Slack Socket Mode
 uv sync --extra slack
 
-# Run all 225 unit, golden-trace, fuzzer, Slack & HTTP E2E tests (no API key needed):
+# Run all 232 unit, golden-trace, fuzzer, Slack & HTTP E2E tests (no API key needed):
 uv run pytest -q
 
 # Validate all 191 eval cases (171 dev + 20 blind) offline:
