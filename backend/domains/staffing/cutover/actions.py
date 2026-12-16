@@ -16,6 +16,11 @@ from typing import Any
 
 from backend.core.db import ensure_skill_id
 from backend.core.taxonomy import CANONICAL_JOBS_BY_SLUG, CANONICAL_SKILL_SLUGS
+from backend.domains.staffing.coverage import (
+    derive_request_status_from_coverage,
+    evaluate_request_coverage,
+    sync_project_contract_bounds,
+)
 from backend.domains.staffing.cutover.schemas import (
     EvaluatedChangeAction,
     EvaluatedChangeOfPlanResult,
@@ -40,20 +45,8 @@ def _action_cutover(ctx: CutoverContext, act: EvaluatedChangeAction) -> tuple[dt
 
 
 def _resync_project_contract_bounds(conn: sqlite3.Connection, project_id: str, now_iso: str) -> None:
-    """Keep projects.contract_start_date / contract_end_date aligned with active requests for accurate R8 prorating."""
-    bounds = conn.execute(
-        """
-        SELECT MIN(start_date) AS min_s, MAX(end_date) AS max_e
-        FROM staffing_requests
-        WHERE project_id = ? AND status != 'cancelled' AND start_date IS NOT NULL
-        """,
-        (project_id,),
-    ).fetchone()
-    if bounds and bounds["min_s"]:
-        conn.execute(
-            "UPDATE projects SET contract_start_date = ?, contract_end_date = ?, updated_at = ? WHERE id = ?",
-            (bounds["min_s"], bounds["max_e"] or bounds["min_s"], now_iso, project_id),
-        )
+    """Keep projects.contract_start_date / contract_end_date strictly scoped to customer_contract requests (P0.1)."""
+    sync_project_contract_bounds(conn, project_id, now_iso)
 
 
 @dataclass
@@ -294,7 +287,7 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
                     f"TO-{uuid.uuid4().hex[:6].upper()}",
                     a["person_id"],
                     eff_cutover_d.isoformat(),
-                    a["end_date"],
+                    repl_end_iso,
                     unavail_reason,
                 ),
             )
@@ -344,7 +337,7 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
             "UPDATE staffing_requests SET status = 'partial', updated_at = ? WHERE id = ?",
             (ctx.now_iso, a["request_id"]),
         )
-        ctx.replan_options[str(a["request_id"])] = {
+        entry = {
             "mode": "midflight_slot_replacement",
             "slot_index": int(a["slot_index"]),
             "cutover_date": eff_cutover_d.isoformat(),
@@ -354,6 +347,16 @@ def _apply_replace_specialist(ctx: CutoverContext, act: EvaluatedChangeAction) -
             "preserved_alloc_ids": ctx.evaluated.preserved_alloc_ids,
             "replacement_candidates": repl_list,
         }
+        existing_opt = ctx.replan_options.get(str(a["request_id"]))
+        if isinstance(existing_opt, dict) and existing_opt.get("mode") == "midflight_slot_replacement":
+            if "replacements" in existing_opt:
+                repls = list(existing_opt["replacements"])
+            else:
+                repls = [{k: v for k, v in existing_opt.items() if k != "replacements"}]
+            repls.append(entry)
+            existing_opt["replacements"] = repls
+        else:
+            ctx.replan_options[str(a["request_id"])] = entry
 
 
 def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
@@ -365,17 +368,32 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
         (act.target_req_id,),
     ).fetchone()
     was_proposed = bool(req_row and str(req_row["status"]) == "proposed")
+    old_start_iso = str(req_row["start_date"]) if req_row and req_row["start_date"] else None
     old_end_iso = str(req_row["end_date"]) if req_row and req_row["end_date"] else None
+    is_midflight_started = bool(
+        not was_proposed and old_start_iso and ctx.reference_date >= parse_date(old_start_iso)
+    )
+
+    effective_new_start = act.new_start_date
+    if (
+        act.action_type == "shift_dates"
+        and is_midflight_started
+        and effective_new_start
+        and old_start_iso
+        and parse_date(effective_new_start) > parse_date(old_start_iso)
+    ):
+        # R7 past immutability (P0.5): once work has started, do not erase the past by pushing start_date forward!
+        effective_new_start = old_start_iso
 
     effective_new_end = act.new_end_date
     if act.action_type == "shorten_end_date" and act.new_end_date:
         eff_end_d = max(parse_date(act.new_end_date), ctx.reference_date - dt.timedelta(days=1))
         effective_new_end = eff_end_d.isoformat()
 
-    if act.new_start_date:
+    if effective_new_start:
         conn.execute(
             "UPDATE staffing_requests SET start_date = ?, updated_at = ? WHERE id = ?",
-            (act.new_start_date, ctx.now_iso, act.target_req_id),
+            (effective_new_start, ctx.now_iso, act.target_req_id),
         )
     if effective_new_end:
         conn.execute(
@@ -389,6 +407,13 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
             act.action_type == "shorten_end_date"
             or (old_end_iso and parse_date(effective_new_end) < parse_date(old_end_iso))
         )
+    )
+    is_tail_extension = bool(
+        not was_proposed
+        and effective_new_end
+        and old_end_iso
+        and parse_date(effective_new_end) > parse_date(old_end_iso)
+        and (act.action_type == "extend_end_date" or (act.action_type == "shift_dates" and is_midflight_started))
     )
 
     if was_proposed:
@@ -423,7 +448,13 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                     conn, a, start_date=next_day_iso, end_date=str(a["end_date"]), status="released"
                 )
                 ctx.released_ids.append(rel_id)
-    elif act.action_type == "extend_end_date" and effective_new_end and old_end_iso:
+        if req_row and str(req_row["status"]) in ("confirmed", "partial"):
+            next_st = derive_request_status_from_coverage(conn, act.target_req_id)
+            conn.execute(
+                "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
+                (next_st, ctx.now_iso, act.target_req_id),
+            )
+    elif is_tail_extension and effective_new_end and old_end_iso:
         new_end_d = parse_date(effective_new_end)
         old_end_d = parse_date(old_end_iso)
         if new_end_d > old_end_d:
@@ -455,7 +486,18 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                 av = compute_person_window_availability(
                     conn, str(a["person_id"]), tail_start, new_end_d, exclude_request_id=act.target_req_id
                 )
-                if av.min_free_fte + 1e-6 >= fte_a:
+                same_req_overlap = conn.execute(
+                    """
+                    SELECT COALESCE(SUM(allocated_fte), 0.0) AS fte_sum
+                    FROM allocations
+                    WHERE request_id = ? AND person_id = ? AND id != ?
+                      AND status IN ('confirmed', 'completed')
+                      AND start_date <= ? AND end_date >= ?
+                    """,
+                    (act.target_req_id, a["person_id"], a["id"], effective_new_end, tail_start.isoformat()),
+                ).fetchone()
+                avail_after_same_req = av.min_free_fte - float(same_req_overlap["fte_sum"] or 0.0)
+                if avail_after_same_req + 1e-6 >= fte_a:
                     conn.execute(
                         "UPDATE allocations SET end_date = ?, updated_at = ? WHERE id = ?",
                         (effective_new_end, ctx.now_iso, a["id"]),
@@ -471,6 +513,14 @@ def _apply_date_change(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                             end_date=effective_new_end,
                             now_iso=ctx.now_iso,
                         )
+            # Re-derive request status from unified coverage: if any specialist could NOT extend,
+            # transition cleanly to `partial` so the uncovered tail is immediately surfaced (P0.5)!
+            if req_row and str(req_row["status"]) in ("confirmed", "partial"):
+                next_st = derive_request_status_from_coverage(conn, act.target_req_id)
+                conn.execute(
+                    "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
+                    (next_st, ctx.now_iso, act.target_req_id),
+                )
 
     _resync_project_contract_bounds(conn, ctx.project_id, ctx.now_iso)
     ctx.replan_options[act.target_req_id] = generate_staffing_plans(
@@ -494,20 +544,16 @@ def _apply_change_headcount(ctx: CutoverContext, act: EvaluatedChangeAction) -> 
     cut_d, day_before = _action_cutover(ctx, act)
     new_hc = int(act.new_headcount)
     cur_req = conn.execute(
-        "SELECT status, start_date, search_expansion_json FROM staffing_requests WHERE id = ?",
+        "SELECT status, headcount_needed, start_date, search_expansion_json FROM staffing_requests WHERE id = ?",
         (act.target_req_id,),
     ).fetchone()
+    old_hc = int(cur_req["headcount_needed"] or 1) if cur_req else 1
     conn.execute(
         "UPDATE staffing_requests SET headcount_needed = ?, updated_at = ? WHERE id = ?",
         (new_hc, ctx.now_iso, act.target_req_id),
     )
-    confirmed_slots = int(
-        conn.execute(
-            "SELECT COUNT(DISTINCT slot_index) FROM allocations WHERE request_id = ? AND status = 'confirmed'",
-            (act.target_req_id,),
-        ).fetchone()[0]
-    )
-    if confirmed_slots == 0:
+    cov_before = evaluate_request_coverage(conn, act.target_req_id)
+    if cov_before.active_confirmed_allocations == 0 and not cov_before.has_completed_history:
         if cur_req and str(cur_req["status"]) == "proposed":
             _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
             conn.execute(
@@ -515,17 +561,22 @@ def _apply_change_headcount(ctx: CutoverContext, act: EvaluatedChangeAction) -> 
                 (ctx.now_iso, act.target_req_id),
             )
         ctx.replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
-    elif new_hc > confirmed_slots:
+    elif new_hc > old_hc:
         exp = json.loads((cur_req["search_expansion_json"] if cur_req else None) or "{}")
         req_start_d = parse_date(cur_req["start_date"]) if cur_req and cur_req["start_date"] else cut_d
-        exp["partial_cutover_effective_date"] = max(req_start_d, cut_d).isoformat()
+        eff_iso = max(req_start_d, cut_d).isoformat()
+        exp["partial_cutover_effective_date"] = eff_iso
+        slot_starts = dict(exp.get("slot_effective_starts") or {})
+        for s_idx in range(old_hc + 1, new_hc + 1):
+            slot_starts[str(s_idx)] = eff_iso
+        exp["slot_effective_starts"] = slot_starts
         conn.execute(
             "UPDATE staffing_requests SET status = 'partial', search_expansion_json = ?, updated_at = ? WHERE id = ?",
             (json.dumps(exp, ensure_ascii=False), ctx.now_iso, act.target_req_id),
         )
         ctx.replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)
     else:
-        if new_hc < confirmed_slots:
+        if new_hc < old_hc:
             if act.target_person_name:
                 excess = conn.execute(
                     """
@@ -555,11 +606,11 @@ def _apply_change_headcount(ctx: CutoverContext, act: EvaluatedChangeAction) -> 
                     completed_ids=ctx.completed_ids,
                     released_ids=ctx.released_ids,
                 )
-        if cur_req and str(cur_req["status"]) == "partial":
-            conn.execute(
-                "UPDATE staffing_requests SET status = 'confirmed', updated_at = ? WHERE id = ?",
-                (ctx.now_iso, act.target_req_id),
-            )
+        next_st = derive_request_status_from_coverage(conn, act.target_req_id)
+        conn.execute(
+            "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
+            (next_st, ctx.now_iso, act.target_req_id),
+        )
 
 
 def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
@@ -595,23 +646,45 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
 
     r5_fte_blocked: list[str] = []
     any_updated = False
+    proposed_superseded = False
+    if req_meta and str(req_meta["status"]) == "proposed":
+        # Supersede stale PROPOSED plans cleanly on FTE changes so stale capacity/approval cannot be confirmed (P0.6)
+        _supersede_request_active_plans(conn, act.target_req_id, ctx.now_iso)
+        _restore_request_status_after_proposal_cleared(conn, act.target_req_id, ctx.now_iso)
+        target_allocs = [a for a in target_allocs if str(a["status"]) == "confirmed"]
+        proposed_superseded = True
+
     for a in target_allocs:
         a_s, a_e = parse_date(a["start_date"]), parse_date(a["end_date"])
+        if a_e < fte_cut:
+            continue
         old_fte = float(a["allocated_fte"] or 0.0)
         is_raise = a["status"] == "confirmed" and new_fte_val > old_fte and a_e >= fte_cut
         if is_raise:
+            eff_win_s = max(a_s, fte_cut)
             av = compute_person_window_availability(
-                conn, str(a["person_id"]), max(a_s, fte_cut), a_e, exclude_request_id=act.target_req_id
+                conn, str(a["person_id"]), eff_win_s, a_e, exclude_request_id=act.target_req_id
             )
-            if av.min_free_fte + 1e-6 < new_fte_val:
+            same_req_overlap = conn.execute(
+                """
+                SELECT COALESCE(SUM(allocated_fte), 0.0) AS fte_sum
+                FROM allocations
+                WHERE request_id = ? AND person_id = ? AND id != ?
+                  AND status IN ('confirmed', 'completed')
+                  AND start_date <= ? AND end_date >= ?
+                """,
+                (act.target_req_id, a["person_id"], a["id"], a_e.isoformat(), eff_win_s.isoformat()),
+            ).fetchone()
+            avail_after_same_req = av.min_free_fte - float(same_req_overlap["fte_sum"] or 0.0)
+            if avail_after_same_req + 1e-6 < new_fte_val:
                 r5_fte_blocked.append(str(a["id"]))
                 continue
-        any_updated = True
-        if a["status"] == "proposed" or a_s >= fte_cut:
+        if a_s >= fte_cut:
             conn.execute(
                 "UPDATE allocations SET allocated_fte = ?, updated_at = ? WHERE id = ?",
                 (new_fte_val, ctx.now_iso, a["id"]),
             )
+            any_updated = True
         elif a_s < fte_cut <= a_e:
             conn.execute(
                 "UPDATE allocations SET end_date = ?, status = 'completed', updated_at = ? WHERE id = ?",
@@ -626,6 +699,7 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
                 status="confirmed",
                 allocated_fte=new_fte_val,
             )
+            any_updated = True
         if is_raise:
             _supersede_competing_soft_holds_for_confirmed(
                 conn,
@@ -641,7 +715,7 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
     # Update request-level fte_per_slot ONLY if no R5 block prevented the change (or no allocations existed)
     if (
         (not r5_fte_blocked)
-        and (any_updated or not target_allocs)
+        and (any_updated or not target_allocs or proposed_superseded)
         and (not act.target_person_name or (req_meta and int(req_meta["headcount_needed"] or 1) <= 1))
     ):
         conn.execute(
@@ -649,11 +723,11 @@ def _apply_change_fte(ctx: CutoverContext, act: EvaluatedChangeAction) -> None:
             (new_fte_val, ctx.now_iso, act.target_req_id),
         )
 
-    if r5_fte_blocked:
-        ctx.replan_options[act.target_req_id] = {
-            **generate_staffing_plans(conn, act.target_req_id),
-            "fte_raise_blocked_r5": r5_fte_blocked,
-        }
+    if proposed_superseded or r5_fte_blocked:
+        replan = generate_staffing_plans(conn, act.target_req_id)
+        if r5_fte_blocked:
+            replan["fte_raise_blocked_r5"] = r5_fte_blocked
+        ctx.replan_options[act.target_req_id] = replan
 
 
 def _apply_skill_mutations(
@@ -969,15 +1043,10 @@ def _apply_change_work_mode_or_location(ctx: CutoverContext, act: EvaluatedChang
                     completed_ids=ctx.completed_ids,
                     released_ids=ctx.released_ids,
                 )
-            remaining_conf = int(
-                conn.execute(
-                    "SELECT COUNT(*) FROM allocations WHERE request_id = ? AND status = 'confirmed'",
-                    (act.target_req_id,),
-                ).fetchone()[0]
-            )
+            next_st = derive_request_status_from_coverage(conn, act.target_req_id)
             conn.execute(
                 "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
-                ("partial" if remaining_conf > 0 else "ready", ctx.now_iso, act.target_req_id),
+                (next_st, ctx.now_iso, act.target_req_id),
             )
 
     ctx.replan_options[act.target_req_id] = generate_staffing_plans(conn, act.target_req_id)

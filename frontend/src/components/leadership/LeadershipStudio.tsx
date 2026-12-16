@@ -358,12 +358,18 @@ export function LeadershipStudio({
       {/* 4 KPI Cards */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-[#E6E2D8] bg-white p-4">
-          <div className="text-[12px] text-[#6C6962]">FTE Contrats Clients</div>
-          <div className="font-display font-mono-num mt-1 text-[28px] font-bold text-[#141413]">
-            {kpi.staffed_fte_on_contracts}
+          <div className="text-[12px] text-[#6C6962]">Staffés sur Contrats Clients</div>
+          <div className="mt-1 flex items-baseline gap-2">
+            <span className="font-display font-mono-num text-[28px] font-bold text-[#141413]">
+              {kpi.staffed_headcount_on_contracts}
+            </span>
+            <span className="text-[13px] font-semibold text-[#6C6962]">pers.</span>
+            <span className="font-mono-num ml-auto rounded-lg bg-[#F3F1EA] px-2 py-0.5 text-[12px] font-semibold text-[#383733]">
+              {kpi.staffed_fte_on_contracts} FTE
+            </span>
           </div>
-          <div className="mt-0.5 text-[11.5px] font-medium text-[#059669]">
-            {kpi.utilization_pct}% utilisation ({kpi.active_headcount} actifs)
+          <div className="mt-1 text-[11.5px] font-medium text-[#059669]">
+            {kpi.utilization_pct}% utilisation ({kpi.active_headcount} actifs · hors pré-sales)
           </div>
         </div>
 
@@ -373,17 +379,17 @@ export function LeadershipStudio({
             {fmtUsd(kpi.contract_value_per_fte_annual_usd)}
           </div>
           <div className="mt-0.5 text-[11.5px] text-[#6C6962]">
-            {fmtUsd(kpi.contract_value_per_fte_monthly_usd)}/mois · hors pré-sales
+            {fmtUsd(kpi.contract_value_per_fte_monthly_usd)}/mois · {kpi.active_customer_projects_count} projets clients
           </div>
         </div>
 
         <div className="rounded-2xl border border-[#E6E2D8] bg-white p-4">
-          <div className="text-[12px] text-[#6C6962]">Demande Non Pourvue</div>
+          <div className="text-[12px] text-[#6C6962]">Demande Non Pourvue ({kpi.month})</div>
           <div className="font-display font-mono-num mt-1 text-[28px] font-bold text-[#E11D48]">
             {unf.total_unfilled_fte} FTE
           </div>
           <div className="mt-0.5 text-[11.5px] font-medium text-[#BE123C]">
-            {fmtUsd(unf.total_revenue_at_risk_usd)} à risque ({unf.open_requests_count} demandes)
+            {fmtUsd(unf.total_revenue_at_risk_usd)} à risque ({unf.open_requests_count} demandes · proratisé)
           </div>
         </div>
 
@@ -398,7 +404,7 @@ export function LeadershipStudio({
         </div>
       </div>
 
-      {/* Regional breakdown + Unfilled by skill */}
+      {/* Regional Utilization + Ranked Unfilled Demand by Region (P0.4) */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
           <h3 className="font-display text-[14.5px] font-bold text-[#141413]">
@@ -411,7 +417,7 @@ export function LeadershipStudio({
                   <span className="font-medium text-[#141413]">
                     {r.region}{" "}
                     <span className="text-[#6C6962]">
-                      ({r.staffed_fte} / {r.active_headcount} FTE)
+                      ({r.staffed_headcount} pers. · {r.staffed_fte} / {r.active_headcount} FTE)
                     </span>
                   </span>
                   <strong className="font-mono-num text-[#141413]">{r.utilization_pct}%</strong>
@@ -427,6 +433,68 @@ export function LeadershipStudio({
           </div>
         </section>
 
+        <section className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-display text-[14.5px] font-bold text-[#141413]">
+              Classement Régions — Demande Non Pourvue ({kpi.month})
+            </h3>
+            {month === nextMonth && (
+              <span className="rounded-full bg-[#FFF1EB] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#C23B07]">
+                Mois prochain
+              </span>
+            )}
+          </div>
+          {unf.by_region.length === 0 ? (
+            <p className="mt-3 text-[13px] text-[#6C6962]">
+              Aucune région en tension sur cette période.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              {unf.by_region.map((rg, idx) => {
+                const maxFte = Math.max(0.1, unf.by_region[0]?.unfilled_fte || 1);
+                const pct = Math.min(100, Math.round((rg.unfilled_fte / maxFte) * 100));
+                return (
+                  <div
+                    key={rg.region}
+                    className="rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-num inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#FFF1F2] text-[11px] font-bold text-[#BE123C]">
+                          #{idx + 1}
+                        </span>
+                        <strong className="text-[#141413]">{rg.region}</strong>
+                        <span className="text-[11.5px] text-[#6C6962]">
+                          ({rg.open_requests} demande{rg.open_requests > 1 ? "s" : ""})
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        {rg.revenue_at_risk_usd > 0 && (
+                          <span className="font-mono-num text-[11.5px] font-semibold text-[#6C6962]">
+                            {fmtUsd(rg.revenue_at_risk_usd)} à risque
+                          </span>
+                        )}
+                        <span className="font-mono-num font-bold text-[#BE123C]">
+                          {rg.unfilled_fte} FTE
+                        </span>
+                      </div>
+                    </div>
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#EFECE4]">
+                      <div
+                        className="h-full rounded-full bg-[#E11D48]"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Unfilled by skill + Open requests at risk */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
           <h3 className="font-display text-[14.5px] font-bold text-[#141413]">
             Pénuries par Compétence (Top Unfilled)
@@ -446,6 +514,41 @@ export function LeadershipStudio({
                   </div>
                   <span className="font-mono-num font-bold text-[#BE123C]">
                     {s.unfilled_fte} FTE ({s.open_requests})
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
+          <h3 className="font-display text-[14.5px] font-bold text-[#141413]">
+            Demandes Contrats Ouvertes ({unf.open_requests.length})
+          </h3>
+          {unf.open_requests.length === 0 ? (
+            <p className="mt-3 text-[13px] text-[#6C6962]">Aucune demande ouverte sur ce filtre.</p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {unf.open_requests.slice(0, 6).map((oq) => (
+                <div
+                  key={oq.request_id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] px-3 py-2 text-[12.5px]"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <strong className="truncate text-[#141413]">{oq.customer_name}</strong>
+                      <span className="font-mono-num rounded bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#383733] border border-[#E6E2D8]">
+                        {oq.region}
+                      </span>
+                      <StatusPill status={oq.status} />
+                    </div>
+                    <div className="font-mono-num mt-0.5 text-[11px] text-[#6C6962]">
+                      {oq.start_date || "?"} → {oq.end_date || "?"}
+                      {oq.contract_value_usd > 0 ? ` · ${fmtUsd(oq.contract_value_usd)}` : ""}
+                    </div>
+                  </div>
+                  <span className="font-mono-num shrink-0 font-bold text-[#BE123C]">
+                    {oq.open_fte} FTE
                   </span>
                 </div>
               ))}

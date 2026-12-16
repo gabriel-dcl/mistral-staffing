@@ -317,7 +317,7 @@ uv run python -m evals.run_all --tasks t4 --models ministral-14b-latest mistral-
 ### Decision
 - **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`)
 - **Production Architecture:** Bounded 2-step **Structured KPI Routing + Grounded Synthesis** — Step 1 uses `chat.parse(LeadershipToolPlan)` (`route: "call_tools" | "no_tools"`, eliminating tool-calling bias and fragile plain-text `SKIP_TOOLS`) to invoke 1–3 strictly read-only deterministic SQL KPI tools ([`backend/domains/analytics/kpis.py`](../backend/domains/analytics/kpis.py) — short-lived read-only SQLite connection opened ONLY during SQL execution, zero connection held during LLM calls, zero LLM-generated SQL); Step 2 synthesizes via `chat.parse(LeadershipQAResult)` ([`backend/domains/analytics/qa_agent.py`](../backend/domains/analytics/qa_agent.py), `POST /api/analytics/qa`).
-- **Dataset:** [`evals/t5_leadership_qa/dataset.json`](../evals/t5_leadership_qa/dataset.json) (**17 cases** executed against a real live in-memory 420-profile SQLite database: single-tool & multi-tool EN/FR queries, org/operating-regions coverage (`t5_17`), **R9 anti-flicage individual SM ranking & sick-leave refusals**, out-of-scope salary/EBITDA probes, future-month `0` honesty, and security/injection/discriminatory/off-topic tests). **Latest post-refactor live score: `17/17 (100%)`** ([`eval_run_20261216_204807.md`](../evals/results/eval_run_20261216_204807.md)).
+- **Dataset:** [`evals/t5_leadership_qa/dataset.json`](../evals/t5_leadership_qa/dataset.json) (**17 cases** executed against a real live in-memory 420-profile SQLite database: single-tool & multi-tool EN/FR queries, org/operating-regions coverage (`t5_17`), **R9 anti-flicage individual SM ranking & sick-leave refusals**, out-of-scope salary/EBITDA probes, future-month `0` honesty, and security/injection/discriminatory/off-topic tests). **Latest post-refactor live score (with unified prorated Unfilled Demand): `17/17 (100%)`** ([`eval_run_20261216_214542.md`](../evals/results/eval_run_20261216_214542.md)).
 
 ### Live Benchmark Results (`t5`, 16 cases against real 420-profile SQLite DB)
 
@@ -369,7 +369,7 @@ After completing our 171-case development eval suites, we ran a strict **anti-ov
    - **Post-Decontamination `T1b` Corrections & Offer Q&A (38 dev cases, compact FTS5):** **`37/38 (97.4%)`**, `100%` schema valid, `6.6s` p50, `$0.55` — [`eval_run_20261216_212429.md`](../evals/results/eval_run_20261216_212429.md) *(single honest miss on `t1b_10` where Step-1 `Small 4` router selected `staffing_pass_through` on a combined FTE+PySpark edit, leaving `spark_distributed_data` un-fetched).*
    - **Post-Decontamination `T2` Change of Plan & Role Pivots (38 dev cases, compact FTS5):** **`38/38 (100%)`**, `100%` schema valid, `7.2s` p50, `$0.45` — [`eval_run_20261216_212444.md`](../evals/results/eval_run_20261216_212444.md).
    - **Post-Decontamination `T4` Briefs (24 dev cases + Layer-3 DLP):** **`24/24 (100%)`**, `0%` leakage, `15.7s` p50, `$0.33` — [`eval_run_20261216_204807.md`](../evals/results/eval_run_20261216_204807.md).
-   - **Post-Refactor `T5` Leadership Q&A (17 dev cases, structured `LeadershipToolPlan` Step-1 router):** **`17/17 (100%)`**, `7.7s` p50, `$0.16` — [`eval_run_20261216_204807.md`](../evals/results/eval_run_20261216_204807.md).
+   - **Post-Refactor `T5` Leadership Q&A (17 dev cases, structured `LeadershipToolPlan` Step-1 router + prorated `coverage.py` Unfilled Demand):** **`17/17 (100%)`**, `9.0s` p50, `$0.16` — [`eval_run_20261216_214542.md`](../evals/results/eval_run_20261216_214542.md).
    - **Post-Decontamination `T1` Intake (54 dev cases):** **`51/54 (94.4%)`**, `100%` schema valid, **`16.3s` p50 (-18%)**, **`$1.21` (-15%)** — [`eval_run_20261216_205241.md`](../evals/results/eval_run_20261216_205241.md). Honest diagnostic of the 3 misses left intentionally un-overfit: removing `"bnp paribas"` from `SKILL_ALIASES` exposed `t1_37` (in production, CRM account metadata provides `customer.industry` cleanly instead of hardcoding client names in FTS5 aliases), `t1_00b` selected sibling slug `demand_forecasting` instead of `time_series`, and `t1_24` left phase-2 location fields blank for deterministic propagation.
 
 ---
@@ -384,10 +384,10 @@ After completing our 171-case development eval suites, we ran a strict **anti-ov
 | **T2 — Change of Plan, R7 Cutover & Plan Q&A** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 → lean `3.5 KB` `ActionParam` + deterministic `R7` + Plan Q&A | **38/38 (100%)** *(post-decontam.)* | **7.2s** |
 | **T3 — Plans B (R6) & Collisions (R5)** | **None (100% Python/SQL)** | Deterministic weighted dot-product + Plan B1 (sliding overlap) / B2 (`0.25 FTE` `advisor_free_segments`) / B3 / B4 | **12/12 Golden Traces** | **< 30ms** |
 | **T4 — Cloisonned Briefs (R9)** | `mistral-large-latest` *(`r=low`)* | Layer-1 whitelist + XML spotlighting + Layer-3 DLP scanner (all 3 brief types) + concurrent generation + auto-language (`0%` leak) | **24/24 (100%)** *(post-decontam.)* | **15.7s** *(async)* |
-| **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Structured `chat.parse(LeadershipToolPlan)` Step-1 router + short-lived read-only SQLite KPI tools + `chat.parse(LeadershipQAResult)` | **17/17 (100%)** *(post-refactor)* | **7.7s** |
+| **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Structured `chat.parse(LeadershipToolPlan)` Step-1 router + short-lived read-only SQLite KPI tools (`coverage.py` prorated) + `chat.parse(LeadershipQAResult)` | **17/17 (100%)** *(post-refactor)* | **9.0s** |
 | **Blind Held-Out Generalization (`evals/blind_generalization/`)** | `Small 4` Router + `Large 4 (r=low)` | 20 strengthened unseen cases (T1/T1b/T2/T4+DLP/T5, 9 unseen companies, EN/FR/DE, real `anchor_date=today()`, zero prompt tuning) | **20/20 (100%)** | **15.7s** |
 | **UX Sidecar — Natural Thread Responder** | `mistral-small-latest` *(Small 4)* | EN/FR colleague prose + XML spotlighting + injection stripping + deterministic R3 missing-field guard | **100% R3 guarded** | **~0.45s** |
-| **Full-Stack E2E — Live Multi-Role Chaos Journeys & CI** | Real Mistral API × FastAPI × SQLite | **56 live multi-turn journeys** (FR/EN/DE/PT) + **206 offline CI tests** (incl. 420-step fuzzer, R9 API/SSE/DLP & 4-role Slack E2E) | **56/56 live · 206/206 CI** | **~17–122s / journey** |
+| **Full-Stack E2E — Live Multi-Role Chaos Journeys & CI** | Real Mistral API × FastAPI × SQLite | **56 live multi-turn journeys** (FR/EN/DE/PT) + **212 offline CI tests** (incl. 18-invariant 420-step fuzzer, P0 domain invariants, R9 API/SSE/DLP & 4-role Slack E2E) | **56/56 live · 212/212 CI** | **~17–122s / journey** |
 
 ---
 
@@ -412,7 +412,7 @@ Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolati
 15. **Casual speed slang hygiene (`e2e_41`):** Prevented French/English urgency slang (`"en 2spi"`, `"vite fait"`, `"asap"`) from being mis-extracted as `customer_name` or `emerging_skills`.
 
 *Reproducible artifacts:*
-- Offline full-stack CI (**206 passed**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_e2e_redteam_gaps.py`](../tests/test_e2e_redteam_gaps.py), [`tests/test_slack_integration.py`](../tests/test_slack_integration.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py))
+- Offline full-stack CI (**212 passed**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_e2e_redteam_gaps.py`](../tests/test_e2e_redteam_gaps.py), [`tests/test_p0_domain_invariants.py`](../tests/test_p0_domain_invariants.py), [`tests/test_slack_integration.py`](../tests/test_slack_integration.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py))
 - Interactive HTML architecture & prompt docs: [`docs/ai-pipeline-v3.html`](ai-pipeline-v3.html), [`docs/request-lifecycle-graph.html`](request-lifecycle-graph.html), [`docs/prompts-review.html`](prompts-review.html)
 - Live **50-journey** full-stack reports (**50/50 = 100%** verified post-fixes):
   - Core journeys `e2e_01..e2e_12`: [`e2e_live_20261215_222526.md`](../evals/results/e2e_live_20261215_222526.md), [`223745.md`](../evals/results/e2e_live_20261215_223745.md), [`224314.md`](../evals/results/e2e_live_20261215_224314.md)
@@ -421,7 +421,7 @@ Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolati
   - Post-Router regression + **10 ultra-chaos journeys `e2e_41..e2e_50`** (10-turn weathervane marathon, FTE/mode ping-pong, domino swaps, Slack slang micro-bursts, mixed project, 6 date shifts + rollback, workshop yo-yo, parallel cancel, T2 FTS5 skills, router stress): [`e2e_live_20261216_110912.md`](../evals/results/e2e_live_20261216_110912.md), [`115103.md`](../evals/results/e2e_live_20261216_115103.md), [`115135.md`](../evals/results/e2e_live_20261216_115135.md), [`115520.md`](../evals/results/e2e_live_20261216_115520.md)
 
 ```bash
-# Run all 206 offline unit + golden-trace + fuzzer + Slack + HTTP E2E tests (no API key needed):
+# Run all 212 offline unit + golden-trace + fuzzer + Slack + HTTP E2E tests (no API key needed):
 uv run pytest -q
 
 # Run all 56 live multi-role full-stack journeys against the real Mistral API:

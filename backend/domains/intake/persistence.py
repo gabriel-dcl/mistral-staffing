@@ -19,6 +19,7 @@ from typing import Any
 from backend.core.db import ensure_skill_id, log_activity
 from backend.core.events import event_bus
 from backend.domains.intake.schemas import EvaluatedIntakeResult
+from backend.domains.staffing.coverage import sync_project_contract_bounds
 from backend.domains.staffing.cutover.actions import _r7_release_or_split_allocation
 from backend.domains.staffing.plan_service import (
     _close_open_alerts_for_request,
@@ -586,6 +587,8 @@ def persist_intake_result(
             "UPDATE conversation_threads SET project_id = ? WHERE id = ?",
             (project_id, thread_id),
         )
+
+    sync_project_contract_bounds(conn, project_id, now_iso)
 
     event_bus.publish(
         "intake_updated",

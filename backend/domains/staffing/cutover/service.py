@@ -17,6 +17,10 @@ from typing import Any
 from backend.core.db import log_activity
 from backend.core.events import event_bus
 from backend.core.exceptions import ConflictError, DomainValidationError, NotFoundError
+from backend.domains.staffing.coverage import (
+    derive_request_status_from_coverage,
+    evaluate_request_coverage,
+)
 from backend.domains.staffing.cutover.actions import (
     ACTION_HANDLERS,
     CutoverContext,
@@ -45,7 +49,7 @@ __all__ = [
 
 
 def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[str, Any] | None:
-    """Identify the uncovered mid-flight cutover slot/window on a `partial` request (Variant 1E or HC increase)."""
+    """Identify the uncovered mid-flight cutover slot/window on a `partial` request via unified `coverage.py` (P0.2)."""
     req = conn.execute(
         """
         SELECT sr.*, pr.customer_name
@@ -57,68 +61,41 @@ def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[
     if req is None or str(req["status"]) != "partial":
         return None
 
+    cov = evaluate_request_coverage(conn, request_id)
+    if cov.gaps:
+        reason_rank = {"midflight_unavailability": 0, "extension_gap": 1, "headcount_expansion": 2}
+        gap = min(cov.gaps, key=lambda g: (reason_rank.get(g.reason, 3), g.slot_index, g.start_date))
+        alloc_fte = gap.missing_fte if gap.missing_fte > 0.0 else float(req["fte_per_slot"] or 1.0)
+        return {
+            "request_id": request_id,
+            "customer_name": str(req["customer_name"]),
+            "slot_index": gap.slot_index,
+            "cutover_date": gap.start_date,
+            "end_date": gap.end_date,
+            "allocated_fte": alloc_fte,
+            "outgoing_person_id": gap.outgoing_person_id,
+            "outgoing_person_name": gap.outgoing_person_name,
+            "reason": gap.reason,
+            "remaining_gaps_count": len(cov.gaps),
+        }
+
     headcount = int(req["headcount_needed"] or 1)
     req_start_s = str(req["start_date"] or dt.date.today().isoformat())
     req_end_s = str(req["end_date"] or req_start_s)
-
-    released_rows = conn.execute(
-        """
-        SELECT a.*, p.full_name AS person_name
-        FROM allocations a JOIN people p ON p.id = a.person_id
-        WHERE a.request_id = ? AND a.status = 'released'
-          AND a.slot_index <= ?
-          AND a.start_date <= ? AND a.end_date >= ?
-        ORDER BY a.updated_at DESC, a.start_date ASC
-        """,
-        (request_id, headcount, req_end_s, req_start_s),
-    ).fetchall()
-    for rel in released_rows:
-        # Ignore stale released rows from a past headcount reduction when a slot has NO active gap on the current window
-        eff_rel_start = max(str(rel["start_date"]), req_start_s)
-        eff_rel_end = min(str(rel["end_date"]), req_end_s)
-        already_covered = conn.execute(
-            """
-            SELECT 1 FROM allocations
-            WHERE request_id = ? AND slot_index = ? AND status = 'confirmed'
-              AND start_date <= ? AND end_date >= ?
-            LIMIT 1
-            """,
-            (request_id, rel["slot_index"], eff_rel_start, eff_rel_end),
-        ).fetchone()
-        if not already_covered:
-            return {
-                "request_id": request_id,
-                "customer_name": str(req["customer_name"]),
-                "slot_index": int(rel["slot_index"]),
-                "cutover_date": eff_rel_start,
-                "end_date": eff_rel_end,
-                "allocated_fte": float(rel["allocated_fte"]),
-                "outgoing_person_id": str(rel["person_id"]),
-                "outgoing_person_name": str(rel["person_name"]),
-                "reason": "midflight_unavailability",
-            }
-
-    confirmed_slots = {
-        int(r["slot_index"])
-        for r in conn.execute(
-            "SELECT DISTINCT slot_index FROM allocations WHERE request_id = ? AND status = 'confirmed'",
-            (request_id,),
-        ).fetchall()
-    }
-    missing_slot = next((idx for idx in range(1, headcount + 1) if idx not in confirmed_slots), headcount)
     exp = json.loads(req["search_expansion_json"] or "{}")
     eff_hc_start = str(exp.get("partial_cutover_effective_date") or req_start_s)
     start_s = max(req_start_s, eff_hc_start) if eff_hc_start <= req_end_s else req_start_s
     return {
         "request_id": request_id,
         "customer_name": str(req["customer_name"]),
-        "slot_index": missing_slot,
+        "slot_index": headcount,
         "cutover_date": start_s,
         "end_date": req_end_s,
         "allocated_fte": float(req["fte_per_slot"] or 1.0),
         "outgoing_person_id": None,
         "outgoing_person_name": None,
         "reason": "headcount_expansion",
+        "remaining_gaps_count": 0,
     }
 
 
@@ -191,8 +168,11 @@ def assign_slot_replacement(
         raise ConflictError(
             f"Cannot assign mid-flight replacement on request {request_id}: status is '{req['status']}' (expected 'partial')."
         )
-    if slot_index < 1:
-        raise DomainValidationError(f"Invalid slot_index: {slot_index} (must be >= 1).")
+    headcount = max(1, int(req["headcount_needed"] or 1))
+    if slot_index < 1 or slot_index > headcount:
+        raise DomainValidationError(
+            f"Invalid slot_index: {slot_index} (must be between 1 and headcount_needed={headcount})."
+        )
 
     person_row = conn.execute("SELECT id, full_name FROM people WHERE id = ?", (person_id,)).fetchone()
     if person_row is None:
@@ -204,20 +184,31 @@ def assign_slot_replacement(
         raise DomainValidationError(f"Invalid replacement dates: {start_date} -> {end_date}") from exc
     if e_d < s_d:
         raise DomainValidationError(f"Invalid replacement dates: end_date ({end_date}) < start_date ({start_date}).")
+    if req["start_date"] and req["end_date"]:
+        req_s_d, req_e_d = parse_date(str(req["start_date"])), parse_date(str(req["end_date"]))
+        if s_d < req_s_d or e_d > req_e_d:
+            raise DomainValidationError(
+                f"Replacement dates ({start_date} -> {end_date}) must lie within request window "
+                f"({req['start_date']} -> {req['end_date']})."
+            )
     if allocated_fte < 0.0 or allocated_fte > 1.0:
         raise DomainValidationError(f"Invalid allocated_fte: {allocated_fte} (must be between 0.0 and 1.0).")
 
     existing_slot = conn.execute(
         """
-        SELECT id FROM allocations
-        WHERE request_id = ? AND slot_index = ? AND status = 'confirmed'
+        SELECT id, status, start_date, end_date FROM allocations
+        WHERE request_id = ? AND slot_index = ? AND status IN ('confirmed', 'completed')
+          AND COALESCE(role_in_slot, 'primary') != 'senior_advisor'
           AND start_date <= ? AND end_date >= ?
         LIMIT 1
         """,
         (request_id, slot_index, end_date, start_date),
     ).fetchone()
     if existing_slot is not None:
-        raise ConflictError(f"Slot {slot_index} is already confirmed for {start_date} -> {end_date}.")
+        raise ConflictError(
+            f"Slot {slot_index} already has a {existing_slot['status']} allocation "
+            f"({existing_slot['start_date']} -> {existing_slot['end_date']}) overlapping {start_date} -> {end_date}."
+        )
 
     same_req_person = conn.execute(
         """
@@ -282,17 +273,7 @@ def assign_slot_replacement(
             now_iso=now_iso,
         )
 
-    req_end = str(req["end_date"] or end_date)
-    covered_slots = int(
-        conn.execute(
-            """
-            SELECT COUNT(DISTINCT slot_index) FROM allocations
-            WHERE request_id = ? AND status = 'confirmed' AND end_date >= ?
-            """,
-            (request_id, req_end),
-        ).fetchone()[0]
-    )
-    new_req_status = "confirmed" if covered_slots >= int(req["headcount_needed"] or 1) else "partial"
+    new_req_status = derive_request_status_from_coverage(conn, request_id)
     conn.execute(
         "UPDATE staffing_requests SET status = ?, updated_at = ? WHERE id = ?",
         (new_req_status, now_iso, request_id),

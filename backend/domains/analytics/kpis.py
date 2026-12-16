@@ -18,6 +18,7 @@ import sqlite3
 from typing import Any
 
 from backend.core.exceptions import DomainValidationError
+from backend.domains.staffing.coverage import evaluate_request_coverage
 from backend.domains.talent.capacity import (
     compute_prorated_fte_in_window,
     month_bounds,
@@ -186,6 +187,8 @@ def get_unfilled_demand(
     """Compute R8 Unfilled Demand (open FTE + revenue at risk) by region and canonical skill."""
     clauses = ["sr.status IN ('ready', 'partial', 'unfilled')", "sr.commercial_scope = 'customer_contract'"]
     params: list[Any] = []
+    w_start: dt.date | None = None
+    w_end: dt.date | None = None
     if month:
         w_start, w_end = _parse_month(month)
         clauses.append("(sr.start_date IS NULL OR sr.start_date <= ?)")
@@ -230,6 +233,7 @@ def get_unfilled_demand(
                 )
 
     total_unfilled_fte = 0.0
+    total_nominal_unfilled_fte = 0.0
     by_region: dict[str, dict[str, Any]] = {}
     by_region_seen_projects: dict[str, dict[str, float]] = {}
     by_skill: dict[str, dict[str, Any]] = {}
@@ -243,32 +247,11 @@ def get_unfilled_demand(
         if skill_slug and skill_slug.lower() not in [s.lower() for s in slugs]:
             continue
 
-        # Subtract confirmed FTE per slot covering through the request's end_date
-        # (prevents a partial relay whose outgoing segment is still confirmed from hiding an uncovered tail!)
-        req_end = r["end_date"]
-        if req_end:
-            slot_rows = conn.execute(
-                """
-                SELECT slot_index, MAX(allocated_fte) AS slot_fte
-                FROM allocations
-                WHERE request_id = ? AND status = 'confirmed' AND end_date >= ?
-                GROUP BY slot_index
-                """,
-                (rid, req_end),
-            ).fetchall()
-        else:
-            slot_rows = conn.execute(
-                """
-                SELECT slot_index, MAX(allocated_fte) AS slot_fte
-                FROM allocations
-                WHERE request_id = ? AND status = 'confirmed'
-                GROUP BY slot_index
-                """,
-                (rid,),
-            ).fetchall()
-        confirmed_fte = sum(float(sr["slot_fte"] or 0.0) for sr in slot_rows)
-        requested_fte = float(r["headcount_needed"]) * float(r["fte_per_slot"])
-        open_fte = round(max(0.0, requested_fte - confirmed_fte), 2)
+        # Unified day-by-day coverage engine (P0.2 + P0.3): handles real working-day proration in `month`
+        # AND exact partial-slot gaps (mid-flight cutovers, extensions, headcount expansions).
+        cov = evaluate_request_coverage(conn, rid, window_start=w_start, window_end=w_end)
+        open_fte = cov.prorated_open_fte
+        nominal_open_fte = cov.nominal_open_fte
         if open_fte <= 0.0:
             continue
 
@@ -276,18 +259,39 @@ def get_unfilled_demand(
         val = float(r["contract_value_usd"]) if r["contract_value_usd"] is not None else 0.0
         pid_str = str(r["project_id"])
         total_unfilled_fte += open_fte
+        total_nominal_unfilled_fte += nominal_open_fte
         seen_projects_risk[pid_str] = max(seen_projects_risk.get(pid_str, 0.0), val)
 
-        rb = by_region.setdefault(reg, {"region": reg, "unfilled_fte": 0.0, "open_requests": 0, "revenue_at_risk_usd": 0.0})
+        rb = by_region.setdefault(
+            reg,
+            {
+                "region": reg,
+                "unfilled_fte": 0.0,
+                "nominal_unfilled_fte": 0.0,
+                "open_requests": 0,
+                "revenue_at_risk_usd": 0.0,
+            },
+        )
         rb["unfilled_fte"] = round(rb["unfilled_fte"] + open_fte, 2)
+        rb["nominal_unfilled_fte"] = round(rb["nominal_unfilled_fte"] + nominal_open_fte, 2)
         rb["open_requests"] += 1
         reg_proj_map = by_region_seen_projects.setdefault(reg, {})
         reg_proj_map[pid_str] = max(reg_proj_map.get(pid_str, 0.0), val)
         rb["revenue_at_risk_usd"] = round(sum(reg_proj_map.values()), 2)
 
         for sl, cat in req_skills or [("unspecified", "Other")]:
-            sb = by_skill.setdefault(sl, {"skill_slug": sl, "category": cat, "unfilled_fte": 0.0, "open_requests": 0})
+            sb = by_skill.setdefault(
+                sl,
+                {
+                    "skill_slug": sl,
+                    "category": cat,
+                    "unfilled_fte": 0.0,
+                    "nominal_unfilled_fte": 0.0,
+                    "open_requests": 0,
+                },
+            )
             sb["unfilled_fte"] = round(sb["unfilled_fte"] + open_fte, 2)
+            sb["nominal_unfilled_fte"] = round(sb["nominal_unfilled_fte"] + nominal_open_fte, 2)
             sb["open_requests"] += 1
 
         open_requests.append(
@@ -301,6 +305,7 @@ def get_unfilled_demand(
                 "start_date": r["start_date"],
                 "end_date": r["end_date"],
                 "open_fte": open_fte,
+                "nominal_open_fte": nominal_open_fte,
                 "contract_value_usd": val,
                 "skills": slugs,
             }
@@ -311,10 +316,11 @@ def get_unfilled_demand(
         "region_filter": region.upper() if region else "ALL",
         "skill_filter": skill_slug or "ALL",
         "total_unfilled_fte": round(total_unfilled_fte, 2),
+        "total_nominal_unfilled_fte": round(total_nominal_unfilled_fte, 2),
         "total_revenue_at_risk_usd": round(sum(seen_projects_risk.values()), 2),
         "open_requests_count": len(open_requests),
-        "by_region": sorted(by_region.values(), key=lambda x: -x["unfilled_fte"]),
-        "by_skill": sorted(by_skill.values(), key=lambda x: -x["unfilled_fte"]),
+        "by_region": sorted(by_region.values(), key=lambda x: (-x["unfilled_fte"], -x["revenue_at_risk_usd"])),
+        "by_skill": sorted(by_skill.values(), key=lambda x: (-x["unfilled_fte"], -x["open_requests"])),
         "open_requests": open_requests,
     }
 

@@ -18,6 +18,11 @@ from backend.adapters.channel import post_thread_message
 from backend.core.db import log_activity
 from backend.core.events import event_bus
 from backend.core.exceptions import ConflictError, DomainValidationError, NotFoundError
+from backend.domains.staffing.coverage import (
+    evaluate_request_coverage,
+    sync_project_contract_bounds,
+    validate_plan_for_confirmation,
+)
 from backend.domains.staffing.plan_b import generate_staffing_plans
 from backend.domains.talent.capacity import (
     compute_person_window_availability,
@@ -916,6 +921,27 @@ def confirm_plan(
                 "Wait for specialist confirmation or set force_staff_approval=true."
             )
 
+    new_plan_start = min(parse_date(a["start_date"]) for a in allocs)
+    today_d = reference_date or dt.date.today()
+    day_before_today = (today_d - dt.timedelta(days=1)).isoformat()
+    is_historical_window = reference_date is None and new_plan_start < today_d
+    old_conf = conn.execute(
+        "SELECT * FROM allocations WHERE request_id = ? AND status = 'confirmed' AND (plan_id IS NULL OR plan_id != ?)",
+        (req["id"], plan_id),
+    ).fetchall()
+
+    # Unified pre-confirmation validation (P0.5 + P0.6): block stale headcount/dates/FTE plans,
+    # illegal intra-slot overlaps, and R7 historical double-counting against completed segments!
+    validate_plan_for_confirmation(
+        conn,
+        plan_row=plan,
+        req_row=req,
+        proposed_allocs=allocs,
+        old_confirmed_allocs=old_conf,
+        today_d=today_d,
+        is_historical_window=is_historical_window,
+    )
+
     is_remote_ws = req["kind"] == "workshop" and req["work_mode"] == "remote_ok"
     _validate_plan_allocations_capacity(
         conn,
@@ -927,14 +953,6 @@ def confirm_plan(
 
     # Release any older confirmed allocations on the SAME request while strictly preserving R7 past history!
     released_old_ids: list[str] = []
-    new_plan_start = min(parse_date(a["start_date"]) for a in allocs)
-    today_d = reference_date or dt.date.today()
-    day_before_today = (today_d - dt.timedelta(days=1)).isoformat()
-    is_historical_window = reference_date is None and new_plan_start < today_d
-    old_conf = conn.execute(
-        "SELECT * FROM allocations WHERE request_id = ? AND status = 'confirmed' AND (plan_id IS NULL OR plan_id != ?)",
-        (req["id"], plan_id),
-    ).fetchall()
     for oc in old_conf:
         oc_s, oc_e = parse_date(oc["start_date"]), parse_date(oc["end_date"])
         if oc_s < today_d <= oc_e:
@@ -1024,19 +1042,7 @@ def confirm_plan(
         "UPDATE projects SET commercial_stage = CASE WHEN commercial_stage = 'pipeline' THEN 'active' ELSE commercial_stage END, updated_at = ? WHERE id = ?",
         (now_iso, req["project_id"]),
     )
-    proj_bounds = conn.execute(
-        """
-        SELECT MIN(start_date) AS min_s, MAX(end_date) AS max_e
-        FROM staffing_requests
-        WHERE project_id = ? AND status != 'cancelled' AND start_date IS NOT NULL
-        """,
-        (req["project_id"],),
-    ).fetchone()
-    if proj_bounds and proj_bounds["min_s"]:
-        conn.execute(
-            "UPDATE projects SET contract_start_date = ?, contract_end_date = ?, updated_at = ? WHERE id = ?",
-            (proj_bounds["min_s"], proj_bounds["max_e"] or proj_bounds["min_s"], now_iso, req["project_id"]),
-        )
+    sync_project_contract_bounds(conn, str(req["project_id"]), now_iso)
     _close_open_alerts_for_request(conn, str(req["id"]), f"Resolved by confirmed plan {plan_id}")
 
     confirmed_people_rows = conn.execute(
@@ -1128,14 +1134,10 @@ def mark_request_unfilled_and_alert(conn: sqlite3.Connection, request_id: str, r
     if str(req["status"]) == "proposed":
         _supersede_request_active_plans(conn, request_id, now_iso)
 
-    slot_rows = conn.execute(
-        "SELECT slot_index, MAX(allocated_fte) AS slot_fte FROM allocations WHERE request_id = ? AND status = 'confirmed' GROUP BY slot_index",
-        (request_id,),
-    ).fetchall()
-    confirmed_fte = sum(float(sr["slot_fte"] or 0.0) for sr in slot_rows)
-    open_fte = round(max(0.0, float(req["headcount_needed"]) * float(req["fte_per_slot"]) - confirmed_fte), 2)
-    if open_fte <= 0.0:
-        open_fte = round(float(req["headcount_needed"]) * float(req["fte_per_slot"]), 2)
+    cov = evaluate_request_coverage(conn, request_id)
+    open_fte = cov.nominal_open_fte if cov.nominal_open_fte > 0.0 else round(
+        float(req["headcount_needed"]) * float(req["fte_per_slot"]), 2
+    )
 
     target_status = "partial" if str(req["status"]) == "partial" else "unfilled"
     conn.execute(

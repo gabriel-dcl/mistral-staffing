@@ -20,12 +20,14 @@ from fastapi.testclient import TestClient
 
 from backend.core.db import connect, init_schema
 from backend.core.seed import seed_database
+from backend.domains.analytics.kpis import get_unfilled_demand
 from backend.domains.intake.schemas import (
     LLMCorrectionPatch,
     LLMExtractedRequest,
     LLMIntakeExtraction,
     PatchOperation,
 )
+from backend.domains.staffing.coverage import evaluate_request_coverage
 from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
 from backend.domains.staffing.cutover.schemas import (
     ActionParam,
@@ -212,6 +214,114 @@ def assert_global_invariants(conn: sqlite3.Connection, client: TestClient, step_
                     assert c["person_id"] not in declined_pids, (
                         f"[{step_label}] INV-14 declined person {c['person_id']} leaked back into /plans on {rq['id']}"
                     )
+
+    # INV-15 (P0.1): projects.contract_start_date / contract_end_date NEVER contaminated by pre_sales phases!
+    non_seed_projs = conn.execute(
+        "SELECT id, contract_start_date, contract_end_date FROM projects WHERE id NOT LIKE 'PRJ-SEED-%' AND commercial_stage != 'cancelled'"
+    ).fetchall()
+    for pr in non_seed_projs:
+        exp_b = conn.execute(
+            """
+            SELECT MIN(start_date) AS min_s, MAX(COALESCE(end_date, start_date)) AS max_e
+            FROM staffing_requests
+            WHERE project_id = ? AND status != 'cancelled'
+              AND commercial_scope = 'customer_contract' AND start_date IS NOT NULL
+            """,
+            (pr["id"],),
+        ).fetchone()
+        exp_s = str(exp_b["min_s"]) if exp_b and exp_b["min_s"] else None
+        exp_e = str(exp_b["max_e"] or exp_b["min_s"]) if exp_s and exp_b else None
+        assert pr["contract_start_date"] == exp_s and pr["contract_end_date"] == exp_e, (
+            f"[{step_label}] INV-15 pre-sales contamination on {pr['id']}: "
+            f"got=({pr['contract_start_date']}, {pr['contract_end_date']}), expected=({exp_s}, {exp_e})"
+        )
+
+    # INV-16 (P0.2 / P0.5): Confirmed non-seed requests (unless pre-kickoff dates_out_of_sync) MUST be 100% covered!
+    out_of_sync_ids = {
+        rq["id"]
+        for prj in q_projects
+        for rq in prj["requests"]
+        if rq.get("dates_out_of_sync")
+    }
+    conf_non_seed = conn.execute(
+        "SELECT id FROM staffing_requests WHERE project_id NOT LIKE 'PRJ-SEED-%' AND status = 'confirmed'"
+    ).fetchall()
+    for cr in conf_non_seed:
+        rid = str(cr["id"])
+        if rid in out_of_sync_ids:
+            continue
+        cov = evaluate_request_coverage(conn, rid)
+        assert cov.is_fully_covered, (
+            f"[{step_label}] INV-16 confirmed request {rid} has uncovered gap(s): {cov.gaps}"
+        )
+
+    # INV-17 (P0.5): Zero completed-vs-confirmed overlap AND zero illegal intra-slot overlap on non-seed requests!
+    touched_reqs = conn.execute(
+        """
+        SELECT DISTINCT a.request_id
+        FROM allocations a
+        JOIN staffing_requests sr ON sr.id = a.request_id
+        WHERE sr.project_id NOT LIKE 'PRJ-SEED-%'
+          AND a.status IN ('confirmed', 'completed')
+          AND COALESCE(a.role_in_slot, 'primary') != 'senior_advisor'
+        """
+    ).fetchall()
+    for tr in touched_reqs:
+        rid = str(tr["request_id"])
+        req_allocs = conn.execute(
+            """
+            SELECT id, slot_index, person_id, start_date, end_date, status, role_in_slot, is_handover_overlap
+            FROM allocations
+            WHERE request_id = ? AND status IN ('confirmed', 'completed')
+              AND COALESCE(role_in_slot, 'primary') != 'senior_advisor'
+            """,
+            (rid,),
+        ).fetchall()
+        by_slot_day: dict[tuple[int, dt.date], list[sqlite3.Row]] = {}
+        for a in req_allocs:
+            for d in iter_working_days(parse_date(str(a["start_date"])), parse_date(str(a["end_date"]))):
+                by_slot_day.setdefault((int(a["slot_index"]), d), []).append(a)
+        for (slot_idx, day), occ in by_slot_day.items():
+            if len(occ) <= 1:
+                continue
+            statuses = {str(o["status"]) for o in occ}
+            assert not ("completed" in statuses and "confirmed" in statuses), (
+                f"[{step_label}] INV-17 R7 historical double-counting on {rid} slot #{slot_idx} on {day}: "
+                f"{[dict(o) for o in occ]}"
+            )
+            pids = [str(o["person_id"]) for o in occ]
+            has_handover = any(
+                int(o["is_handover_overlap"] or 0) == 1 or str(o["role_in_slot"] or "") == "relay_incoming"
+                for o in occ
+            )
+            assert len(set(pids)) == len(pids) and has_handover, (
+                f"[{step_label}] INV-17 illegal intra-slot overlap on {rid} slot #{slot_idx} on {day}: "
+                f"{[dict(o) for o in occ]}"
+            )
+
+    # INV-18 (P0.3): Unfilled Demand matches unified prorated coverage engine for non-seed open requests!
+    unfilled_mar = get_unfilled_demand(conn, month="2026-03")
+    unfilled_by_id = {o["request_id"]: o["open_fte"] for o in unfilled_mar["open_requests"]}
+    open_non_seed = conn.execute(
+        """
+        SELECT id FROM staffing_requests
+        WHERE project_id NOT LIKE 'PRJ-SEED-%'
+          AND commercial_scope = 'customer_contract'
+          AND status IN ('ready', 'partial', 'unfilled')
+          AND (start_date IS NULL OR start_date <= '2026-03-31')
+          AND (end_date IS NULL OR end_date >= '2026-03-01')
+        """
+    ).fetchall()
+    for o_row in open_non_seed:
+        rid = str(o_row["id"])
+        cov = evaluate_request_coverage(
+            conn, rid, window_start=dt.date(2026, 3, 1), window_end=dt.date(2026, 3, 31)
+        )
+        if cov.prorated_open_fte > 0.0:
+            assert abs(unfilled_by_id.get(rid, -1.0) - cov.prorated_open_fte) < 1e-2, (
+                f"[{step_label}] INV-18 unfilled demand drift on {rid}: "
+                f"kpi={unfilled_by_id.get(rid)}, cov={cov.prorated_open_fte}"
+            )
 
 
 def _install_queue_intake(monkeypatch: pytest.MonkeyPatch, outputs: list[Any]) -> None:

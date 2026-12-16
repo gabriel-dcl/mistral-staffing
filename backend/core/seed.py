@@ -587,7 +587,7 @@ def _seed_showcase_queue(conn: sqlite3.Connection) -> None:
         ('PRJ-NIPPON', 'CRM-NIPPON', 'NipponRetail', 'Tokyo Supply Chain Forecasting', 'Kenji Sato',
          'pipeline', 480000, '2026-03-01', '2026-04-30'),
         ('PRJ-BANQUE', 'CRM-BANQUE', 'Banque Lumière', 'Workshop Exécutif RAG', 'Camille Laurent',
-         'pipeline', NULL, '2026-02-24', '2026-02-24')
+         'pipeline', NULL, NULL, NULL)
         """
     )
     conn.execute(

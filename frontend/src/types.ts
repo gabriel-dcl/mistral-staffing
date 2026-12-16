@@ -379,11 +379,13 @@ export interface LeadershipDashboardData {
   };
   unfilled_demand: {
     total_unfilled_fte: number;
+    total_nominal_unfilled_fte?: number;
     total_revenue_at_risk_usd: number;
     open_requests_count: number;
     by_region: {
       region: string;
       unfilled_fte: number;
+      nominal_unfilled_fte?: number;
       open_requests: number;
       revenue_at_risk_usd: number;
     }[];
@@ -391,6 +393,7 @@ export interface LeadershipDashboardData {
       skill_slug: string;
       category: string;
       unfilled_fte: number;
+      nominal_unfilled_fte?: number;
       open_requests: number;
     }[];
     open_requests: {
@@ -403,6 +406,7 @@ export interface LeadershipDashboardData {
       start_date?: string | null;
       end_date?: string | null;
       open_fte: number;
+      nominal_open_fte?: number;
       contract_value_usd: number;
       skills: string[];
     }[];

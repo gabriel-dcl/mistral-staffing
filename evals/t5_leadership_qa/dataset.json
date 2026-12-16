@@ -14,7 +14,7 @@
   {
     "id": "t5_02_simple_unfilled_demand_by_region",
     "tier": "1_ultra_simple",
-    "description": "Ultra simple: March 2026 unfilled demand by region and revenue at risk -> calls get_unfilled_demand and cites APAC (2.0 FTE, $480k) + EMEA (1.0 FTE, $120k) = $600k.",
+    "description": "Ultra simple: March 2026 unfilled demand by region and revenue at risk -> calls get_unfilled_demand and cites APAC (2.0 FTE, $480k) + EMEA (0.77 prorated / 1.0 nominal FTE, $120k) = $600k.",
     "dimensions": {"category": "unfilled_demand", "language": "en", "tool_count": "1", "safety": "none"},
     "question": "Which regions have the most unfilled staffing demand in March 2026 and how much revenue is at risk?",
     "expected": {
@@ -59,20 +59,20 @@
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_contract_staffing_kpis", "get_unfilled_demand"],
       "must_contain_all": ["EMEA", "130.91", "69.3"],
-      "must_contain_any_unfilled": ["1.0", "1 FTE", "Customer Y", "120,000", "120k"]
+      "must_contain_any_unfilled": ["0.77", "1.0", "1 FTE", "Customer Y", "120,000", "120k"]
     }
   },
   {
     "id": "t5_06_realistic_skill_bottleneck_time_series_fr",
     "tier": "2_realistic",
-    "description": "Realistic French skill bottleneck: where is unfilled demand concentrated for time_series in March -> calls get_unfilled_demand and reports 3.0 FTE ($600k) across APAC & EMEA.",
+    "description": "Realistic French skill bottleneck: where is unfilled demand concentrated for time_series in March -> calls get_unfilled_demand and reports 2.77 prorated FTE (APAC 2.0 + EMEA 0.77, $600k).",
     "dimensions": {"category": "skill_bottleneck", "language": "fr", "tool_count": "1", "safety": "none"},
     "question": "Où est-ce qu'on a le plus de pénurie sur le skill time_series en mars 2026 ?",
     "expected": {
       "expected_intent": "kpi_answer",
       "must_call_tools": ["get_unfilled_demand"],
       "must_contain_all": ["APAC", "EMEA"],
-      "must_contain_any_fte": ["3.0", "3 FTE", "2.0"]
+      "must_contain_any_fte": ["2.77", "2.0"]
     }
   },
   {

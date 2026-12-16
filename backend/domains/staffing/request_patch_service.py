@@ -21,6 +21,7 @@ from backend.core.utils import (
     normalize_slug,
     parse_iso_date,
 )
+from backend.domains.staffing.coverage import sync_project_contract_bounds
 from backend.domains.staffing.plan_service import (
     _restore_request_status_after_proposal_cleared,
     _supersede_request_active_plans,
@@ -295,19 +296,7 @@ def patch_staffing_request(
             (1 if any_ex > 0 else 0, now_iso, project_id),
         )
     if "start_date" in updates or "end_date" in updates or "workshop_datetime_iso" in updates:
-        bounds = conn.execute(
-            """
-            SELECT MIN(start_date) AS min_s, MAX(end_date) AS max_e
-            FROM staffing_requests
-            WHERE project_id = ? AND status != 'cancelled' AND start_date IS NOT NULL
-            """,
-            (project_id,),
-        ).fetchone()
-        if bounds and bounds["min_s"]:
-            conn.execute(
-                "UPDATE projects SET contract_start_date = ?, contract_end_date = ?, updated_at = ? WHERE id = ?",
-                (bounds["min_s"], bounds["max_e"] or bounds["min_s"], now_iso, project_id),
-            )
+        sync_project_contract_bounds(conn, project_id, now_iso)
     log_activity(
         conn,
         entity_type="request",

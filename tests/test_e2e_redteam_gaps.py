@@ -252,9 +252,12 @@ def test_e2e_sncf_pivot_data_analyst_delivery_to_fde_3h_workshop_replaces_skills
     conn.close()
 
     assert req_row["kind"] == "workshop"
+    assert req_row["commercial_scope"] == "pre_sales"
     assert float(req_row["adhoc_hours"]) == 3.0
     assert req_row["status"] == "ready"
-    assert proj_row["contract_end_date"] == "2026-12-18"
+    assert req_row["end_date"] == "2026-12-18"
+    # P0.1: pre-sales workshop must NOT contaminate projects.contract_end_date once delivery is gone!
+    assert proj_row["contract_end_date"] is None
     # Old Data Analyst skills MUST be gone, FDE skills MUST be present!
     assert "econometrics" not in skill_slugs
     assert "time_series" not in skill_slugs
@@ -1114,9 +1117,14 @@ def test_e2e_variant_1e_handover_brief_dedup_and_r8_partial_relay_unfilled(
         json={"project_id": pid, "effective_date": "2026-04-06", "reason": "pto", "reference_date": "2026-03-20"},
     ).raise_for_status()
 
-    # Check R8 Unfilled Demand sees open FTE on partial request!
+    # Check R8 Unfilled Demand sees exact prorated open FTE on partial request (Apr 6-30 = 19/22 = 0.86 FTE; nominal = 1.0)!
     dash_partial = client.get("/api/analytics/dashboard?month=2026-04").json()
-    assert any(req["request_id"] == rid and req["open_fte"] >= 0.9 for req in dash_partial["unfilled_demand"]["open_requests"])
+    assert any(
+        req["request_id"] == rid
+        and 0.84 <= req["open_fte"] <= 0.88
+        and req["nominal_open_fte"] == 1.0
+        for req in dash_partial["unfilled_demand"]["open_requests"]
+    )
 
     rc = client.get(f"/api/staffing/requests/{rid}/replacement-candidates").json()
     client.post(
