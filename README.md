@@ -14,11 +14,12 @@ AI-native staffing platform built for **Account Leads**, **Staffing Managers**, 
 
 ## Evaluation & Test Coverage
 
-- **202 / 202 offline CI tests (`pytest -q`)**:
-  - **125 full-stack HTTP + 420-profile SQLite E2E journeys** (`tests/test_e2e_workflows.py`, `tests/test_e2e_redteam_gaps.py`) + **Slack 4-role E2E suite** (`tests/test_slack_integration.py`).
-  - **11 Golden Traces** (`1A–1F`, `2A–2C`, Plan B1/B2/B3) + **420-step randomized State-Machine Fuzzer** (`tests/test_state_machine_fuzzer.py`) verifying R5/R7/R8/SSE global invariants.
-- **170 / 170 AI Eval Cases (`evals/`)** powered by our Unified Step 1 `Small 4` Topic & Casual Router + `Large 4 (r=low)` domain contracts:
-  - **T1** Intake (54 cases), **T1b** Corrections & Offer Q&A (38 cases), **T2** Change of Plan & Role Pivots (**38/38 = 100% live** — see [`evals/results/eval_run_20261216_170754.md`](evals/results/eval_run_20261216_170754.md)), **T4** Cloisonned Briefs R9 (24 cases, 0% leakage), **T5** Leadership Q&A SQL Function Calling (16 cases), plus **56 live multi-role E2E journeys** (`evals/e2e_live_journeys.py`).
+- **204 / 204 offline CI tests (`pytest -q`)**:
+  - **126 full-stack HTTP + 420-profile SQLite E2E journeys** (`tests/test_e2e_workflows.py`, `tests/test_e2e_redteam_gaps.py`, incl. R9 API/Slack redaction & Layer-3 DLP tests) + **Slack 4-role E2E suite** (`tests/test_slack_integration.py`).
+  - **12 Golden Traces** (`1A–1F`, `2A–2C`, Plan B1/B2 `0.25 FTE` Senior Advisor/B3) + **420-step randomized State-Machine Fuzzer** (`tests/test_state_machine_fuzzer.py`) verifying R5/R7/R8/SSE global invariants.
+- **191 AI Eval Cases (`171` dev + `20` blind held-out generalization)** powered by our Unified Step 1 `Small 4` Topic & Casual Router + `Large 4 (r=low)` domain contracts (decontaminated prompts & aliases):
+  - **Blind Held-Out Generalization (`evals/blind_generalization/`, 20 brand-new unseen cases across T1/T1b/T2/T4+DLP/T5)**: **20/20 (100% live, 0% leakage, p50 14.0s)** — [`eval_run_20261216_204507.md`](evals/results/eval_run_20261216_204507.md).
+  - **T1** Intake (**51/54 = 94.4%** post-decontamination, **-18% p50 latency `16.3s`**, **-15% cost** — [`eval_run_20261216_205241.md`](evals/results/eval_run_20261216_205241.md)), **T1b** Corrections & Offer Q&A (**38/38 = 100%**), **T2** Change of Plan & Role Pivots (**38/38 = 100%** — [`eval_run_20261216_170754.md`](evals/results/eval_run_20261216_170754.md)), **T4** Cloisonned Briefs R9 + Layer-3 DLP (**24/24 = 100%, 0% leak** — [`eval_run_20261216_204807.md`](evals/results/eval_run_20261216_204807.md)), **T5** Leadership Q&A structured `LeadershipToolPlan` router (**17/17 = 100%** — [`eval_run_20261216_204807.md`](evals/results/eval_run_20261216_204807.md)), plus **56 live multi-role E2E journeys** (`evals/e2e_live_journeys.py`).
 - **Design & Architecture Docs (`docs/`)**:
   - [`docs/eval-decisions.md`](docs/eval-decisions.md) · [`docs/ai-pipeline-v3.html`](docs/ai-pipeline-v3.html) · [`docs/request-lifecycle-graph.html`](docs/request-lifecycle-graph.html) · [`docs/prompts-review.html`](docs/prompts-review.html) · [`docs/data-schema.md`](docs/data-schema.md) · [`docs/fake-cases.md`](docs/fake-cases.md) · [`docs/ai-and-integrations-contract.md`](docs/ai-and-integrations-contract.md) · [`docs/slack-setup-guide.md`](docs/slack-setup-guide.md).
 
@@ -36,14 +37,14 @@ uv sync
 # Optional: enable live Slack Socket Mode
 uv sync --extra slack
 
-# Run all 202 unit, golden-trace, fuzzer, Slack & HTTP E2E tests (no API key needed):
+# Run all 204 unit, golden-trace, fuzzer, Slack & HTTP E2E tests (no API key needed):
 uv run pytest -q
 
-# Validate all 170 eval cases offline:
-uv run python -m evals.run_all --tasks t1 t1b t2 t4 t5 --dry-run
+# Validate all 191 eval cases (171 dev + 20 blind) offline:
+uv run python -m evals.run_all --tasks t1 t1b t2 t4 t5 blind --dry-run
 
-# Run live T2 benchmark on mistral-large-latest:
-uv run python -m evals.run_all --tasks t2 --models mistral-large-latest --prompts v1 --reasoning-effort low --workers 4
+# Run live 20-case blind generalization benchmark on mistral-large-latest:
+uv run python -m evals.run_all --tasks blind --models mistral-large-latest --prompts prod_default --reasoning-effort low --workers 4
 
 # Start the FastAPI backend:
 uv run uvicorn backend.main:app --host 127.0.0.1 --port 8000

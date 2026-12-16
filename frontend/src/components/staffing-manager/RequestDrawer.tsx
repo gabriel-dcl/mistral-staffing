@@ -147,7 +147,20 @@ export function RequestDrawer({
         .catch(() => {})
         .finally(() => setLoadingPlans(false));
     }
-  }, [project?.id, request?.id, request?.status]);
+  }, [
+    project?.id,
+    request?.id,
+    request?.status,
+    request?.updated_at,
+    request?.start_date,
+    request?.end_date,
+    request?.headcount_needed,
+    request?.fte_per_slot,
+    request?.work_mode,
+    request?.city,
+    request?.region,
+    request?.skills_summary,
+  ]);
 
   const availableSkills = useMemo(
     () => skillsCatalog.filter((s) => !pSkills.includes(s.slug)),
@@ -290,7 +303,14 @@ export function RequestDrawer({
       const res = await api.applyChangeOnProject(project.id, t2Input.trim());
       setT2Result(res);
       setT2Input("");
-      onToast("Cutover T2 appliqué (immutabilité R7 respectée) !");
+      const ev = (res.evaluated || {}) as Record<string, unknown>;
+      if (res.applied) {
+        onToast("Cutover T2 appliqué (immutabilité R7 respectée) !");
+      } else if (ev.overall_status === "needs_info" || ev.clarification_question) {
+        onToast("Clarification requise avant d'appliquer le cutover T2.", "error");
+      } else {
+        onToast("Analyse T2 terminée — aucune modification appliquée.");
+      }
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur T2 Change of Plan", "error");
@@ -1049,11 +1069,87 @@ export function RequestDrawer({
                 </button>
               </div>
 
-              {t2Result && (
-                <pre className="font-mono-num max-h-64 overflow-auto rounded-xl border border-[#E6E2D8] bg-[#F6F4EE] p-3 text-[11px] text-[#383733]">
-                  {JSON.stringify(t2Result, null, 2)}
-                </pre>
-              )}
+              {t2Result && (() => {
+                const ev = (t2Result.evaluated || {}) as Record<string, unknown>;
+                const applied = t2Result.applied as Record<string, unknown> | null | undefined;
+                const actions = Array.isArray(ev.actions) ? (ev.actions as Array<Record<string, unknown>>) : [];
+                const warnings = Array.isArray(ev.warnings) ? (ev.warnings as string[]) : [];
+                const clarification = typeof ev.clarification_question === "string" ? ev.clarification_question : null;
+                const intent = String(ev.intent || "change_of_plan");
+                const regime = String(ev.timing_regime || "—");
+                const cutover = String(ev.cutover_date || "immédiat");
+                const isApplied = Boolean(applied);
+
+                return (
+                  <div className="space-y-3 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-3.5 text-[12.5px]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          isApplied
+                            ? "bg-[#ECFDF5] text-[#047857]"
+                            : "bg-[#FFFBEB] text-[#B45309]"
+                        }`}
+                      >
+                        {isApplied ? "✓ Cutover T2 appliqué" : "⏳ Clarification / Sans mutation"}
+                      </span>
+                      <span className="font-mono-num text-[11px] text-[#6C6962]">
+                        {intent} · {regime} · cutover {cutover}
+                      </span>
+                    </div>
+
+                    {clarification && (
+                      <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[12px] text-[#92400E]">
+                        {clarification}
+                      </div>
+                    )}
+
+                    {actions.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[#6C6962]">
+                          Actions extraites ({actions.length})
+                        </div>
+                        <ul className="space-y-1">
+                          {actions.map((act, idx) => (
+                            <li
+                              key={idx}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[#E6E2D8] bg-white px-2.5 py-1.5 text-[12px]"
+                            >
+                              <span className="font-mono-num font-semibold text-[#141413]">
+                                {String(act.action_type || "action")}
+                              </span>
+                              <span className="truncate text-[11.5px] text-[#6C6962]">
+                                {act.params && typeof act.params === "object"
+                                  ? Object.entries(act.params as Record<string, unknown>)
+                                      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+                                      .map(([k, v]) => `${k}=${String(v)}`)
+                                      .join(" · ")
+                                  : ""}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {warnings.length > 0 && (
+                      <div className="space-y-1 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-[11.5px] text-[#92400E]">
+                        {warnings.map((w, idx) => (
+                          <div key={idx}>⚠️ {w}</div>
+                        ))}
+                      </div>
+                    )}
+
+                    <details className="text-[11px] text-[#6C6962]">
+                      <summary className="cursor-pointer select-none font-medium hover:text-[#141413]">
+                        Voir la trace JSON brute
+                      </summary>
+                      <pre className="font-mono-num mt-2 max-h-56 overflow-auto rounded-lg border border-[#E6E2D8] bg-white p-2.5 text-[10.5px] text-[#383733]">
+                        {JSON.stringify(t2Result, null, 2)}
+                      </pre>
+                    </details>
+                  </div>
+                );
+              })()}
             </div>
           )}
 

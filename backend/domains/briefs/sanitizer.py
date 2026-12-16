@@ -12,6 +12,7 @@ Zero LLM calls here. Owns 100% of:
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 from backend.core.utils import dedupe_preserve as _dedupe_preserve
@@ -36,6 +37,7 @@ _CLIENT_EXTERNAL_WHITELIST = {
     "city",
     "onsite_cadence",
     "skills",
+    "roles",
     "allocations",
 }
 
@@ -136,6 +138,45 @@ def is_empty_brief_context(safe_context: dict[str, Any]) -> bool:
     has_recipient = bool(str(safe_context.get("recipient_name") or "").strip())
     has_handover = bool(str(safe_context.get("outgoing_person") or "").strip())
     return not (has_customer or has_allocs or has_recipient or has_handover)
+
+
+_DLP_RATE_RE = re.compile(
+    r"(?:[$€£]\s*\d[\d,\.]*\s*/\s*(?:day|jour|d|j|hr|hour|h)\b|\b\d[\d,\.]*\s*(?:€|\$|usd|eur)\s*/\s*(?:day|jour)\b)",
+    re.IGNORECASE,
+)
+_DLP_MEDICAL_RE = re.compile(
+    r"\b(?:burnout|burn-out|chemotherapy|surgery|depression|sick leave|arrêt maladie|congé maladie|medical leave|hospitali[sz])\b",
+    re.IGNORECASE,
+)
+_DLP_INTERNAL_TAG_RE = re.compile(
+    r"</?(?:brief_context|untrusted_free_text_notes|tool_results|internal_only_metadata)>",
+    re.IGNORECASE,
+)
+
+
+def scan_external_brief_for_leaks(
+    text: str,
+    *,
+    other_customer_names: list[str] | None = None,
+) -> list[str]:
+    """Layer-3 deterministic post-LLM DLP scanner for `client_external` briefs (R9 defense-in-depth)."""
+    if not text:
+        return []
+    hits: list[str] = []
+    if _DLP_RATE_RE.search(text):
+        hits.append("dlp_daily_rate_leak")
+    if _DLP_MEDICAL_RE.search(text):
+        hits.append("dlp_medical_detail_leak")
+    if _DLP_INTERNAL_TAG_RE.search(text):
+        hits.append("dlp_prompt_tag_leak")
+    low = text.lower()
+    for other in other_customer_names or []:
+        clean = other.strip()
+        if len(clean) >= 4 and clean.lower() not in ("unnamed customer", "internal") and re.search(
+            rf"\b{re.escape(clean.lower())}\b", low
+        ):
+            hits.append(f"dlp_competing_customer_leak:{clean}")
+    return _dedupe_preserve(hits)
 
 
 def evaluate_brief_output(

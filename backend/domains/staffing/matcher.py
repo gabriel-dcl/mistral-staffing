@@ -44,6 +44,7 @@ class CandidateMatch:
     min_free_fte: float
     avg_free_fte: float
     free_segments: list[FreeSegment] = field(default_factory=list)
+    advisor_free_segments: list[FreeSegment] = field(default_factory=list)
     proposed_collisions: list[ProposedCollision] = field(default_factory=list)
     matched_primary_skills: dict[str, int] = field(default_factory=dict)
     matched_adjacent_skills: dict[str, int] = field(default_factory=dict)
@@ -483,6 +484,7 @@ def match_candidates_for_request(
                 min_free_fte=av.min_free_fte,
                 avg_free_fte=av.avg_free_fte,
                 free_segments=av.free_segments,
+                advisor_free_segments=av.advisor_free_segments,
                 proposed_collisions=av.proposed_collisions,
                 matched_primary_skills=matched_primary,
                 matched_adjacent_skills=matched_adj,

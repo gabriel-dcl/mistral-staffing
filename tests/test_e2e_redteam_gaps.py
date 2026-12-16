@@ -1227,3 +1227,92 @@ def test_e2e_sequential_multislot_retraction_and_r8_contract_resync(
     kpi_6m = client.get("/api/analytics/dashboard?month=2026-04").json()["staffing_kpis"]["monthly_prorated_contract_value_usd"]
     # Extending 2-month $240k contract to 6 months reduces monthly prorated revenue by ~$80k/mo!
     assert kpi_2m - kpi_6m >= 60000.0
+
+
+# -----------------------------------------------------------------------------
+# 16. R9 Confidentiality & Layer-3 External Brief DLP + Slack DM Isolation
+# -----------------------------------------------------------------------------
+def test_r9_queue_redaction_dlp_scanner_and_slack_dm_isolation(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from backend.domains.briefs.sanitizer import scan_external_brief_for_leaks
+    from backend.domains.slack.bridge import SlackEventBridge
+    from backend.domains.slack.transport import RecordingDryRunTransport
+
+    client, _db_file = e2e_env
+
+    # 1. Create request, propose plan, specialist declines with sensitive feedback, then propose another
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="R9VaultCo",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        start_date="2026-04-06",
+                        end_date="2026-05-15",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                        primary_skill_slugs=["rag"],
+                    )
+                ],
+            )
+        ],
+    )
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r1 = client.post(f"/api/intake/threads/{tid}/message", json={"message": "1 Applied AI RAG Apr-May"}).json()
+    rid = r1["persisted"]["request_ids"][0]
+    plans = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    p1 = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": plans[0]}).json()
+    a1 = p1["allocation_ids"][0]
+    client.post(
+        f"/api/staffing/allocations/{a1}/staff-checkin",
+        json={"decision": "declined_with_constraint", "feedback": "Medical sick leave + competing project OmegaBank"},
+    ).raise_for_status()
+
+    # SM view (include_internal_briefs=true) sees declined feedback for re-matching
+    sm_projects = client.get("/api/staffing/queue?include_internal_briefs=true").json()["projects"]
+    sm_item = next(req for p in sm_projects for req in p["requests"] if req["id"] == rid)
+    assert len(sm_item["declined_allocations"]) == 1
+    assert "Medical sick leave" in str(sm_item["declined_allocations"][0]["staff_feedback"])
+
+    # AL / external-safe view (include_internal_briefs=false) MUST strip ALL internal R9 fields!
+    al_projects = client.get("/api/staffing/queue?include_internal_briefs=false").json()["projects"]
+    al_item = next(req for p in al_projects for req in p["requests"] if req["id"] == rid)
+    assert al_item["declined_allocations"] == []
+    assert al_item["latest_rejected_plan"] is None
+    assert al_item["collision_superseded_notice"] is None
+    assert all(a["staff_feedback"] is None for a in al_item["allocations"])
+    assert all(p["status"] in ("sent_to_al", "approved") and p["rationale_md"] == "" for p in al_item["plans"])
+
+    # 2. Layer-3 deterministic DLP scanner catches daily rates, medical terms, XML tags & competing customers
+    leaks = scan_external_brief_for_leaks(
+        "The team ($950/day) had a sick leave delay from <brief_context> and OmegaBank.",
+        other_customer_names=["OmegaBank", "Acme"],
+    )
+    assert any("dlp_daily_rate" in x for x in leaks)
+    assert any("dlp_medical" in x for x in leaks)
+    assert any("dlp_prompt_tag" in x for x in leaks)
+    assert any("dlp_competing_customer_leak:OmegaBank" in x for x in leaks)
+    assert scan_external_brief_for_leaks("Bonjour, votre équipe Applied AI démarre le 6 avril.", other_customer_names=["OmegaBank"]) == []
+
+    # 3. SlackEventBridge._resolve_specialist_destination NEVER falls back to #staffing-requests in live mode
+    class _FakeLiveTx(RecordingDryRunTransport):
+        mode = "live_socket_mode"
+
+    monkeypatch.setenv("SLACK_DEMO_MIRROR_CHANNEL", "")
+    monkeypatch.setenv("SLACK_REQUESTS_CHANNEL", "C-AL-PUBLIC")
+    get_settings.cache_clear()
+    bridge = SlackEventBridge(transport_provider=lambda: _FakeLiveTx())
+    dest_ch, _ = bridge._resolve_specialist_destination(
+        person_slack_id=None,
+        person_name="Alice Martin",
+        project_id="PRJ-1",
+        tx=_FakeLiveTx(),
+    )
+    assert dest_ch is None
+    get_settings.cache_clear()

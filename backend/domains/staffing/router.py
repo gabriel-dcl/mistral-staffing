@@ -10,23 +10,12 @@ from typing import Any, Literal
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from backend.core.db import db_session
+from backend.core.db import connect, db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.core.llm import is_mistral_configured
+from backend.domains.briefs.schemas import BriefLanguage
 from backend.domains.briefs.service import generate_and_persist_project_briefs
 from backend.domains.intake.schemas import LanguageRequirement, RegionCode, SeniorityLevel, WorkMode
-
-logger = logging.getLogger(__name__)
-
-
-def _maybe_generate_briefs_bg(project_id: str | None) -> None:
-    """Auto-generate cloisonned T4 briefs in background upon plan confirmation (never blocks confirmation)."""
-    if not project_id or not is_mistral_configured() or os.getenv("PYTEST_CURRENT_TEST"):
-        return
-    try:
-        generate_and_persist_project_briefs(project_id, output_language="fr")
-    except Exception:
-        logger.warning("Background T4 brief generation skipped/failed for %s", project_id, exc_info=True)
 from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
 from backend.domains.staffing.cutover.schemas import EvaluatedChangeOfPlanResult
 from backend.domains.staffing.cutover.service import (
@@ -45,6 +34,44 @@ from backend.domains.staffing.plan_service import (
 )
 from backend.domains.staffing.read_models import build_active_plan_dict, build_staffing_queue
 from backend.domains.staffing.request_patch_service import patch_staffing_request
+
+logger = logging.getLogger(__name__)
+
+_FR_LANG_MARKERS = ("bonjour", "besoin", "salut", "mission", "semaine", "mois", "client", "sur site", "équipe", "é", "è", "ê", "à")
+
+
+def _detect_project_language(project_id: str) -> BriefLanguage:
+    """Detect project conversation language (fr vs en) from recent user messages."""
+    conn = connect()
+    try:
+        rows = conn.execute(
+            """
+            SELECT tm.content
+            FROM thread_messages tm
+            JOIN conversation_threads ct ON ct.id = tm.thread_id
+            WHERE ct.project_id = ? AND tm.sender_role != 'assistant'
+            ORDER BY tm.rowid DESC LIMIT 4
+            """,
+            (project_id,),
+        ).fetchall()
+    finally:
+        conn.close()
+    if not rows:
+        return "en"
+    blob = " ".join(str(r["content"] or "") for r in rows).lower()
+    fr_hits = sum(1 for tok in _FR_LANG_MARKERS if tok in blob)
+    return "fr" if fr_hits >= 2 else "en"
+
+
+def _maybe_generate_briefs_bg(project_id: str | None) -> None:
+    """Auto-generate cloisonned T4 briefs in background upon plan confirmation (never blocks confirmation)."""
+    if not project_id or not is_mistral_configured() or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    try:
+        lang = _detect_project_language(project_id)
+        generate_and_persist_project_briefs(project_id, output_language=lang)
+    except Exception:
+        logger.warning("Background T4 brief generation skipped/failed for %s", project_id, exc_info=True)
 
 router = APIRouter(tags=["staffing"])
 

@@ -197,20 +197,32 @@ def build_staffing_queue(
                 alloc_list.append(ad)
             rd["allocations"] = alloc_list
 
-            rd["declined_allocations"] = [
-                dict(a)
-                for a in conn.execute(
-                    """
-                    SELECT a.id, a.request_id, a.plan_id, a.slot_index, a.person_id,
-                           a.start_date, a.end_date, a.staff_approval_status, a.staff_feedback, a.updated_at,
-                           p.full_name AS person_name, p.role_title, p.city AS person_city, p.region AS person_region
-                    FROM allocations a JOIN people p ON p.id = a.person_id
-                    WHERE a.request_id = ? AND a.staff_approval_status = 'declined_with_constraint'
-                    ORDER BY a.updated_at DESC
-                    """,
-                    (rid,),
-                ).fetchall()
-            ]
+            if include_internal_briefs:
+                rd["declined_allocations"] = [
+                    dict(a)
+                    for a in conn.execute(
+                        """
+                        SELECT a.id, a.request_id, a.plan_id, a.slot_index, a.person_id,
+                               a.start_date, a.end_date, a.staff_approval_status, a.staff_feedback, a.updated_at,
+                               p.full_name AS person_name, p.role_title, p.city AS person_city, p.region AS person_region
+                        FROM allocations a JOIN people p ON p.id = a.person_id
+                        WHERE a.request_id = ? AND a.staff_approval_status = 'declined_with_constraint'
+                        ORDER BY a.updated_at DESC
+                        """,
+                        (rid,),
+                    ).fetchall()
+                ]
+            else:
+                # Strict R9 isolation: Account Lead queue NEVER receives internal specialist feedback,
+                # competing client collision notices, or internal SM draft/superseded plan rationales.
+                rd["declined_allocations"] = []
+                rd["plans"] = [
+                    {**p, "rationale_md": ""}
+                    for p in rd["plans"]
+                    if p.get("al_approval_status") in ("sent_to_al", "approved")
+                ]
+                for a in rd["allocations"]:
+                    a["staff_feedback"] = None
             latest_plan = rd["plans"][0] if rd["plans"] else None
             rd["latest_rejected_plan"] = (
                 {
@@ -220,14 +232,16 @@ def build_staffing_queue(
                     "al_rejection_reason": latest_plan.get("al_rejection_reason"),
                     "decided_at": latest_plan.get("decided_at"),
                 }
-                if rd["status"] == "ready"
+                if include_internal_briefs
+                and rd["status"] == "ready"
                 and latest_plan is not None
                 and latest_plan.get("al_approval_status") == "rejected"
                 else None
             )
             collision_notice = None
             if (
-                rd["status"] == "ready"
+                include_internal_briefs
+                and rd["status"] == "ready"
                 and latest_plan is not None
                 and latest_plan.get("al_approval_status") == "superseded"
             ):

@@ -18,9 +18,10 @@ interface IntakeThreadWorkspaceProps {
 }
 
 const STARTER_PROMPTS = [
-  "J'ai besoin d'un Data Analyst en urgence pour EDF dès lundi pour 3 semaines à Londres en hybride",
-  "Il me faut pour BNP à Berlin en hybride du 1er janv au 30 avril 2027 un Applied AI Engineer full-time et un Data Engineer part-time",
-  "Besoin d'un Sales / Presales en EMEA remote pour un workshop de 2h jeudi pour Engie",
+  "Pour Customer X (EMEA remote), besoin de 2 Applied AI Engineers spécialisés Time Series full-time pendant 6 semaines dès lundi prochain + un workshop exécutif d'1h vendredi",
+  "J'ai besoin d'un Data Analyst en urgence pour NordGrid dès lundi pour 3 semaines à Londres en hybride",
+  "Il me faut pour KestrelPay à Berlin en hybride du 1er janv au 30 avril 2027 un Applied AI Engineer full-time et un Data Engineer part-time",
+  "Besoin d'un Solutions Architect en EMEA remote pour un workshop de 2h jeudi pour Aurelia Media",
 ];
 
 function diffChangedFields(

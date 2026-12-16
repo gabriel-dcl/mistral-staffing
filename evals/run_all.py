@@ -22,6 +22,7 @@ from backend.domains.briefs.agent import BRIEF_PROMPTS, BriefAgent
 from backend.domains.intake.agent import IntakeAgent
 from backend.domains.intake.prompts import INTAKE_PROMPTS
 from backend.domains.staffing.cutover.agent import CHANGE_OF_PLAN_PROMPTS, ChangeOfPlanAgent
+from evals.blind_generalization import evaluate as blind_eval
 from evals.shared.metrics import CaseEvalResult, RunMatrixRow, summarize_results
 from evals.shared.report import print_matrix_table, save_eval_report
 from evals.t1_intake_search import evaluate as t1_eval
@@ -38,6 +39,7 @@ TASK_REGISTRY: dict[str, tuple[str, Any, type[Any], list[str]]] = {
     "t2": ("t2_change_of_plan", t2_eval, ChangeOfPlanAgent, list(CHANGE_OF_PLAN_PROMPTS.keys())),
     "t4": ("t4_briefs_and_safety", t4_eval, BriefAgent, list(BRIEF_PROMPTS.keys())),
     "t5": ("t5_leadership_qa", t5_eval, LeadershipQAAgent, list(LEADERSHIP_PROMPTS.keys())),
+    "blind": ("blind_generalization", blind_eval, IntakeAgent, ["prod_default"]),
 }
 
 DEFAULT_MODELS = [
@@ -56,6 +58,7 @@ def parse_args() -> argparse.Namespace:
         | set(CHANGE_OF_PLAN_PROMPTS.keys())
         | set(BRIEF_PROMPTS.keys())
         | set(LEADERSHIP_PROMPTS.keys())
+        | {"prod_default"}
     )
     parser = argparse.ArgumentParser(description="Mistral Staffing LLM Evaluation Suite")
     parser.add_argument(
@@ -94,6 +97,11 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=4,
         help="Concurrent worker threads per model/prompt slice (default: 4).",
+    )
+    parser.add_argument(
+        "--with-judge",
+        action="store_true",
+        help="Enable optional binary LLM-as-a-Judge quality rubric on T4 Briefs.",
     )
     parser.add_argument(
         "--output-dir",
@@ -146,14 +154,17 @@ def main() -> None:
                 console.print(
                     f"-> Running [cyan]{task_name}[/cyan] | [white]{model}[/white] | [magenta]{label_prompt}[/magenta]..."
                 )
-                res = task_mod.run_task(
-                    agent=agent,
-                    model=model,
-                    prompt_version=prompt_ver,
-                    reasoning_effort=args.reasoning_effort,
-                    dry_run=args.dry_run,
-                    max_workers=args.workers,
-                )
+                run_kwargs: dict[str, Any] = {
+                    "agent": agent,
+                    "model": model,
+                    "prompt_version": prompt_ver,
+                    "reasoning_effort": args.reasoning_effort,
+                    "dry_run": args.dry_run,
+                    "max_workers": args.workers,
+                }
+                if task_key == "t4":
+                    run_kwargs["use_judge"] = args.with_judge
+                res = task_mod.run_task(**run_kwargs)
                 all_results.extend(res)
                 rows.append(summarize_results(task_name, model, label_prompt, res))
 

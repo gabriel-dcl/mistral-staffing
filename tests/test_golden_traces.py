@@ -1,6 +1,6 @@
 """End-to-end deterministic Golden Trace integration tests (ALL 9 Variants: 1A–1F & 2A–2C).
 
-Runs 100% offline in < 1 second against the REAL 17-table SQLite/FTS5 schema and REAL 420-profile seed!
+Runs 100% offline in < 1 second against the REAL 3NF SQLite/FTS5 schema and REAL 420-profile seed!
 Source of truth: docs/fake-cases.md
 """
 
@@ -678,3 +678,61 @@ def test_update_proposed_request_supersedes_old_plan_without_duplicating_request
     assert old_plan["al_approval_status"] == "superseded"
     old_allocs = conn.execute("SELECT status FROM allocations WHERE request_id = ?", (rid1,)).fetchall()
     assert all(a["status"] == "cancelled" for a in old_allocs)
+
+
+def test_plan_b2_senior_advisor_finds_half_booked_expert_at_quarter_fte() -> None:
+    """Plan B2 Senior Advisor MUST unlock a 50%-booked Senior/Staff expert who has 0.50 FTE free (>= 0.25 FTE),
+    even when `fte_per_slot=1.0` marks them unavailable for a 1.0 FTE full-time slot!"""
+    conn = connect(":memory:")
+    seed_database(conn, scenario="golden_1b", include_showcase_queue=False)
+
+    # Create 2 bespoke APAC/Osaka profiles in an isolated hard_onsite city:
+    # - 1 Staff expert booked 0.50 FTE (so 0.50 FTE free -> CANNOT fill 1.0 FTE, CAN advise at 0.25 FTE!)
+    # - 1 Mid engineer 100% free with adjacent skill `python` -> fills the 1.0 FTE delivery slot!
+    conn.execute(
+        "INSERT INTO people (id, full_name, email, role_title, seniority, region, city, timezone_offset_utc, bio_experience, is_active) VALUES ('P-ADV-STAFF', 'Dr. Hana Sato', 'hana.sato@example.com', 'Staff AI Scientist', 'staff', 'APAC', 'Osaka', 9.0, 'Staff time series forecasting scientist.', 1)"
+    )
+    conn.execute(
+        "INSERT INTO people (id, full_name, email, role_title, seniority, region, city, timezone_offset_utc, bio_experience, is_active) VALUES ('P-ADV-MID', 'Kenji Mori', 'kenji.mori@example.com', 'Applied AI Engineer', 'mid', 'APAC', 'Osaka', 9.0, 'Applied AI engineer in Python.', 1)"
+    )
+    ts_id = conn.execute("SELECT id FROM skills WHERE slug = 'time_series'").fetchone()["id"]
+    py_id = conn.execute("SELECT id FROM skills WHERE slug = 'python'").fetchone()["id"]
+    conn.execute("INSERT INTO person_skills (person_id, skill_id, proficiency) VALUES ('P-ADV-STAFF', ?, 5)", (ts_id,))
+    conn.execute("INSERT INTO person_skills (person_id, skill_id, proficiency) VALUES ('P-ADV-MID', ?, 4)", (py_id,))
+    # Book Dr. Hana Sato at 0.50 FTE across the entire target window (so min_free_fte=0.50, unavailable for 1.0 FTE!)
+    conn.execute("INSERT INTO projects (id, customer_name, title, account_lead_name, commercial_stage) VALUES ('PRJ-HALF', 'OtherAPAC', 'HalfBook', 'AL', 'active')")
+    conn.execute(
+        "INSERT INTO staffing_requests (id, project_id, kind, commercial_scope, status, headcount_needed, fte_per_slot, start_date, end_date, region, work_mode) VALUES ('REQ-HALF', 'PRJ-HALF', 'delivery', 'customer_contract', 'confirmed', 1, 0.5, '2026-07-01', '2026-08-31', 'APAC', 'remote_ok')"
+    )
+    conn.execute(
+        "INSERT INTO allocations (id, request_id, slot_index, person_id, start_date, end_date, allocated_fte, status, staff_approval_status) VALUES ('ALLOC-HALF', 'REQ-HALF', 1, 'P-ADV-STAFF', '2026-07-01', '2026-08-31', 0.5, 'confirmed', 'approved')"
+    )
+    conn.commit()
+
+    ev = evaluate_intake(
+        LLMIntakeExtraction(
+            intent="staffing_request",
+            customer_name="KobeLabs",
+            requests=[
+                LLMExtractedRequest(
+                    kind="delivery",
+                    headcount_needed=1,
+                    fte_per_slot=1.0,
+                    start_date="2026-07-06",
+                    end_date="2026-08-21",
+                    region="APAC",
+                    city="Osaka",
+                    work_mode="hard_onsite",
+                    primary_skill_slugs=["time_series"],
+                    adjacent_skill_slugs=["python"],
+                )
+            ],
+        )
+    )
+    rid = persist_intake_result(conn, ev)["request_ids"][0]
+    plans_resp = generate_staffing_plans(conn, rid)
+    b2 = next((p for p in plans_resp["plans"] if p["strategy"] == "senior_advisor"), None)
+    assert b2 is not None, f"Expected Plan B2 senior_advisor, got {[p['strategy'] for p in plans_resp['plans']]}"
+    adv_slot = next(s for s in b2["slots"] if s["role_in_slot"] == "senior_advisor")
+    assert adv_slot["person_name"] == "Dr. Hana Sato"
+    assert adv_slot["allocated_fte"] == 0.25

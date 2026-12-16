@@ -11,6 +11,8 @@ Automatically mirrors domain lifecycle transitions into Slack in real time:
 from __future__ import annotations
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from backend.adapters.channel import find_project_slack_thread
@@ -33,14 +35,22 @@ logger = logging.getLogger(__name__)
 
 
 class SlackEventBridge:
-    """Sync post-commit listener translating EventBus events into Slack Block Kit cards."""
+    """Post-commit listener translating EventBus events into Slack Block Kit cards.
+
+    - In `live_socket_mode`, dispatches outbound Slack API calls on a bounded background
+      ThreadPoolExecutor so network I/O NEVER blocks FastAPI request threads.
+    - In `dry_run_simulator`, runs synchronously for deterministic tests and simulator UX.
+    """
 
     def __init__(self, transport_provider: Any = get_slack_transport) -> None:
         self._get_transport = transport_provider
         self._notified_ready_reqs: set[str] = set()
+        self._dedup_lock = threading.Lock()
+        self._executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="slack-bridge")
 
     def reset_dedup(self) -> None:
-        self._notified_ready_reqs.clear()
+        with self._dedup_lock:
+            self._notified_ready_reqs.clear()
 
     def _resolve_sm_destination(self, tx: SlackTransport) -> tuple[str | None, bool]:
         """Return `(channel_id, needs_demo_prefix)` for Staffing Manager Ops notifications."""
@@ -74,30 +84,31 @@ class SlackEventBridge:
 
     def _resolve_specialist_destination(
         self,
-        conn: Any,
+        conn: Any = None,
         *,
         person_slack_id: str | None,
         person_name: str,
-        project_id: str,
+        project_id: str = "",
         tx: SlackTransport,
     ) -> tuple[str | None, str | None]:
-        """Return `(channel_id, demo_target_label)`.
+        """Return `(channel_id, demo_target_label)` with strict R9 isolation.
 
-        In a solo demo workspace where fake specialists have no `slack_user_id`, routes DMs
-        cleanly to `SLACK_DEMO_MIRROR_CHANNEL` (or the requesting channel) tagged `[DM -> Name]`.
+        NEVER falls back to the Account Lead's project thread or `#staffing-requests` —
+        private specialist check-ins and internal mission/handover briefs must stay strictly
+        isolated from client-facing / AL channels.
         """
+        _ = conn, project_id
         if person_slack_id:
             return person_slack_id, None
         settings = get_settings()
         if settings.slack_demo_mirror_channel:
             return settings.slack_demo_mirror_channel, person_name
-        thread = find_project_slack_thread(conn, project_id)
-        if thread:
-            return thread["channel_id"], person_name
-        if settings.slack_requests_channel:
-            return settings.slack_requests_channel, person_name
         if tx.mode == "dry_run_simulator":
             return "#demo-specialist-dms", person_name
+        logger.warning(
+            "Skipping specialist Slack DM for %s: no person slack_user_id and SLACK_DEMO_MIRROR_CHANNEL not configured (R9 isolation enforced).",
+            person_name,
+        )
         return None, None
 
     def on_event(self, event_type: str, payload: dict[str, Any]) -> None:
@@ -115,27 +126,39 @@ class SlackEventBridge:
             return
 
         tx: SlackTransport = self._get_transport()
-        settings = get_settings()
+        app_url = get_settings().app_public_url
+        if tx.mode == "live_socket_mode":
+            self._executor.submit(self._dispatch_event, event_type, dict(payload), tx, app_url)
+        else:
+            self._dispatch_event(event_type, payload, tx, app_url)
+
+    def _dispatch_event(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+        tx: SlackTransport,
+        app_url: str,
+    ) -> None:
         conn = connect()
         try:
             if event_type == "intake_updated":
-                self._on_intake_updated(conn, payload, tx, settings.app_public_url)
+                self._on_intake_updated(conn, payload, tx, app_url)
             elif event_type == "plan_proposed":
-                self._on_plan_proposed(conn, payload, tx, settings.app_public_url)
+                self._on_plan_proposed(conn, payload, tx, app_url)
             elif event_type == "plan_ready_for_al":
-                self._on_plan_ready_for_al(conn, payload, tx, settings.app_public_url)
+                self._on_plan_ready_for_al(conn, payload, tx, app_url)
             elif event_type == "plan_confirmed":
-                self._on_plan_confirmed(conn, payload, tx, settings.app_public_url)
+                self._on_plan_confirmed(conn, payload, tx, app_url)
             elif event_type == "staff_checkin_updated":
-                self._on_staff_checkin_updated(conn, payload, tx, settings.app_public_url)
+                self._on_staff_checkin_updated(conn, payload, tx, app_url)
             elif event_type == "al_plan_decision":
-                self._on_al_plan_decision(conn, payload, tx, settings.app_public_url)
+                self._on_al_plan_decision(conn, payload, tx, app_url)
             elif event_type == "change_of_plan_applied":
-                self._on_change_of_plan_applied(conn, payload, tx, settings.app_public_url)
+                self._on_change_of_plan_applied(conn, payload, tx, app_url)
             elif event_type == "briefs_generated":
-                self._on_briefs_generated(conn, payload, tx, settings.app_public_url)
+                self._on_briefs_generated(conn, payload, tx, app_url)
             elif event_type == "leadership_alert_created":
-                self._on_leadership_alert_created(conn, payload, tx, settings.app_public_url)
+                self._on_leadership_alert_created(conn, payload, tx, app_url)
         except Exception:
             logger.exception("SlackEventBridge failed handling event=%s", event_type)
         finally:
@@ -149,8 +172,9 @@ class SlackEventBridge:
             return
         req_ids = [str(r) for r in (payload.get("request_ids") or []) if r]
         for rid in req_ids:
-            if rid in self._notified_ready_reqs:
-                continue
+            with self._dedup_lock:
+                if rid in self._notified_ready_reqs:
+                    continue
             row = conn.execute(
                 """
                 SELECT sr.id, sr.project_id, sr.kind, sr.status, sr.headcount_needed, sr.fte_per_slot,
@@ -164,7 +188,10 @@ class SlackEventBridge:
             ).fetchone()
             if row is None or str(row["status"]) != "ready":
                 continue
-            self._notified_ready_reqs.add(rid)
+            with self._dedup_lock:
+                if rid in self._notified_ready_reqs:
+                    continue
+                self._notified_ready_reqs.add(rid)
             top_plan: dict[str, Any] | None = None
             try:
                 plans = generate_staffing_plans(conn, rid).get("plans") or []

@@ -178,6 +178,7 @@ export interface RequestItem {
   city?: string | null;
   work_mode?: string | null;
   min_seniority?: string | null;
+  updated_at?: string | null;
   exclusive_focus: boolean;
   skills_summary: string;
   search_expansion: RequestSearchExpansion;

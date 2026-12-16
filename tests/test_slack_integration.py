@@ -268,6 +268,9 @@ def test_slack_status_and_full_4role_split_screen_lifecycle(
     checkin_cards = [m for m in outbox if m.get("metadata", {}).get("kind") == "staff_checkin"]
     assert len(checkin_cards) == 1
     card1 = checkin_cards[0]
+    # Strict R9 isolation: specialist DMs must NEVER leak into the AL project channel!
+    assert card1["channel"] == "#demo-specialist-dms"
+    assert card1["channel"] != "C-STAFF-REQ"
     action_ids = [
         el["action_id"]
         for b in card1["blocks"]
@@ -378,7 +381,6 @@ def test_slack_status_and_full_4role_split_screen_lifecycle(
                     status="generated",
                     subject="Brief",
                     body=f"Brief {brief_type} for {context.get('customer_name')}",
-                    passed_safety_gate=True,
                 ),
                 input_prompt="",
                 raw_llm_json="{}",
@@ -460,7 +462,7 @@ def test_slack_dedup_slash_commands_leadership_qa_and_alert_ack(
                         "| EMEA | 189 | 69,8 % |\n"
                         "| APAC | 65 | 68,5 % |"
                     ),
-                    cited_metrics={"emea_staffing_rate": 0.82},
+                    cited_tools=["get_contract_staffing_kpis"],
                 ),
                 tool_calls=[{"name": "get_contract_staffing_kpis", "arguments": {"region": "EMEA"}}],
                 input_prompt=question,

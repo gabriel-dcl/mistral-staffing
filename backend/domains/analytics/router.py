@@ -15,6 +15,7 @@ from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.core.seed import seed_database
 from backend.domains.analytics.kpis import get_leadership_dashboard_snapshot
 from backend.domains.analytics.qa_agent import LeadershipQAAgent
+from backend.domains.slack.bridge import slack_bridge
 
 router = APIRouter(tags=["analytics"])
 
@@ -43,8 +44,7 @@ def leadership_qa(payload: LeadershipQAPayload) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
-    with db_session() as conn:
-        trace = agent.run(payload.question, conn=conn, model=payload.model)
+    trace = agent.run(payload.question, conn=None, model=payload.model)
 
     if not trace.schema_valid or trace.result is None:
         raise HTTPException(status_code=502, detail=trace.error or "Leadership Q&A failed.")
@@ -108,6 +108,7 @@ def reset_demo_database(
             anchor_date=dt.date.today(),
         )
         event_bus.publish("demo_reset", {"scenario": effective_scenario, "stats": stats})
+    slack_bridge.reset_dedup()
     return {"scenario": effective_scenario, "stats": stats}
 
 

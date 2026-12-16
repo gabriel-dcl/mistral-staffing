@@ -240,7 +240,7 @@ def build_staff_checkin_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Allocation `{allocation_id}` · <{app_url}|Voir mon espace Spécialiste>",
+                    "text": f"Allocation `{allocation_id}` · <{app_url.rstrip('/')}/?role=staff|Voir mon espace Spécialiste>",
                 }
             ],
         },
@@ -346,7 +346,7 @@ def build_al_approval_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Plan `{plan_id}` · Validation auto-confirme le staffing et génère le brief client · <{app_url}|Ouvrir le Cockpit>",
+                    "text": f"Plan `{plan_id}` · Validation auto-confirme le staffing et génère le brief client · <{app_url.rstrip('/')}/?role=al|Ouvrir le Cockpit>",
                 }
             ],
         },
@@ -413,7 +413,7 @@ def build_plan_confirmed_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Demande `{request_id}` · <{app_url}|Ouvrir les Briefs & Calendrier .ics>",
+                    "text": f"Demande `{request_id}` · <{app_url.rstrip('/')}/?role=al|Ouvrir les Briefs & Calendrier .ics>",
                 }
             ],
         },
@@ -442,7 +442,7 @@ def build_client_brief_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"🔒 External-safe (R9 vérifié) · Projet `{project_id}` · Relire avant envoi client · <{app_url}|Copier depuis le Cockpit>",
+                    "text": f"🔒 External-safe (R9 vérifié) · Projet `{project_id}` · Relire avant envoi client · <{app_url.rstrip('/')}/?role=al|Copier depuis le Cockpit>",
                 }
             ],
         },
@@ -474,7 +474,7 @@ def build_staff_brief_blocks(
             "elements": [
                 {
                     "type": "mrkdwn",
-                    "text": f"Interne Mistral · <{app_url}|Télécharger .ics dans l'espace Spécialiste>",
+                    "text": f"Interne Mistral · <{app_url.rstrip('/')}/?role=staff|Télécharger .ics dans l'espace Spécialiste>",
                 }
             ],
         },
@@ -553,7 +553,7 @@ def build_leadership_alert_blocks(
         {
             "type": "context",
             "elements": [
-                {"type": "mrkdwn", "text": f"Alerte `{alert_id}` · <{app_url}|Ouvrir la vue Leadership>"}
+                {"type": "mrkdwn", "text": f"Alerte `{alert_id}` · <{app_url.rstrip('/')}/?role=lead|Ouvrir la vue Leadership>"}
             ],
         },
     ]

@@ -389,17 +389,43 @@ def generate_staffing_plans(
                 )
 
         # 3. PLAN B2 — Senior Advisor (0.25 FTE) + Local Full-Duration Delivery
+        # Include senior/staff experts who are 50-75% booked (so unavailable at 1.0 FTE, yet have >=0.25 FTE free!)
+        advisor_pool = list(local_candidates)
+        if not any(
+            SENIORITY_RANK.get(c.seniority, 1) >= 2
+            and c.skill_score >= 55.0
+            and any(seg.working_days >= 10 for seg in (c.advisor_free_segments or c.free_segments))
+            for c in advisor_pool
+        ):
+            advisor_pool = match_candidates_for_request(
+                conn,
+                request_id,
+                allow_cross_region=False,
+                include_unavailable=True,
+                limit=40,
+            )
         advisors = [
             c
-            for c in local_candidates
-            if SENIORITY_RANK.get(c.seniority, 1) >= 2 and c.skill_score >= 55.0 and c.free_segments
+            for c in advisor_pool
+            if SENIORITY_RANK.get(c.seniority, 1) >= 2
+            and c.skill_score >= 55.0
+            and any(seg.working_days >= 10 for seg in (c.advisor_free_segments or c.free_segments))
         ]
+        # Prefer advisors with full-window 0.25 FTE coverage and highest skill score
+        advisors.sort(
+            key=lambda c: (
+                -max((s.working_days for s in (c.advisor_free_segments or c.free_segments)), default=0),
+                -c.skill_score,
+                c.full_name,
+            )
+        )
         # Need `headcount` available full-duration local profiles (even adjacent/mid)
         if advisors and len(full_local) >= headcount:
             adv = advisors[0]
             delivery_team = [c for c in full_local if c.person_id != adv.person_id][:headcount]
             if len(delivery_team) == headcount:
-                best_adv_seg = max(adv.free_segments, key=lambda s: s.working_days)
+                adv_segs = adv.advisor_free_segments or adv.free_segments
+                best_adv_seg = max(adv_segs, key=lambda s: s.working_days)
                 b2_slots = [
                     PlannedAllocationSlot(
                         slot_index=1,

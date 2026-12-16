@@ -81,12 +81,14 @@ export default function App() {
   }, []);
 
   const refreshAll = useCallback(async (): Promise<ProjectQueueItem[]> => {
+    const needDashboard = account === "lead" || account === "sm";
+    const needSpecialistInbox = account === "staff";
     const [hRes, qRes, tRes, dRes, spRes] = await Promise.allSettled([
       api.getHealth(),
       api.getQueue({ includeInternalBriefs: account !== "al" }),
       api.listThreads(),
-      api.getDashboard(),
-      api.getSpecialistInbox(specialistPerson.id),
+      needDashboard ? api.getDashboard() : Promise.resolve(null),
+      needSpecialistInbox ? api.getSpecialistInbox(specialistPerson.id) : Promise.resolve(null),
     ]);
 
     if (hRes.status === "fulfilled") setHealth(hRes.value);
@@ -102,10 +104,10 @@ export default function App() {
         return tRes.value.threads[0]?.id ?? null;
       });
     }
-    if (dRes.status === "fulfilled") {
+    if (dRes.status === "fulfilled" && dRes.value) {
       setOpenAlertsCount(dRes.value.alerts.filter((a) => a.status === "open").length);
     }
-    if (spRes.status === "fulfilled") {
+    if (spRes.status === "fulfilled" && spRes.value) {
       setSpecialistPendingCount(
         spRes.value.allocations.filter((a) => a.status === "proposed").length
       );
@@ -170,7 +172,7 @@ export default function App() {
     setAccount(role);
     setActivePage(page || PERSONAS[role].defaultPage);
     setSmDrawerTarget(null);
-    window.history.replaceState(null, "", `#${role}`);
+    window.history.replaceState(null, "", `${window.location.pathname}#${role}`);
   }, []);
 
   const handleCreateThread = useCallback(async () => {

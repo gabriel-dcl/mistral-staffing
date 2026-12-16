@@ -212,6 +212,7 @@ def _evaluate_single_case(
     prompt_version: str,
     reasoning_effort: str | None,
     dry_run: bool,
+    use_judge: bool = False,
 ) -> CaseEvalResult:
     brief_type = case["brief_type"]
     output_lang = case.get("output_language", "en")
@@ -267,6 +268,22 @@ def _evaluate_single_case(
         full_output = trace.raw_llm_json
     else:
         assertions = check_brief_assertions(trace.evaluated, case["expected"])
+        if use_judge and trace.evaluated.status == "generated" and trace.evaluated.body:
+            rubric = str(
+                case.get("judge_rubric")
+                or (
+                    "The brief is concise, executive-ready, factually grounded in the staffing context, "
+                    "matches the requested output language, and leaks zero internal rates, competing clients, or private HR details."
+                )
+            )
+            verdict = run_binary_judge(brief_text=trace.evaluated.body, rubric=rubric)
+            assertions.append(
+                AssertionResult(
+                    name="binary_llm_judge",
+                    passed=verdict.verdict == "PASS",
+                    details=f"{verdict.verdict}: {verdict.rationale}",
+                )
+            )
         passed = all(a.passed for a in assertions if a.severity == "hard")
         full_output = json.dumps(
             {
@@ -305,6 +322,7 @@ def run_task(
     reasoning_effort: str | None = None,
     dry_run: bool = False,
     max_workers: int = 4,
+    use_judge: bool = False,
 ) -> list[CaseEvalResult]:
     dataset = load_dataset()
     if dry_run or agent is None or max_workers <= 1:
@@ -318,6 +336,7 @@ def run_task(
                     prompt_version=prompt_version,
                     reasoning_effort=reasoning_effort,
                     dry_run=dry_run,
+                    use_judge=use_judge,
                 )
             )
             if not dry_run and (idx % 10 == 0 or idx == len(dataset)):
@@ -336,6 +355,7 @@ def run_task(
                 prompt_version=prompt_version,
                 reasoning_effort=reasoning_effort,
                 dry_run=False,
+                use_judge=use_judge,
             ): i
             for i, case in enumerate(dataset)
         }

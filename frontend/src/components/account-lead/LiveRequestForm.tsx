@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, Loader2, Sparkles, X } from "lucide-react";
 import { api } from "../../api/client";
 import type {
@@ -131,8 +131,10 @@ export function LiveRequestForm({
   const [draft, setDraft] = useState<FormDraft>(() => buildDraft(project, activeReq));
   const [manualFields, setManualFields] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const prevReqIdRef = useRef<string | null>(activeReq?.id ?? null);
+  const isDirty = manualFields.length > 0;
 
-  // Sync draft whenever selected request or backend data updates (and user isn't mid-manual-edit)
+  // Sync draft whenever selected request or backend data updates (never clobber unsaved edits on same request!)
   const syncKey = activeReq
     ? JSON.stringify([
         project?.customer_name,
@@ -156,12 +158,17 @@ export function LiveRequestForm({
     : "empty";
 
   useEffect(() => {
+    const curReqId = activeReq?.id ?? null;
+    const switchedRequest = prevReqIdRef.current !== curReqId;
+    if (isDirty && !switchedRequest) {
+      return;
+    }
+    prevReqIdRef.current = curReqId;
     setDraft(buildDraft(project, activeReq));
     setManualFields([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncKey]);
 
-  const isDirty = manualFields.length > 0;
   const isWorkshop = activeReq?.kind === "workshop";
   const isCancelled = activeReq?.status === "cancelled";
 

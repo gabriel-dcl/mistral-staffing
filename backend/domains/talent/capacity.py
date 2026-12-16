@@ -96,7 +96,39 @@ class PersonWindowAvailability:
     concurrent_projects: int
     max_pto_fte: float = 0.0
     free_segments: list[FreeSegment] = field(default_factory=list)
+    advisor_free_segments: list[FreeSegment] = field(default_factory=list)
     proposed_collisions: list[ProposedCollision] = field(default_factory=list)
+
+
+def _extract_free_segments(
+    wdays: list[dt.date], daily_free: dict[dt.date, float], min_fte: float
+) -> list[FreeSegment]:
+    segments: list[FreeSegment] = []
+    seg_days: list[dt.date] = []
+    for d in wdays:
+        if daily_free[d] + 1e-6 >= min_fte:
+            seg_days.append(d)
+        else:
+            if seg_days:
+                segments.append(
+                    FreeSegment(
+                        start_date=seg_days[0],
+                        end_date=seg_days[-1],
+                        working_days=len(seg_days),
+                        min_free_fte=min(daily_free[x] for x in seg_days),
+                    )
+                )
+                seg_days = []
+    if seg_days:
+        segments.append(
+            FreeSegment(
+                start_date=seg_days[0],
+                end_date=seg_days[-1],
+                working_days=len(seg_days),
+                min_free_fte=min(daily_free[x] for x in seg_days),
+            )
+        )
+    return segments
 
 
 def compute_person_window_availability(
@@ -238,32 +270,13 @@ def compute_person_window_availability(
     max_booked = round(max(daily_booked[d] + daily_pto[d] for d in wdays), 4)
     max_pto = round(max(daily_pto.values()), 4)
 
-    # Extract contiguous free segments meeting `min_fte_for_segments`
-    segments: list[FreeSegment] = []
-    seg_days: list[dt.date] = []
-    for d in wdays:
-        if daily_free[d] + 1e-6 >= min_fte_for_segments:
-            seg_days.append(d)
-        else:
-            if seg_days:
-                segments.append(
-                    FreeSegment(
-                        start_date=seg_days[0],
-                        end_date=seg_days[-1],
-                        working_days=len(seg_days),
-                        min_free_fte=min(daily_free[x] for x in seg_days),
-                    )
-                )
-                seg_days = []
-    if seg_days:
-        segments.append(
-            FreeSegment(
-                start_date=seg_days[0],
-                end_date=seg_days[-1],
-                working_days=len(seg_days),
-                min_free_fte=min(daily_free[x] for x in seg_days),
-            )
-        )
+    # Extract contiguous free segments meeting `min_fte_for_segments` AND 0.25 FTE advisor threshold
+    segments = _extract_free_segments(wdays, daily_free, min_fte_for_segments)
+    advisor_segments = (
+        segments
+        if abs(min_fte_for_segments - 0.25) < 1e-6
+        else _extract_free_segments(wdays, daily_free, 0.25)
+    )
 
     return PersonWindowAvailability(
         person_id=person_id,
@@ -278,6 +291,7 @@ def compute_person_window_availability(
         concurrent_projects=len(active_projects),
         max_pto_fte=round(max_pto, 2),
         free_segments=segments,
+        advisor_free_segments=advisor_segments,
         proposed_collisions=collisions,
     )
 

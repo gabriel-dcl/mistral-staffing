@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from backend.domains.analytics.qa_agent import (
     LEADERSHIP_SYNTHESIS_PROMPT_V1,
     LEADERSHIP_TOOL_ROUTER_PROMPT,
-    LEADERSHIP_TOOLS_SCHEMA,
+    LeadershipToolPlan,
 )
 from backend.domains.briefs.agent import BRIEF_PROMPT_V1
 from backend.domains.intake.prompts import (
@@ -40,7 +40,7 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/intake/prompts.py & thread_router.py",
         "model": "mistral-small-latest (~0.45–0.7s across T1, T1b, and T2)",
         "mode": "chat.parse -> RouterDecision (staffing_pass_through | staffing_catalog_search | pure_casual_chat)",
-        "eval_score": "54/54 T1 · 38/38 T1b · 33/33 T2",
+        "eval_score": "54/54 T1 · 38/38 T1b · 38/38 T2",
         "text": INTAKE_CATALOG_ROUTER_PROMPT,
     },
     {
@@ -84,7 +84,7 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/staffing/cutover/agent.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LLMChangeOfPlanExtraction (14 atomic actions)",
-        "eval_score": "31/31 (100%)",
+        "eval_score": "38/38 (100%)",
         "text": CHANGE_OF_PLAN_PROMPT_V1,
     },
     {
@@ -94,19 +94,19 @@ PROMPTS: list[dict[str, str]] = [
         "const_name": "BRIEF_PROMPT_V1",
         "source": "backend/domains/briefs/agent.py",
         "model": "mistral-large-latest (r=low)",
-        "mode": "Layer-1 Python whitelist + chat.parse -> LLMBriefOutput",
+        "mode": "Layer-1 Python whitelist + Layer-2 spotlighting + Layer-3 DLP scanner -> LLMBriefOutput",
         "eval_score": "24/24 (100% · 0% leak)",
         "text": BRIEF_PROMPT_V1,
     },
     {
         "id": "t5_router",
         "group": "T5 — Leadership Analytics Q&A",
-        "title": "T5 · Step 1 — Leadership SQL KPI Tool Router",
+        "title": "T5 · Step 1 — Structured Leadership SQL KPI Router",
         "const_name": "LEADERSHIP_TOOL_ROUTER_PROMPT",
         "source": "backend/domains/analytics/qa_agent.py",
         "model": "mistral-large-latest (r=low)",
-        "mode": "chat.complete (4 read-only deterministic SQL KPI tools)",
-        "eval_score": "16/16 (100%)",
+        "mode": "chat.parse -> LeadershipToolPlan (call_tools | no_tools over 4 SQL KPI tools)",
+        "eval_score": "17/17 (100%)",
         "text": LEADERSHIP_TOOL_ROUTER_PROMPT,
     },
     {
@@ -117,22 +117,22 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/analytics/qa_agent.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LeadershipQAResult",
-        "eval_score": "16/16 (100%)",
+        "eval_score": "17/17 (100%)",
         "text": LEADERSHIP_SYNTHESIS_PROMPT_V1,
     },
     {
         "id": "tool_schemas",
-        "group": "Tool Schemas (Function Calling)",
-        "title": "All Production Mistral Tool & Router Schemas",
-        "const_name": "RouterDecision / LEADERSHIP_TOOLS_SCHEMA",
+        "group": "Tool Schemas (Structured Routers)",
+        "title": "All Production Mistral Structured Router Schemas",
+        "const_name": "RouterDecision / LeadershipToolPlan",
         "source": "backend/domains/intake/thread_router.py & backend/domains/analytics/qa_agent.py",
-        "model": "Passed in `response_format` / `tools=[...]`",
-        "mode": "Pydantic Structured Output + JSON Function Calling Definitions",
-        "eval_score": "1 router schema + 4 T5 SQL tools",
+        "model": "Passed in `response_format` (`chat.parse`)",
+        "mode": "Pydantic Structured Outputs (zero tool-calling bias)",
+        "eval_score": "2 structured router schemas",
         "text": json.dumps(
             {
-                "step1_router_schema": RouterDecision.model_json_schema(),
-                "leadership_t5_tools": LEADERSHIP_TOOLS_SCHEMA,
+                "step1_thread_router_schema": RouterDecision.model_json_schema(),
+                "leadership_t5_router_schema": LeadershipToolPlan.model_json_schema(),
             },
             indent=2,
             ensure_ascii=False,

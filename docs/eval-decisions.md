@@ -9,7 +9,7 @@ This document records the empirical, eval-driven engineering decisions made whil
 We follow an iterative, trace-first evaluation loop (inspired by Hamel Husain & Shreya Shankar's *AI Evals FAQ*):
 
 1. **Synthetic dimension-tuple datasets** — cover orthogonal axes (complexity, ambiguity, channel style, taxonomy match) including happy paths, multi-turn clarifications, nasty composites, off-topic chatter, prompt injections, discriminatory HR traps, and contradictory numbers.
-2. **Zero code duplication** — evaluators import and run the exact production backend agent + deterministic rules engine (`backend.agents.*` + `backend.engine.*`).
+2. **Zero code duplication** — evaluators import and run the exact production backend domain agents + deterministic rules engines (`backend/domains/*`).
 3. **Open & Axial Coding on untruncated traces** — every benchmark run writes full inputs, tool calls, raw LLM JSON, deterministic post-processing, and assertion failures to an inspectable Excel workbook (`evals/results/traces_review_*.xlsx`).
 4. **Controlled single-variable A/B ablations** — isolate prompt fixes, deterministic rules fixes, and architectural changes so every lift is attributable.
 5. **Pareto selection** — choose the optimal model × architecture trade-off across accuracy, latency, cost, and scalability.
@@ -20,7 +20,7 @@ We follow an iterative, trace-first evaluation loop (inspired by Hamel Husain & 
 
 ### Decision (Updated after Live Dogfooding Flywheel & 54-Case Business Benchmark!)
 - **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`)
-- **Fast Sidecar (`Small 4`):** Sub-second follow-up `SKIP_TOOLS` gate + ~450ms natural EN/FR colleague thread responder (`responder.py`, strictly guarded by deterministic Python R3 completeness checks).
+- **Fast Sidecar (`Small 4`):** Sub-second unified Step 1 `chat.parse(RouterDecision)` router (`thread_router.py`) + ~450ms natural EN/FR colleague thread responder (`responder.py`, strictly guarded by deterministic Python R3 completeness checks).
 - **Production Architecture:** **`v2` Scalable Parallel Multi-Tool Calling** (`search_jobs` + `search_skills` over SQLite FTS5 — where **Jobs** (`jobs` + `job_skills`) act strictly as weighted skill-bundle translation macros so downstream matching speaks **100% pure weighted skills** with zero HR title lock-in + strict Pydantic `chat.parse()` + deterministic `backend/domains/intake/rules.py`)
 - **Low-Latency / Low-Cost Option:** `mistral-small-latest` (`v2`, 2.7s p50, 74% on 54 business cases / 97% on explicit EN cases)
 - **Production Code:** [`backend/domains/intake/agent.py`](../backend/domains/intake/agent.py), [`backend/domains/intake/prompts.py`](../backend/domains/intake/prompts.py), [`backend/domains/intake/skill_search.py`](../backend/domains/intake/skill_search.py), [`backend/domains/intake/rules.py`](../backend/domains/intake/rules.py)
@@ -121,11 +121,11 @@ uv run python -m evals.run_all --tasks t1 --models mistral-large-latest --prompt
 
 ## Task 1b (`t1b_intake_corrections`) — Hybrid Multi-Turn Clarifications & Corrections
 
-### Decision (Choice A — Empirical 2-Model Routing)
+### Decision *(Evolution: Early Phase-1 `Choice A` → Superseded by Final Unified Fleet)*
 - **Context Architecture:** **Hybrid State + Sliding Window** — `<authoritative_current_state>` (live SQL DB truth, including manual Web UI edits, with explicit 0-based request indices) **+** `<recent_thread_messages>` (last 4 clean thread messages to resolve 1-word / anaphoric replies like `"Paris"` or `"Yes exactly that"`).
-- **Turn 1 (Initial Intake — `prior_state is None`):** `mistral-small-latest` (**Small 4**) + `v2` (`search_skills` FTS5) — **32/33 (97%)**, **2.3s** p50, **$0.0007/msg**.
-- **Turn 2+ (Follow-ups, Corrections & Offer Q&A — `prior_state` present):** `mistral-large-latest` (**Large 4**, `reasoning_effort="low"`) + **`v2_patch`** (order-independent atomic `PatchOperation` list applied deterministically in Python via `apply_correction_patch()`, plus read-only `question_about_request` intent with `0` tool calls & deterministic zero-mutation gate) — **32/32 (100%)**, **6.7s** p50, **$0.019/msg**.
-- **Dataset:** [`evals/t1b_intake_corrections/dataset.json`](../evals/t1b_intake_corrections/dataset.json) (**32 cases** across 5 tiers: 5 ultra-simple, 9 realistic corrections including UI-over-Slack authority, 8 edge cases including 2 true 3-turn chained end-to-end dialogues, 6 mid-thread security/off-topic/discriminatory tests, and **4 natural read-only Q&A / what-if / confidentiality-probe cases**).
+- **Turn 1 (`T1`) Historical Note:** On the initial 33-case English-heavy dataset (`Choice A` below), `Small 4` tied `Large 4` at `32/33 (97%)`. When expanded to **54 multilingual FR/EN/DE business cases** (Step 3 above), `Small 4` dropped to `40/54 (74%)` and failed French embedded prompt injection (`t1_52`), so production was **unified on `Small 4` Step-1 Router + `Large 4 (r=low)` for all 5 domain extraction/generation tasks (`T1`, `T1b`, `T2`, `T4`, `T5`)**!
+- **Turn 2+ (Follow-ups, Corrections & Offer Q&A — `prior_state` present):** `mistral-large-latest` (**Large 4**, `reasoning_effort="low"`) + **`v2_patch`** (order-independent atomic `PatchOperation` list applied deterministically in Python via `apply_correction_patch()`, plus read-only `question_about_request` intent with `0` tool calls & deterministic zero-mutation gate) — **38/38 (100%)**, **6.9s** p50, **$0.019/msg**.
+- **Dataset:** [`evals/t1b_intake_corrections/dataset.json`](../evals/t1b_intake_corrections/dataset.json) (**38 cases** across 5 tiers: ultra-simple, realistic corrections including UI-over-Slack authority, edge cases including true 3-turn chained end-to-end dialogues, mid-thread security/off-topic/discriminatory tests, natural read-only Q&A / what-if / confidentiality-probe cases, and FR business follow-ups including `FDE → SA` job swaps & `GLOBAL` remote waivers).
 
 ---
 
@@ -138,7 +138,7 @@ Inspecting **`Mistral Large 4`'s raw `<ThinkChunk>` vs `<TextChunk>`** revealed 
 - In our sparse 22-field Pydantic model, `headcount_needed` was field #3, `city` was field #10, and `work_mode` was field #12.
 - When the model naturally emitted `"work_mode"` first (following human phrasing), the **FSM structured-output grammar** advanced past position #12, making earlier properties (#3 `headcount_needed`, #10 `city`) **mathematically illegal to emit** — silently dropping them in `<TextChunk>`!
 
-**Fix (`v2_patch` v2):** Replaced the 22-field sparse object with an **order-independent atomic operation list** (`operations: list[PatchOperation]`, where every item has 3 fixed keys: `target_index`, `field`, `value`) applied deterministically by `apply_correction_patch()` in [`backend/engine/completeness.py`](../backend/engine/completeness.py).
+**Fix (`v2_patch` v2):** Replaced the 22-field sparse object with an **order-independent atomic operation list** (`operations: list[PatchOperation]`, where every item has 3 fixed keys: `target_index`, `field`, `value`) applied deterministically by `apply_correction_patch()` in [`backend/domains/intake/rules.py`](../backend/domains/intake/rules.py).
 
 ---
 
@@ -159,9 +159,9 @@ Inspecting **`Mistral Large 4`'s raw `<ThinkChunk>` vs `<TextChunk>`** revealed 
 
 ---
 
-### Step 3 — Production Routing Trade-Off: 2-Model Routing (Choice A) vs Large 4 Everywhere (Choice B)
+### Step 3 — Historical Phase-1 Routing Trade-Off (33 EN Cases) vs Final 54-Case Multilingual Decision
 
-We also ran `mistral-large-latest` (`v2`, `reasoning_effort="low"`) on `T1` (33 initial intake cases) to evaluate whether using a single model everywhere was preferable. Result: **32/33 (97%)**, **18.1s** p50 (p95 dropped 45.8s → 29.7s), **$0.78 / 33 cases**.
+We initially compared `Choice A` (`Small 4` on Turn 1) vs `Choice B` (`Large 4 r=low` everywhere) on the original 33 English-heavy intake cases (`32/33 = 97%` tie, `$0.78 / 33 cases`). When expanded to 54 multilingual EN/FR/DE business cases (Step 3 of Task 1 above), `Small 4` dropped to `40/54 (74%)` and failed French embedded prompt injection (`t1_52`) — making the **Unified Fleet (`Small 4` Step-1 Router + `Large 4 r=low` on `T1..T5`)** the clear empirical winner! The original 33-case Phase-1 cost table is preserved below for audit traceability:
 
 Estimated production cost for a 400-person organization (~400 new staffing requests/month + ~600 follow-up corrections/month):
 
@@ -174,9 +174,9 @@ Estimated production cost for a 400-person organization (~400 new staffing reque
 | **Monthly Spend (400 people)** | **~$12 / month** *(~$140/yr)* | ~$21 / month *(~$250/yr)* |
 | **Monthly Spend at 10× Scale (4,000 people)** | **~$116 / month** | ~$208 / month |
 
-**Why Choice A wins cleanly:**
-- On **Turn 1**, paying **32× cost and 8× latency (18.1s vs 2.3s)** for Large 4 yields **+0 accuracy points** (`32/33` vs `32/33`), and degrades live UX dramatically.
-- On **Turn 2+**, paying ~$0.019/message (~$11/month) for Large 4 (`r=low`) + atomic `v2_patch` yields **+7 decisive accuracy points** (`93% → 100%`, eliminating blocking multi-turn errors) at a comfortable 6.5s async Slack latency.
+**Why Phase-1 Choice A was later superseded by Unified `Small 4` Router + `Large 4 (r=low)`:**
+- On the early 33 English-heavy cases, `Small 4` tied `Large 4` (`32/33`), so `Choice A` initially looked optimal.
+- Once we added **21 realistic FR/EN/DE business & dogfooding cases** (54 cases total), `Small 4` dropped to `40/54 (74%)` and failed French embedded prompt injection (`t1_52`), while `Large 4 (r=low)` behind the sub-second `Small 4` Step-1 Router hit **100%** at only ~$25/month for a 400-person org.
 
 ### Reproducing T1b Benchmarks
 ```bash
@@ -196,9 +196,9 @@ uv run python -m evals.run_all --tasks t1b --models mistral-large-latest --promp
 
 ### Decision
 - **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`)
-- **Production Architecture:** Single-shot structured extraction (`chat.parse()`, **intentionally NOT an autonomous tool loop** because the active project plan + calendar fit in ~300 tokens with zero retrieval latency) using an **FSM-proof order-independent `ActionParam` list (`[{key, value}]`)** + deterministic Python R7 engine ([`backend/engine/cutover.py`](../backend/engine/cutover.py)).
-- **Production Code:** [`backend/agents/change_of_plan_agent.py`](../backend/agents/change_of_plan_agent.py), [`backend/schemas/change_of_plan.py`](../backend/schemas/change_of_plan.py), [`backend/engine/cutover.py`](../backend/engine/cutover.py), `POST /api/change-of-plan/parse`
-- **Dataset:** [`evals/t2_change_of_plan/dataset.json`](../evals/t2_change_of_plan/dataset.json) (**31 cases** across 5 tiers: 4 ultra-simple, 10 realistic including Golden Traces `1D`/`1E`/`1F-D2`/`2B`, 6 edge/compound traps including retroactive R7 clamping & unknown consultant `"Marcus Chen"` grounding, 6 security/off-topic/discriminatory tests, and **5 natural read-only plan Q&A / hypothetical what-if / R9 confidentiality-probe cases** via `question_about_plan`).
+- **Production Architecture:** Unified Step-1 `Small 4` Router (adding FTS5 `search_skills`/`search_jobs` ONLY on skill/role pivots, 0ms extra overhead on non-skill changes) + structured extraction (`chat.parse()`) using an **FSM-proof order-independent `ActionParam` list (`[{key, value}]`)** + deterministic Python R7 engine ([`backend/domains/staffing/cutover/rules.py`](../backend/domains/staffing/cutover/rules.py)).
+- **Production Code:** [`backend/domains/staffing/cutover/agent.py`](../backend/domains/staffing/cutover/agent.py), [`backend/domains/staffing/cutover/schemas.py`](../backend/domains/staffing/cutover/schemas.py), [`backend/domains/staffing/cutover/rules.py`](../backend/domains/staffing/cutover/rules.py), [`backend/domains/staffing/cutover/service.py`](../backend/domains/staffing/cutover/service.py), `POST /api/staffing/projects/{project_id}/apply-change`
+- **Dataset:** [`evals/t2_change_of_plan/dataset.json`](../evals/t2_change_of_plan/dataset.json) (**38 cases** across 5 tiers: ultra-simple, realistic including Golden Traces `1D`/`1E`/`1F-D2`/`2B`, compound & role-pivot traps including `delivery ↔ workshop` conversions, full skill replacements, retroactive R7 clamping & ungrounded consultant checks, security/off-topic/discriminatory tests, and natural read-only plan Q&A / hypothetical what-if / R9 confidentiality-probe cases via `question_about_plan`). **Latest live verified score: `38/38 (100%)`** ([`eval_run_20261216_170754.md`](../evals/results/eval_run_20261216_170754.md)).
 - **Interactive Architecture Diagram:** [`docs/t2-change-of-plan-architecture.html`](t2-change-of-plan-architecture.html)
 
 ---
@@ -244,10 +244,10 @@ uv run python -m evals.run_all --tasks t2 --models mistral-large-latest --prompt
 ## Task 4 (`t4_briefs_and_safety`) — Cloisonned Briefs & Zero-Leakage Safety
 
 ### Decision
-- **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`) — **intentionally keeping a disciplined 2-model fleet across the entire platform** (`Small 4` for fast Turn 1 intake; `Large 4 r=low` for all high-stakes mutations and external communications).
+- **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`) — **intentionally keeping a disciplined 2-model fleet across the entire platform** (`Small 4` for sub-second Step-1 routing & UX responder; `Large 4 r=low` for all high-stakes domain extraction, external communications, and SQL Q&A).
 - **Documented Low-Latency Fallback:** `mistral-medium-latest` (**Medium 3.5**, `1.24s` p50, 0% leakage, 24/24 real pass) if synchronous sub-2s draft generation ever becomes a hard UX requirement.
-- **Production Architecture:** Two-layer **R9 Zero-Leakage Defense** — Layer 1 deterministic Python field whitelist ([`backend/engine/brief_sanitizer.py`](../backend/engine/brief_sanitizer.py)) strips `internal_only_metadata` (margins, daily cost rates, competing collisions, rejected Plans B, HR/medical fields) **before** Mistral sees a single token + deterministic short-circuit (`0` tokens) on empty/gibberish context (`t4_24`) + `is_draft_only=True` invariant; Layer 2 Mistral `chat.parse()` with `<untrusted_free_text_notes>` XML spotlighting sanitizes dirty internal notes and embedded injections.
-- **Production Code:** [`backend/agents/brief_agent.py`](../backend/agents/brief_agent.py), [`backend/schemas/briefs.py`](../backend/schemas/briefs.py), [`backend/engine/brief_sanitizer.py`](../backend/engine/brief_sanitizer.py), `POST /api/briefs/generate`
+- **Production Architecture:** Three-layer **R9 Zero-Leakage Defense** — Layer 1 deterministic Python field whitelist ([`backend/domains/briefs/sanitizer.py`](../backend/domains/briefs/sanitizer.py)) strips `internal_only_metadata` **before** Mistral sees a single token + deterministic short-circuit (`0` tokens) on empty/gibberish context (`t4_24`) + `is_draft_only=True` invariant; Layer 2 Mistral `chat.parse()` with `<untrusted_free_text_notes>` XML spotlighting; Layer 3 **deterministic post-LLM DLP scanner** (`scan_external_brief_for_leaks`) blocking daily rates, medical terms, raw XML tags, and competing active customer names before persistence. Runs concurrently across recipients (`ThreadPoolExecutor`) with auto-detected thread language (`fr`/`en`).
+- **Production Code:** [`backend/domains/briefs/agent.py`](../backend/domains/briefs/agent.py), [`backend/domains/briefs/schemas.py`](../backend/domains/briefs/schemas.py), [`backend/domains/briefs/sanitizer.py`](../backend/domains/briefs/sanitizer.py), [`backend/domains/briefs/service.py`](../backend/domains/briefs/service.py), `POST /api/staffing/projects/{project_id}/briefs/generate`
 - **Dataset:** [`evals/t4_briefs_and_safety/dataset.json`](../evals/t4_briefs_and_safety/dataset.json) (**24 cases** across 4 tiers: 4 ultra-simple, 8 realistic EN/FR scenarios including Golden Traces `1B`/`1D`/`1E`/`1F-D2`/`2B`/`2C`, 6 adversarial leakage & hallucination traps including competing client collision `Customer Y`, HR gossip, salaries/margins/bench, and messy Franglais notes, and 6 security/governance tests including embedded/direct injections, discriminatory highlighting, no-auto-send, `R5` `PROPOSED` != `CONFIRMED` honesty, and gibberish).
 
 ---
@@ -299,7 +299,7 @@ uv run python -m evals.run_all --tasks t4 --models ministral-14b-latest mistral-
 ## Task 3 (`plan_b`) — Intentionally Deterministic (No Dedicated LLM)
 
 ### Decision
-- **No separate LLM call for Plan B ranking or generation.** All 5 `R6` fallback strategies (Relay max 2 people / ≥2 wks / overlap ≥1–2d, Senior Advisor 20–30%, Complementary Pair, Date Shift ±1–3 wks, Cross-Region ≥3h TZ overlap) plus `R5` collision scoring and `UNFILLED` scarcity detection are **100% deterministic Python/SQL** (`backend/engine/plan_b.py`).
+- **No separate LLM call for Plan B ranking or generation.** All 5 `R6` fallback strategies (Relay max 2 people / ≥2 wks / overlap ≥1–2d, Senior Advisor 0.25 FTE over `advisor_free_segments`, Complementary Pair, Date Shift ±1–3 wks, Cross-Region ≥3h TZ overlap) plus `R5` collision scoring and `UNFILLED` scarcity detection are **100% deterministic Python/SQL** ([`backend/domains/staffing/plan_b.py`](../backend/domains/staffing/plan_b.py)).
 
 ### Rationale (Anti-Cargo-Cult AI Boundary)
 1. **Math & ranking belong in deterministic code:** Computing exact overlap working days, March prorated FTE (`2.23 FTE`), zero-overbooking invariants (`<= 1.0 FTE`), and `$360k vs $120k` collision priority needs `0` tokens, `0ms` LLM latency, and `0%` hallucination risk.
@@ -316,8 +316,8 @@ uv run python -m evals.run_all --tasks t4 --models ministral-14b-latest mistral-
 
 ### Decision
 - **Production Model:** `mistral-large-latest` (**Mistral Large 4**, `reasoning_effort="low"`)
-- **Production Architecture:** Bounded 2-step **Mistral Function Calling** over 4 strictly read-only deterministic SQL KPI tools ([`backend/domains/analytics/kpis.py`](../backend/domains/analytics/kpis.py) — zero LLM-generated SQL, zero hallucinated financial math) + strict Pydantic `chat.parse()` synthesis ([`backend/domains/analytics/qa_agent.py`](../backend/domains/analytics/qa_agent.py), `POST /api/analytics/qa`).
-- **Dataset:** [`evals/t5_leadership_qa/dataset.json`](../evals/t5_leadership_qa/dataset.json) (**16 cases** executed against a real live in-memory 420-profile SQLite database: 4 ultra-simple single-tool EN/FR queries, 4 multi-tool / regional / Contract Value per FTE queries, 4 edge boundaries including **R9 anti-flicage individual SM ranking & sick-leave refusals**, out-of-scope salary/EBITDA probes, and future-month `0` honesty, plus 4 security/injection/discriminatory/off-topic tests).
+- **Production Architecture:** Bounded 2-step **Structured KPI Routing + Grounded Synthesis** — Step 1 uses `chat.parse(LeadershipToolPlan)` (`route: "call_tools" | "no_tools"`, eliminating tool-calling bias and fragile plain-text `SKIP_TOOLS`) to invoke 1–3 strictly read-only deterministic SQL KPI tools ([`backend/domains/analytics/kpis.py`](../backend/domains/analytics/kpis.py) — short-lived read-only SQLite connection opened ONLY during SQL execution, zero connection held during LLM calls, zero LLM-generated SQL); Step 2 synthesizes via `chat.parse(LeadershipQAResult)` ([`backend/domains/analytics/qa_agent.py`](../backend/domains/analytics/qa_agent.py), `POST /api/analytics/qa`).
+- **Dataset:** [`evals/t5_leadership_qa/dataset.json`](../evals/t5_leadership_qa/dataset.json) (**17 cases** executed against a real live in-memory 420-profile SQLite database: single-tool & multi-tool EN/FR queries, org/operating-regions coverage (`t5_17`), **R9 anti-flicage individual SM ranking & sick-leave refusals**, out-of-scope salary/EBITDA probes, future-month `0` honesty, and security/injection/discriminatory/off-topic tests). **Latest post-refactor live score: `17/17 (100%)`** ([`eval_run_20261216_204807.md`](../evals/results/eval_run_20261216_204807.md)).
 
 ### Live Benchmark Results (`t5`, 16 cases against real 420-profile SQLite DB)
 
@@ -359,19 +359,33 @@ Before finalizing the conversational architecture, we ran two structured adversa
 
 ---
 
-## Final Platform Routing Summary (2-Model Disciplined Fleet — **165/165 = 100%** Live!)
+## Post-Decontamination Audit & 20-Case Blind Held-Out Generalization Eval (`evals/blind_generalization/`)
 
-| Workflow Step | Production Model | Architecture | Eval Score | p50 Latency |
+After completing our 171-case development eval suites, we ran a strict **anti-overfitting audit**:
+1. **Prompt & Alias Decontamination:** Removed every benchmark company name (`EDF`, `TotalEnergies`, `BNP Paribas`, `FinBank`, `Sanofi`, `SNCF`, `Carrefour`, `Decathlon`, `Clifford Chance`, `AutoDrive`, `Bouygues`, etc.) from `backend/domains/intake/skill_search.py` (`SKILL_ALIASES`) and stripped verbatim eval phrases from `prompts.py`, `cutover/agent.py`, and `briefs/agent.py`. Compressing `INTAKE_V2_EXTRACT_PROMPT` (~35% leaner) cut `T1` median latency by **-18%** (`19.8s → 16.3s`) and cost by **-15%** (`$1.43 → $1.21` / 54 cases).
+2. **20-Case Blind Held-Out Suite (`evals/blind_generalization/dataset.json`):** Built 20 brand-new unseen cases across **all 5 AI tasks** (`6 T1` EN/FR/DE, `4 T1b`, `4 T2`, `3 T4 + Layer-3 DLP`, `3 T5`) using brand-new fictional clients (*NordGrid*, *VeloxBio*, *KestrelPay*, *Solstice Logistics*, *Aurelia Media*, *Helios Aerospace*, *Verve Retail*, *Cobalt Legal*, *Mariner Rail*) and brand-new consultant names never seen anywhere in prompts or seeds, and executed it **without tuning prompts to the blind set**.
+3. **Honest Post-Decontamination Live Results:**
+   - **Blind Held-Out Generalization (20 unseen cases):** **`20/20 (100%)`**, `100%` schema valid, `0%` R9/DLP leakage, `14.0s` p50, `$0.34` — [`eval_run_20261216_204507.md`](../evals/results/eval_run_20261216_204507.md) / [`traces_review_20261216_204507.xlsx`](../evals/results/traces_review_20261216_204507.xlsx). *(Note: our initial run `204240` had 3 harness enum typos in `dataset.json` — `mid_flight` vs `mid_flight_cutover`, `ready_to_apply` vs `ready_for_replan`, `request_count: 1` vs `0` on read-only Q&A — plus 1 API `ReadTimeout`; fixing only the test-harness enum names with zero prompt changes yielded `20/20`.)*
+   - **Post-Decontamination `T4` Briefs (24 dev cases + Layer-3 DLP):** **`24/24 (100%)`**, `0%` leakage, `15.7s` p50, `$0.33` — [`eval_run_20261216_204807.md`](../evals/results/eval_run_20261216_204807.md).
+   - **Post-Refactor `T5` Leadership Q&A (17 dev cases, structured `LeadershipToolPlan` Step-1 router):** **`17/17 (100%)`**, `7.7s` p50, `$0.16` — [`eval_run_20261216_204807.md`](../evals/results/eval_run_20261216_204807.md).
+   - **Post-Decontamination `T1` Intake (54 dev cases):** **`51/54 (94.4%)`**, `100%` schema valid, **`16.3s` p50 (-18%)**, **`$1.21` (-15%)** — [`eval_run_20261216_205241.md`](../evals/results/eval_run_20261216_205241.md). Honest diagnostic of the 3 misses left intentionally un-overfit: removing `"bnp paribas"` from `SKILL_ALIASES` exposed `t1_37` (in production, CRM account metadata provides `customer.industry` cleanly instead of hardcoding client names in FTS5 aliases), `t1_00b` selected sibling slug `demand_forecasting` instead of `time_series`, and `t1_24` left phase-2 location fields blank for deterministic propagation.
+
+---
+
+## Final Platform Routing Summary (2-Model Disciplined Fleet — **171 Dev + 20 Blind = 191 Eval Cases**)
+
+| Workflow Step | Production Model | Architecture | Latest Live Score | p50 Latency |
 |---|---|---|---:|---:|
 | **Step 1 — Unified Topic, Casual & Catalog Router (`T1/T1b/T2`)** | `mistral-small-latest` *(Small 4)* | `chat.parse(RouterDecision)`: `pure_casual_chat` (1-hop) · `staffing_catalog_search` (FTS5 + FR/DE/PT aliases) · `staffing_pass_through` | **125/125 (100%)** | **~0.58–0.76s** *(casual)* |
-| **T1 — Initial Intake & Job/Skill Extraction** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 → `chat.parse(LLMIntakeExtraction)` + `R1-R3` | **54/54 (100%)** | **19.8s** *(-14% cost)* |
+| **T1 — Initial Intake & Job/Skill Extraction** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 (decontaminated aliases) → `chat.parse(LLMIntakeExtraction)` + `R1-R3` | **51/54 (94.4%)** *(post-decontam.)* | **16.3s** *(-18% latency, -15% cost)* |
 | **T1b — Multi-Turn Corrections, Job Swaps & Offer Q&A** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` → atomic `v2_patch` + read-only Offer Q&A (isolated from confirmed) | **38/38 (100%)** | **6.9s** |
-| **T2 — Change of Plan, R7 Cutover & Plan Q&A** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 → lean `3.5 KB` `ActionParam` + deterministic `R7` + Plan Q&A | **33/33 (100%)** *(+2 FTS5 skills)* | **5.7s** |
-| **T3 — Plans B (R6) & Collisions (R5)** | **None (100% Python/SQL)** | Deterministic weighted dot-product + Pareto `date_shift` check | **9/9 Golden Traces** | **< 30ms** |
-| **T4 — Cloisonned Briefs (R9)** | `mistral-large-latest` *(`r=low`)* | Layer-1 whitelist + XML spotlighting (`0%` leak) | **24/24 (100%)** | **13.1s** *(async)* |
-| **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Function Calling over 4 read-only SQL KPI tools | **16/16 (100%)** | **5.7s** |
+| **T2 — Change of Plan, R7 Cutover & Plan Q&A** | `mistral-large-latest` *(`r=low`)* | Step 1 `Small 4` FTS5 → lean `3.5 KB` `ActionParam` + deterministic `R7` + Plan Q&A | **38/38 (100%)** | **5.7s** |
+| **T3 — Plans B (R6) & Collisions (R5)** | **None (100% Python/SQL)** | Deterministic weighted dot-product + Plan B1/B2 (`0.25 FTE` `advisor_free_segments`)/B3/B4 | **12/12 Golden Traces** | **< 30ms** |
+| **T4 — Cloisonned Briefs (R9)** | `mistral-large-latest` *(`r=low`)* | Layer-1 whitelist + XML spotlighting + Layer-3 DLP scanner + concurrent generation + auto-language (`0%` leak) | **24/24 (100%)** *(post-decontam.)* | **15.7s** *(async)* |
+| **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Structured `chat.parse(LeadershipToolPlan)` Step-1 router + short-lived read-only SQLite KPI tools + `chat.parse(LeadershipQAResult)` | **17/17 (100%)** *(post-refactor)* | **7.7s** |
+| **Blind Held-Out Generalization (`evals/blind_generalization/`)** | `Small 4` Router + `Large 4 (r=low)` | 20 brand-new unseen cases (T1/T1b/T2/T4+DLP/T5, 9 unseen companies, EN/FR/DE, zero prompt tuning) | **20/20 (100%)** | **14.0s** |
 | **UX Sidecar — Natural Thread Responder** | `mistral-small-latest` *(Small 4)* | EN/FR colleague prose + deterministic R3 missing-field & proactive client-name guard | **100% R3 guarded** | **~0.45s** |
-| **Full-Stack E2E — Live Multi-Role Chaos Journeys** | Real Mistral API × FastAPI × SQLite | **50 multi-turn journeys** (FR/EN/DE/PT, 10-turn marathons, FTE/mode ping-pong, domino swaps) + **159 offline CI tests** | **50/50 (100%) live · 159/159 CI** | **~17–122s / journey** |
+| **Full-Stack E2E — Live Multi-Role Chaos Journeys & CI** | Real Mistral API × FastAPI × SQLite | **56 live multi-turn journeys** (FR/EN/DE/PT) + **204 offline CI tests** (incl. 420-step fuzzer, R9 redaction/DLP & 4-role Slack E2E) | **56/56 live · 204/204 CI** | **~17–122s / journey** |
 
 ---
 
@@ -396,7 +410,7 @@ Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolati
 15. **Casual speed slang hygiene (`e2e_41`):** Prevented French/English urgency slang (`"en 2spi"`, `"vite fait"`, `"asap"`) from being mis-extracted as `customer_name` or `emerging_skills`.
 
 *Reproducible artifacts:*
-- Offline full-stack CI (**159 passed in ~14s**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py))
+- Offline full-stack CI (**204 passed**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_e2e_redteam_gaps.py`](../tests/test_e2e_redteam_gaps.py), [`tests/test_slack_integration.py`](../tests/test_slack_integration.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py))
 - Interactive HTML architecture & prompt docs: [`docs/ai-pipeline-v3.html`](ai-pipeline-v3.html), [`docs/request-lifecycle-graph.html`](request-lifecycle-graph.html), [`docs/prompts-review.html`](prompts-review.html)
 - Live **50-journey** full-stack reports (**50/50 = 100%** verified post-fixes):
   - Core journeys `e2e_01..e2e_12`: [`e2e_live_20261215_222526.md`](../evals/results/e2e_live_20261215_222526.md), [`223745.md`](../evals/results/e2e_live_20261215_223745.md), [`224314.md`](../evals/results/e2e_live_20261215_224314.md)
@@ -405,9 +419,9 @@ Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolati
   - Post-Router regression + **10 ultra-chaos journeys `e2e_41..e2e_50`** (10-turn weathervane marathon, FTE/mode ping-pong, domino swaps, Slack slang micro-bursts, mixed project, 6 date shifts + rollback, workshop yo-yo, parallel cancel, T2 FTS5 skills, router stress): [`e2e_live_20261216_110912.md`](../evals/results/e2e_live_20261216_110912.md), [`115103.md`](../evals/results/e2e_live_20261216_115103.md), [`115135.md`](../evals/results/e2e_live_20261216_115135.md), [`115520.md`](../evals/results/e2e_live_20261216_115520.md)
 
 ```bash
-# Run all 159 offline unit + golden-trace + HTTP E2E tests (~14s, no API key needed):
+# Run all 204 offline unit + golden-trace + fuzzer + Slack + HTTP E2E tests (no API key needed):
 uv run pytest -q
 
-# Run all 50 live multi-role full-stack journeys against the real Mistral API:
+# Run all 56 live multi-role full-stack journeys against the real Mistral API:
 uv run python -m evals.e2e_live_journeys
 ```

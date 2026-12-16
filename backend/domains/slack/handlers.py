@@ -111,8 +111,7 @@ def _run_leadership_qa_to_slack(
         posted = transport.post_message(channel=channel_id, thread_ts=thread_ts, text=msg)
         return {"route": "leadership_qa_error", "error": str(exc), "slack_message": posted}
 
-    with db_session() as conn:
-        trace = agent.run(question, conn=conn)
+    trace = agent.run(question, conn=None)
 
     if not trace.schema_valid or trace.result is None:
         msg = f"⚠️ Impossible de répondre à la question KPI : {trace.error or 'erreur LLM'}."
@@ -282,9 +281,6 @@ def _apply_staff_checkin_and_update_card(
         person_name = str(meta["full_name"]) if meta else "Spécialiste"
         customer_name = str(meta["customer_name"]) if meta else "Projet"
 
-    if res.get("auto_confirmed") and res.get("confirmation"):
-        _maybe_generate_briefs_bg(str(res["confirmation"]["project_id"]))
-
     blocks = build_staff_checkin_resolved_blocks(
         allocation_id=allocation_id,
         person_name=person_name,
@@ -303,6 +299,19 @@ def _apply_staff_checkin_and_update_card(
             blocks=blocks,
             metadata={"kind": "staff_checkin_resolved", "allocation_id": allocation_id, "decision": decision},
         )
+
+    if res.get("auto_confirmed") and res.get("confirmation"):
+        pid = str(res["confirmation"]["project_id"])
+        if transport.mode == "live_socket_mode":
+            threading.Thread(
+                target=_maybe_generate_briefs_bg,
+                args=(pid,),
+                daemon=True,
+                name=f"t4-briefs-{pid[:8]}",
+            ).start()
+        else:
+            _maybe_generate_briefs_bg(pid)
+
     return {"action": f"staff_{decision}", "result": res, "slack_update": slack_res}
 
 
@@ -335,9 +344,6 @@ def _apply_al_decision_and_update_card(
             reason=reason,
         )
 
-    if res.get("auto_confirmed") and res.get("confirmation"):
-        _maybe_generate_briefs_bg(str(res["confirmation"]["project_id"]))
-
     blocks = build_al_approval_resolved_blocks(
         plan_id=plan_id,
         plan_title=plan_title,
@@ -356,6 +362,19 @@ def _apply_al_decision_and_update_card(
             blocks=blocks,
             metadata={"kind": "al_decision_resolved", "plan_id": plan_id, "decision": decision},
         )
+
+    if res.get("auto_confirmed") and res.get("confirmation"):
+        pid = str(res["confirmation"]["project_id"])
+        if transport.mode == "live_socket_mode":
+            threading.Thread(
+                target=_maybe_generate_briefs_bg,
+                args=(pid,),
+                daemon=True,
+                name=f"t4-briefs-{pid[:8]}",
+            ).start()
+        else:
+            _maybe_generate_briefs_bg(pid)
+
     return {"action": f"al_{decision}", "result": res, "slack_update": slack_res}
 
 

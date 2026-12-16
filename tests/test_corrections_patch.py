@@ -485,7 +485,7 @@ def test_job_bundle_weighted_skill_expansion_and_clean_turn2_job_swap() -> None:
     jobs_res = execute_search_jobs(["Forward Deployed Engineer FDE", "SA", "MLOps Engineer"])
     job_slugs = {j["slug"] for j in jobs_res["unique_job_profiles"]}
     assert {"fde", "solutions_architect", "mlops_engineer"} <= job_slugs
-    skills_res = execute_search_skills(["data analytics", "SNCF"])
+    skills_res = execute_search_skills(["data analytics", "railway public transport"])
     skill_slugs = {s["slug"] for s in skills_res["unique_canonical_candidates"]}
     assert "sql_analytics" in skill_slugs and "public_sector_defense" in skill_slugs
 
