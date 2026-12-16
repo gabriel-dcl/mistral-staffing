@@ -1,122 +1,42 @@
-"""Talent Domain Router — 420+ Talent Pool Search, Specialist Inbox, and Unavailability Trigger."""
+"""Talent & Taxonomy Domain Router — 420+ Talent Pool Search, Specialist Inbox, Unavailability & Skill/Job Catalog."""
 
 from __future__ import annotations
 
 import calendar
 import datetime as dt
 import sqlite3
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.db import db_session
+from backend.core.exceptions import DomainError, raise_http_for_domain_error
+from backend.core.taxonomy import CANONICAL_JOBS, CANONICAL_LANGUAGES
 from backend.domains.briefs.ics import build_google_calendar_url
 from backend.domains.staffing.cutover import evaluate_change_of_plan
+from backend.domains.staffing.cutover_service import apply_cutover_change
+from backend.domains.staffing.read_models import build_active_plan_dict
 from backend.domains.staffing.schemas import ActionParam, LLMChangeAction, LLMChangeOfPlanExtraction
-from backend.domains.staffing.service import apply_cutover_change
 from backend.domains.talent.capacity import compute_person_window_availability
 
 router = APIRouter(prefix="/api/talent", tags=["talent"])
+taxonomy_router = APIRouter(prefix="/api/taxonomy", tags=["taxonomy"])
 
 
 class ReportUnavailabilityRequest(BaseModel):
     project_id: str
     effective_date: str = Field(description="YYYY-MM-DD first day unavailable")
-    reason: str = Field(default="unavailable", max_length=200)
+    reason: Literal["pto", "sick", "training", "unavailable"] = "unavailable"
     reference_date: dt.date | None = None
 
 
 def _build_active_plan_dict(conn: sqlite3.Connection, project_id: str) -> dict[str, Any]:
-    proj = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
-    if proj is None:
-        raise HTTPException(status_code=404, detail=f"Project not found: {project_id}")
-    reqs = conn.execute("SELECT * FROM staffing_requests WHERE project_id = ?", (project_id,)).fetchall()
-    allocs = conn.execute(
-        """
-        SELECT a.*, p.full_name AS person_name
-        FROM allocations a
-        JOIN people p ON p.id = a.person_id
-        JOIN staffing_requests sr ON sr.id = a.request_id
-        WHERE sr.project_id = ? AND a.status IN ('confirmed', 'proposed')
-        """,
-        (project_id,),
-    ).fetchall()
-    is_plan_b = any(
-        str(r["role_in_slot"]) in ("relay_outgoing", "relay_incoming", "senior_advisor") for r in allocs
-    ) or bool(
-        conn.execute(
-            """
-            SELECT 1 FROM staffing_plans sp
-            JOIN staffing_requests sr ON sr.id = sp.request_id
-            WHERE sr.project_id = ?
-              AND sp.al_approval_status IN ('approved', 'sent_to_al')
-              AND sp.strategy IN ('relay', 'senior_advisor', 'complementary_pair', 'date_shift', 'cross_region')
-            LIMIT 1
-            """,
-            (project_id,),
-        ).fetchone()
-    )
-    req_dicts: list[dict[str, Any]] = []
-    for r in reqs:
-        if str(r["status"]) == "cancelled":
-            continue
-        sk_rows = conn.execute(
-            """
-            SELECT s.slug FROM request_skills rs
-            JOIN skills s ON s.id = rs.skill_id
-            WHERE rs.request_id = ? AND rs.requirement_type = 'must_have'
-            """,
-            (r["id"],),
-        ).fetchall()
-        lg_rows = conn.execute(
-            "SELECT language_code, min_level FROM request_languages WHERE request_id = ?",
-            (r["id"],),
-        ).fetchall()
-        req_dicts.append(
-            {
-                "req_id": str(r["id"]),
-                "kind": str(r["kind"]),
-                "commercial_scope": str(r["commercial_scope"]),
-                "status": str(r["status"]),
-                "start_date": r["start_date"],
-                "end_date": r["end_date"],
-                "workshop_datetime_iso": r["workshop_datetime_utc"],
-                "headcount_needed": int(r["headcount_needed"]),
-                "fte_per_slot": float(r["fte_per_slot"]),
-                "adhoc_hours": float(r["adhoc_hours"] or 0.0),
-                "region": r["region"],
-                "work_mode": r["work_mode"],
-                "city": r["city"],
-                "primary_skill_slugs": [str(s["slug"]) for s in sk_rows],
-                "required_languages": [
-                    {"language_code": str(lg["language_code"]), "min_level": str(lg["min_level"])}
-                    for lg in lg_rows
-                ],
-            }
-        )
-    return {
-        "project_id": str(proj["id"]),
-        "customer_name": str(proj["customer_name"]),
-        "contract_value_usd": proj["contract_value_usd"],
-        "exclusive_focus": bool(proj["exclusive_focus"]),
-        "is_plan_b": is_plan_b,
-        "requests": req_dicts,
-        "allocations": [
-            {
-                "alloc_id": str(a["id"]),
-                "req_id": str(a["request_id"]),
-                "slot_index": int(a["slot_index"]),
-                "person_name": str(a["person_name"]),
-                "start_date": str(a["start_date"]),
-                "end_date": str(a["end_date"]),
-                "allocated_fte": float(a["allocated_fte"]),
-                "status": str(a["status"]).upper(),
-                "is_handover": bool(a["is_handover_overlap"]),
-            }
-            for a in allocs
-        ],
-    }
+    """Backwards-compatible wrapper over `backend.domains.staffing.read_models.build_active_plan_dict`."""
+    try:
+        return build_active_plan_dict(conn, project_id)
+    except DomainError as exc:
+        raise_http_for_domain_error(exc)
 
 
 @router.get("/people")
@@ -136,7 +56,9 @@ def list_people(
             like = f"%{search.lower()}%"
             params.extend([like, like, like])
         where_sql = " AND ".join(clauses)
-        # Pin anyone with pending PROPOSED options FIRST, then the 5 Golden Personas!
+        total_matching = int(
+            conn.execute(f"SELECT COUNT(*) FROM people p WHERE {where_sql}", params).fetchone()[0]
+        )
         rows = conn.execute(
             f"""
             SELECT p.id, p.full_name, p.email, p.role_title, p.seniority, p.region, p.city,
@@ -156,8 +78,17 @@ def list_people(
             """,
             [*params, limit],
         ).fetchall()
-        total = int(conn.execute("SELECT COUNT(*) FROM people WHERE is_active = 1").fetchone()[0])
-        return {"total_active": total, "people": [dict(r) for r in rows]}
+        total_active = int(conn.execute("SELECT COUNT(*) FROM people WHERE is_active = 1").fetchone()[0])
+        people_out = []
+        for r in rows:
+            pd = dict(r)
+            pd["open_to_adhoc"] = bool(pd.get("open_to_adhoc"))
+            people_out.append(pd)
+        return {
+            "total_active": total_active,
+            "total_matching": total_matching,
+            "people": people_out,
+        }
 
 
 @router.get("/people/{person_id}/inbox")
@@ -197,6 +128,9 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
         items: list[dict[str, Any]] = []
         for a in allocs:
             d = dict(a)
+            d["is_handover_overlap"] = bool(d.get("is_handover_overlap"))
+            d["project_exclusive"] = bool(d.get("project_exclusive"))
+            d["workshop_datetime_iso"] = d.get("workshop_datetime_utc")
             start_iso = d["workshop_datetime_utc"] or d["start_date"]
             end_iso = None if d["workshop_datetime_utc"] else d["end_date"]
             loc = d["city"] or ("Remote" if d["work_mode"] == "remote_ok" else d["region"] or "Remote")
@@ -247,15 +181,21 @@ def get_specialist_inbox(person_id: str) -> dict[str, Any]:
         m_start = dt.date(today.year, today.month, 1).isoformat()
         m_end = dt.date(today.year, today.month, calendar.monthrange(today.year, today.month)[1]).isoformat()
         av_cur = compute_person_window_availability(conn, person_id, m_start, m_end)
+        availability_summary = {
+            "min_free_fte": av_cur.min_free_fte,
+            "avg_free_fte": av_cur.avg_free_fte,
+            "max_booked_fte": av_cur.max_booked_fte,
+            "has_exclusive_focus": av_cur.has_exclusive_focus_conflict,
+        }
+        person_dict = dict(person)
+        person_dict["open_to_adhoc"] = bool(person_dict.get("open_to_adhoc"))
+        person_dict["is_active"] = bool(person_dict.get("is_active"))
         return {
-            "person": dict(person),
+            "person": person_dict,
             "skills": skills,
-            "march_availability": {
-                "min_free_fte": av_cur.min_free_fte,
-                "avg_free_fte": av_cur.avg_free_fte,
-                "max_booked_fte": av_cur.max_booked_fte,
-                "has_exclusive_focus": av_cur.has_exclusive_focus_conflict,
-            },
+            "availability_month": today.strftime("%Y-%m"),
+            "current_month_availability": availability_summary,
+            "march_availability": availability_summary,  # Deprecated alias kept for legacy UI compatibility
             "allocations": items,
             "recent_declines": recent_declines,
             "briefs": briefs,
@@ -271,7 +211,11 @@ def report_specialist_unavailability(person_id: str, payload: ReportUnavailabili
             raise HTTPException(status_code=404, detail=f"Person not found: {person_id}")
 
         ref = payload.reference_date or dt.date.today()
-        active_plan = _build_active_plan_dict(conn, payload.project_id)
+        try:
+            active_plan = build_active_plan_dict(conn, payload.project_id)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
+
         raw = LLMChangeOfPlanExtraction(
             intent="change_of_plan",
             actions=[
@@ -281,10 +225,64 @@ def report_specialist_unavailability(person_id: str, payload: ReportUnavailabili
                         ActionParam(key="target_person_name", value=str(person["full_name"])),
                         ActionParam(key="effective_date", value=payload.effective_date),
                     ],
-                    reason_summary="Specialist reported unavailability",
+                    reason_summary=payload.reason,
                 )
             ],
         )
         evaluated = evaluate_change_of_plan(raw, active_plan=active_plan, reference_date=ref)
         applied = apply_cutover_change(conn, project_id=payload.project_id, evaluated=evaluated, reference_date=ref)
         return {"evaluated": evaluated.model_dump(), "applied": applied}
+
+
+@taxonomy_router.get("/skills")
+def list_taxonomy_skills(
+    category: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    include_emerging: bool = Query(default=False),
+) -> dict[str, Any]:
+    """Return canonical (and optionally emerging) skills catalog for UI selectors & filters."""
+    with db_session() as conn:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if not include_emerging:
+            clauses.append("is_canonical = 1")
+        if category:
+            clauses.append("LOWER(category) = LOWER(?)")
+            params.append(category.strip())
+        if search:
+            clauses.append("(LOWER(slug) LIKE ? OR LOWER(display_name) LIKE ? OR LOWER(category) LIKE ?)")
+            like = f"%{search.strip().lower()}%"
+            params.extend([like, like, like])
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = conn.execute(
+            f"SELECT id, slug, display_name, category, is_canonical FROM skills {where_sql} ORDER BY category ASC, display_name ASC",
+            params,
+        ).fetchall()
+        skills = [
+            {
+                "id": str(r["id"]),
+                "slug": str(r["slug"]),
+                "display_name": str(r["display_name"]),
+                "category": str(r["category"]),
+                "is_canonical": bool(r["is_canonical"]),
+            }
+            for r in rows
+        ]
+        categories = sorted({s["category"] for s in skills})
+        return {"count": len(skills), "categories": categories, "skills": skills}
+
+
+@taxonomy_router.get("/jobs")
+def list_taxonomy_jobs() -> dict[str, Any]:
+    """Return canonical job profiles and their weighted skill bundles (plus supported ISO languages)."""
+    jobs = [
+        {
+            "slug": j.slug,
+            "display_name": j.display_name,
+            "aliases": j.aliases,
+            "skills": [{"slug": sk, "weight": w} for sk, w in j.skills],
+        }
+        for j in CANONICAL_JOBS
+    ]
+    languages = [{"code": code, "display_name": name} for code, name in CANONICAL_LANGUAGES.items()]
+    return {"count": len(jobs), "jobs": jobs, "languages": languages}

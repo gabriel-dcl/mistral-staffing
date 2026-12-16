@@ -532,7 +532,7 @@ def test_state_machine_fuzzer_global_invariants(
                     ap = next((pl for pl in r["plans"] if pl["al_approval_status"] == "approved"), None)
                     if ap:
                         bad = client.post(f"/api/staffing/plans/{ap['id']}/al-decision", json={"decision": "rejected", "reason": "Too late"})
-                        assert bad.status_code == 400
+                        assert bad.status_code == 409
 
                 elif op == "t2_shorten_dates":
                     p, r = rng.choice(conf_reqs)

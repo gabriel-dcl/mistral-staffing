@@ -16,16 +16,20 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from mistralai.client import Mistral
 from pydantic import BaseModel, Field, ValidationError
 
-from backend.core.config import get_settings
+from backend.core.llm import (
+    call_with_retry,
+    create_mistral_client,
+    estimate_cost_usd,
+    extract_parsed_structured,
+    verify_mistral_connection,
+)
 from backend.domains.analytics.kpis import (
     get_contract_staffing_kpis,
     get_systemic_latency_and_closing_stats,
     get_unfilled_demand,
 )
-from backend.domains.intake.agent import _TRANSIENT_MARKERS, estimate_cost_usd
 
 QAIntentType = Literal[
     "kpi_answer",
@@ -194,31 +198,17 @@ class LeadershipQAAgent:
         default_reasoning_effort: str | None = "low",
         max_transient_retries: int = 3,
     ) -> None:
-        settings = get_settings()
-        resolved_key = (api_key or settings.mistral_api_key or "").strip()
-        if not resolved_key or resolved_key == "your_mistral_api_key_here":
-            raise RuntimeError("MISTRAL_API_KEY is not configured.")
-        self._client = Mistral(api_key=resolved_key, timeout_ms=90_000)
+        self._client = create_mistral_client(api_key, timeout_ms=90_000)
         self.default_model = default_model
         self.default_prompt_version = default_prompt_version
         self.default_reasoning_effort = default_reasoning_effort
         self.max_transient_retries = max_transient_retries
 
     def verify_connection(self) -> list[str]:
-        return [m.id for m in self._client.models.list().data]
+        return verify_mistral_connection(self._client)
 
     def _call_with_retry(self, fn: Any, **kwargs: Any) -> Any:
-        last_exc: Exception | None = None
-        for attempt in range(self.max_transient_retries + 1):
-            try:
-                return fn(**kwargs)
-            except Exception as exc:
-                last_exc = exc
-                if attempt < self.max_transient_retries and any(m in str(exc) for m in _TRANSIENT_MARKERS):
-                    time.sleep(1.5 * (2**attempt))
-                    continue
-                raise
-        raise last_exc  # type: ignore[misc]
+        return call_with_retry(fn, max_retries=self.max_transient_retries, **kwargs)
 
     def run(
         self,
@@ -304,13 +294,9 @@ class LeadershipQAAgent:
                 synth_kwargs["reasoning_effort"] = active_reasoning
 
             s_resp = self._call_with_retry(self._client.chat.parse, **synth_kwargs)
-            prompt_tokens += s_resp.usage.prompt_tokens or 0 if s_resp.usage else 0
-            completion_tokens += s_resp.usage.completion_tokens or 0 if s_resp.usage else 0
-            msg = s_resp.choices[0].message
-            raw_content = msg.content if isinstance(msg.content, str) else str(msg.content or "")
-            parsed = getattr(msg, "parsed", None)
-            if parsed is None and raw_content:
-                parsed = LeadershipQAResult.model_validate_json(raw_content)
+            parsed, raw_content, p2, c2 = extract_parsed_structured(s_resp, LeadershipQAResult)
+            prompt_tokens += p2
+            completion_tokens += c2
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
             if not isinstance(parsed, LeadershipQAResult):

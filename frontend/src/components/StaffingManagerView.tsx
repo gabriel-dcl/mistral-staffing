@@ -214,8 +214,9 @@ export default function StaffingManagerView({ projects, onRefresh, resetCounter 
     setError(null);
     setStatusBanner(null);
     try {
-      await apiJson(`/api/staffing/requests/${reqId}/escalate-unfilled?reason=${encodeURIComponent(reason)}`, {
+      await apiJson(`/api/staffing/requests/${reqId}/escalate-unfilled`, {
         method: "POST",
+        body: JSON.stringify({ reason }),
       });
       setStatusBanner("Escalated to Leadership Alert (R9).");
       onRefresh();

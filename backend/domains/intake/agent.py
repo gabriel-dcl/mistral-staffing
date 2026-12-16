@@ -1,10 +1,11 @@
-"""Production Hybrid Intake Agent — Mistral SDK v3 (`chat.complete` Tool Calling + `chat.parse`).
+"""Production Hybrid Intake Agent — Mistral SDK v3 (Unified Step 1 Router + `chat.parse`).
 
 Supports head-to-head benchmarking of:
 - `v1`: Single-shot `chat.parse()` with static taxonomy in prompt (baseline).
-- `v2` (default production): Scalable 2-step Agentic Tool Calling (`search_skills` over SQLite FTS5,
-  zero skill list in prompt -> scales to 5,000+ skills) + strict Pydantic `chat.parse()` +
-  transient 503/429 retry + empty-requests safety guard + deterministic `completeness.py` (R1-R3).
+- `v2` / `v2_patch` (default production): Unified Step 1 Topic, Casual-Chat & Catalog Router
+  (`mistral-small-latest` + SQLite FTS5 `search_skills` / `search_jobs`) + strict Pydantic
+  `chat.parse()` + transient 503/429 retry + empty-requests safety guard + deterministic
+  `rules.py` (R1-R3).
 """
 
 from __future__ import annotations
@@ -15,10 +16,19 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from mistralai.client import Mistral
 from pydantic import ValidationError
 
-from backend.core.config import get_settings
+from backend.core.llm import (
+    APPROX_PRICING_PER_1M,
+    call_with_retry,
+    create_mistral_client,
+    estimate_cost_usd,
+    extract_parsed_structured,
+    verify_mistral_connection,
+)
+from backend.core.llm import (
+    TRANSIENT_MARKERS as _TRANSIENT_MARKERS,
+)
 from backend.domains.intake.prompts import (
     INTAKE_PROMPT_V1,
     INTAKE_V2_EXTRACT_PROMPT,
@@ -36,22 +46,14 @@ from backend.domains.intake.schemas import (
 )
 from backend.domains.intake.thread_router import run_step1_thread_router
 
-# Approximate USD per 1M tokens (input, output) for cost observability in evals & logs.
-APPROX_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "ministral-3b-latest": (0.04, 0.04),
-    "ministral-8b-latest": (0.10, 0.10),
-    "ministral-14b-latest": (0.20, 0.20),
-    "mistral-small-latest": (0.15, 0.45),
-    "mistral-medium-latest": (0.40, 2.00),
-    "mistral-large-latest": (2.00, 6.00),
-}
-
-_TRANSIENT_MARKERS = ("Status 429", "Status 503", "Status 502", "Status 504", "high load")
-
-
-def estimate_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-    in_price, out_price = APPROX_PRICING_PER_1M.get(model, (0.50, 1.50))
-    return (prompt_tokens * in_price + completion_tokens * out_price) / 1_000_000.0
+__all__ = [
+    "APPROX_PRICING_PER_1M",
+    "_TRANSIENT_MARKERS",
+    "IntakeAgent",
+    "IntakeRunTrace",
+    "build_intake_user_prompt",
+    "estimate_cost_usd",
+]
 
 
 @dataclass
@@ -134,15 +136,11 @@ def build_intake_user_prompt(
 class IntakeAgent:
     """Production Intake Agent using Mistral SDK v3 (`from mistralai.client import Mistral`).
 
-    Empirically routed defaults (see `docs/eval-decisions.md`):
-    - Initial turn (`prior_state is None`): `mistral-small-latest` + `v2` (`search_skills` FTS5)
-      -> 97% (32/33), 2.3s p50, $0.0007/req.
-    Production default routing (Empirically locked via T1 39-case dogfooding flywheel + T1b 32-case evals):
-    - Initial turn (`prior_state is None`): `mistral-large-latest` (`reasoning_effort="low"`) + `v2` (`search_skills` FTS5)
-      -> 95% (37/39, 0 hallucinated slugs; 5/6 = 83% on real FR shorthand/acronym dogfooding vs Small 4 2/6 = 33%).
+    Production default routing (empirically locked via T1 + T1b evals):
+    - Step 1 Router: `mistral-small-latest` (1-hop dynamic casual reply + FTS5 catalog search).
+    - Initial turn (`prior_state is None`): `mistral-large-latest` (`reasoning_effort="low"`) + `v2_patch`.
     - Follow-up / correction turn (`prior_state` present): `mistral-large-latest` (`reasoning_effort="low"`)
-      + `v2_patch` (order-independent atomic `PatchOperation` list + Small 4 fast `SKIP_TOOLS` gate)
-      -> 100% (32/32), 6.7s p50, $0.019/req.
+      + `v2_patch` (order-independent atomic `PatchOperation` list).
     Explicit `model`, `prompt_version`, or `reasoning_effort` arguments always override the defaults (e.g. in evals).
     """
 
@@ -158,13 +156,7 @@ class IntakeAgent:
         default_prompt_version: str = "v2_patch",
         max_transient_retries: int = 3,
     ) -> None:
-        settings = get_settings()
-        resolved_key = (api_key or settings.mistral_api_key or "").strip()
-        if not resolved_key or resolved_key == "your_mistral_api_key_here":
-            raise RuntimeError(
-                "MISTRAL_API_KEY is not configured. Copy .env.example to .env and set your Mistral API key."
-            )
-        self._client = Mistral(api_key=resolved_key, timeout_ms=90_000)
+        self._client = create_mistral_client(api_key, timeout_ms=90_000)
         self.default_model = default_model
         self.default_reasoning_effort = default_reasoning_effort
         self.default_followup_model = default_followup_model
@@ -205,21 +197,10 @@ class IntakeAgent:
 
     def verify_connection(self) -> list[str]:
         """Fail-fast connectivity & auth check before batch eval runs."""
-        return [m.id for m in self._client.models.list().data]
+        return verify_mistral_connection(self._client)
 
     def _call_with_retry(self, fn: Any, **kwargs: Any) -> Any:
-        last_exc: Exception | None = None
-        for attempt in range(self.max_transient_retries + 1):
-            try:
-                return fn(**kwargs)
-            except Exception as exc:
-                last_exc = exc
-                msg = str(exc)
-                if attempt < self.max_transient_retries and any(m in msg for m in _TRANSIENT_MARKERS):
-                    time.sleep(1.5 * (2**attempt))
-                    continue
-                raise
-        raise last_exc  # type: ignore[misc]
+        return call_with_retry(fn, max_retries=self.max_transient_retries, **kwargs)
 
     def _parse_structured(
         self,
@@ -254,14 +235,7 @@ class IntakeAgent:
             kwargs["reasoning_effort"] = reasoning_effort
 
         response = self._call_with_retry(self._client.chat.parse, **kwargs)
-        p_tok = response.usage.prompt_tokens or 0 if response.usage else 0
-        c_tok = response.usage.completion_tokens or 0 if response.usage else 0
-        msg = response.choices[0].message
-        raw_content = msg.content if isinstance(msg.content, str) else str(msg.content or "")
-        parsed = getattr(msg, "parsed", None)
-        if parsed is None and raw_content:
-            parsed = response_schema.model_validate_json(raw_content)
-        return parsed if isinstance(parsed, response_schema) else None, raw_content, p_tok, c_tok
+        return extract_parsed_structured(response, response_schema)
 
     def run(
         self,

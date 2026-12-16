@@ -12,12 +12,15 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.adapters.channel import channel_status
 from backend.core.config import get_settings
-from backend.core.seed import ensure_db_seeded
+from backend.core.db import connect
+from backend.core.llm import is_mistral_configured
+from backend.core.seed import ensure_db_seeded, get_db_stats
 from backend.domains.analytics.router import router as analytics_router
 from backend.domains.briefs.router import router as briefs_router
 from backend.domains.intake.router import router as intake_router
 from backend.domains.staffing.router import router as staffing_router
 from backend.domains.talent.router import router as talent_router
+from backend.domains.talent.router import taxonomy_router
 
 settings = get_settings()
 
@@ -46,13 +49,16 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health() -> dict[str, object]:
-    stats = ensure_db_seeded()
+    """Read-only health probe (never triggers schema DDL or seeding writes)."""
+    conn = connect()
+    try:
+        stats = get_db_stats(conn)
+    finally:
+        conn.close()
     return {
         "status": "ok",
         "env": settings.app_env,
-        "mistral_configured": bool(
-            settings.mistral_api_key and settings.mistral_api_key != "your_mistral_api_key_here"
-        ),
+        "mistral_configured": is_mistral_configured(settings.mistral_api_key),
         "channel": channel_status(),
         "database": stats,
     }
@@ -62,6 +68,7 @@ def health() -> dict[str, object]:
 app.include_router(intake_router)
 app.include_router(staffing_router)
 app.include_router(talent_router)
+app.include_router(taxonomy_router)
 app.include_router(briefs_router)
 app.include_router(analytics_router)
 

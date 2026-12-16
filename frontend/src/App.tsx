@@ -64,7 +64,10 @@ export default function App() {
     setResetting(true);
     setResetError(null);
     try {
-      await apiJson(`/api/demo/reset?scenario=${scenario}`, { method: "POST" });
+      await apiJson("/api/demo/reset", {
+        method: "POST",
+        body: JSON.stringify({ scenario }),
+      });
       setResetCounter((c) => c + 1);
       refreshAll();
     } catch (e) {

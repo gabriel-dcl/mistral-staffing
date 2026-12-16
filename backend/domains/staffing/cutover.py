@@ -16,14 +16,26 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from backend.domains.intake.rules import (
-    _dedupe_preserve,
-    _infer_region_from_city,
-    _parse_bool_str,
-    _parse_float_str,
-    _parse_int_str,
-    _parse_iso_date,
+from backend.core.utils import (
+    dedupe_preserve as _dedupe_preserve,
+)
+from backend.core.utils import (
+    infer_region_from_city as _infer_region_from_city,
+)
+from backend.core.utils import (
     normalize_city_name,
+)
+from backend.core.utils import (
+    parse_bool_str as _parse_bool_str,
+)
+from backend.core.utils import (
+    parse_float_str as _parse_float_str,
+)
+from backend.core.utils import (
+    parse_int_str as _parse_int_str,
+)
+from backend.core.utils import (
+    parse_iso_date as _parse_iso_date,
 )
 from backend.domains.staffing.schemas import (
     EvaluatedChangeAction,

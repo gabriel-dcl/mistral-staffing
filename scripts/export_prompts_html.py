@@ -28,11 +28,6 @@ from backend.domains.intake.prompts import (
     INTAKE_V2_PATCH_PROMPT,
 )
 from backend.domains.intake.responder import RESPONDER_SYSTEM_PROMPT
-from backend.domains.intake.skill_search import (
-    REPLY_CASUAL_TOOL_SCHEMA,
-    SEARCH_JOBS_TOOL_SCHEMA,
-    SEARCH_SKILLS_TOOL_SCHEMA,
-)
 from backend.domains.intake.thread_router import RouterDecision
 from backend.domains.staffing.change_agent import CHANGE_OF_PLAN_PROMPT_V1
 
@@ -129,19 +124,14 @@ PROMPTS: list[dict[str, str]] = [
         "id": "tool_schemas",
         "group": "Tool Schemas (Function Calling)",
         "title": "All Production Mistral Tool & Router Schemas",
-        "const_name": "RouterDecision / SEARCH_JOBS / SEARCH_SKILLS / LEADERSHIP_TOOLS_SCHEMA",
-        "source": "backend/domains/intake/{thread_router,skill_search}.py & backend/domains/analytics/qa_agent.py",
+        "const_name": "RouterDecision / LEADERSHIP_TOOLS_SCHEMA",
+        "source": "backend/domains/intake/thread_router.py & backend/domains/analytics/qa_agent.py",
         "model": "Passed in `response_format` / `tools=[...]`",
         "mode": "Pydantic Structured Output + JSON Function Calling Definitions",
-        "eval_score": "1 router schema + 7 tool defs",
+        "eval_score": "1 router schema + 4 T5 SQL tools",
         "text": json.dumps(
             {
                 "step1_router_schema": RouterDecision.model_json_schema(),
-                "catalog_and_casual_tools": [
-                    REPLY_CASUAL_TOOL_SCHEMA,
-                    SEARCH_JOBS_TOOL_SCHEMA,
-                    SEARCH_SKILLS_TOOL_SCHEMA,
-                ],
                 "leadership_t5_tools": LEADERSHIP_TOOLS_SCHEMA,
             },
             indent=2,

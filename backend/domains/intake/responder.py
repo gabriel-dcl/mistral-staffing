@@ -14,9 +14,7 @@ import re
 import time
 from typing import Any
 
-from mistralai.client import Mistral
-
-from backend.core.config import get_settings
+from backend.core.llm import create_mistral_client, is_mistral_configured
 
 RESPONDER_SYSTEM_PROMPT = """You are a sharp, friendly Staffing Ops teammate replying inside a Slack / Web staffing thread.
 Your job is to turn the exact deterministic state in `<verified_state>` into a natural, concise reply (2-4 sentences max).
@@ -172,14 +170,12 @@ def compose_natural_thread_reply(
     fallback_text: str,
 ) -> tuple[str, float]:
     """Generate a natural EN/FR conversational reply strictly grounded on `verified_state`."""
-    settings = get_settings()
-    key = (settings.mistral_api_key or "").strip()
-    if not key or key == "your_mistral_api_key_here":
+    if not is_mistral_configured():
         return fallback_text, 0.0
 
     t0 = time.perf_counter()
     try:
-        client = Mistral(api_key=key, timeout_ms=15_000)
+        client = create_mistral_client(timeout_ms=15_000)
         parts: list[str] = []
         if recent_thread_messages:
             hist = "\n".join(

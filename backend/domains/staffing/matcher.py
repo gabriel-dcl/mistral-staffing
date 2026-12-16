@@ -13,14 +13,13 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
-from backend.domains.intake.rules import normalize_city_name
+from backend.core.utils import normalize_city_name
 from backend.domains.talent.capacity import (
     REGION_DEFAULT_TZ,
     FreeSegment,
     ProposedCollision,
     compute_person_window_availability,
     parse_date,
-    serialize_availability,
     timezone_overlap_hours,
 )
 
@@ -498,9 +497,3 @@ def match_candidates_for_request(
     status_order = {"full": 0, "adhoc_eligible": 0, "partial": 1, "unavailable": 2}
     matches.sort(key=lambda m: (status_order.get(m.availability_status, 3), -m.fit_score, m.full_name))
     return matches[:limit]
-
-
-def get_person_availability_summary(
-    conn: sqlite3.Connection, person_id: str, start_date: str, end_date: str
-) -> dict[str, Any]:
-    return serialize_availability(compute_person_window_availability(conn, person_id, start_date, end_date))

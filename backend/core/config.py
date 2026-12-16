@@ -10,8 +10,6 @@ class Settings(BaseSettings):
     eval_judge_model: str = "mistral-large-latest"
     slack_bot_token: str = ""
     slack_app_token: str = ""
-    slack_staffing_channel_id: str = ""
-    slack_leadership_channel_id: str = ""
     database_path: str = "./data/staffing.db"
     app_env: str = "development"
 

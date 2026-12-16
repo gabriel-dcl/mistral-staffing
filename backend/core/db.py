@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.core.config import get_settings
+from backend.core.events import event_bus
 
 SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
@@ -42,14 +43,18 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
 @contextmanager
 def db_session(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
     conn = connect(db_path)
+    tx_buf, tx_token = event_bus.begin_tx_buffer()
+    committed = False
     try:
         yield conn
         conn.commit()
+        committed = True
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
+        event_bus.end_tx_buffer(tx_buf, tx_token, committed=committed)
 
 
 def _migrate_staffing_requests_region_global(conn: sqlite3.Connection) -> None:
@@ -134,7 +139,3 @@ def log_activity(
         (log_id, entity_type, entity_id, event_type, actor_role, json.dumps(payload or {}, ensure_ascii=False)),
     )
     return log_id
-
-
-def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
-    return dict(row) if row is not None else None

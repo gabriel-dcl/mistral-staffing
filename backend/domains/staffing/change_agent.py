@@ -12,11 +12,15 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from mistralai.client import Mistral
 from pydantic import ValidationError
 
-from backend.core.config import get_settings
-from backend.domains.intake.agent import _TRANSIENT_MARKERS, estimate_cost_usd
+from backend.core.llm import (
+    call_with_retry,
+    create_mistral_client,
+    estimate_cost_usd,
+    extract_parsed_structured,
+    verify_mistral_connection,
+)
 from backend.domains.intake.rules import build_reference_calendar
 from backend.domains.intake.thread_router import run_step1_thread_router
 from backend.domains.staffing.cutover import evaluate_change_of_plan
@@ -145,13 +149,7 @@ class ChangeOfPlanAgent:
         default_reasoning_effort: str | None = "low",
         max_transient_retries: int = 3,
     ) -> None:
-        settings = get_settings()
-        resolved_key = (api_key or settings.mistral_api_key or "").strip()
-        if not resolved_key or resolved_key == "your_mistral_api_key_here":
-            raise RuntimeError(
-                "MISTRAL_API_KEY is not configured. Copy .env.example to .env and set your Mistral API key."
-            )
-        self._client = Mistral(api_key=resolved_key, timeout_ms=90_000)
+        self._client = create_mistral_client(api_key, timeout_ms=90_000)
         self.default_model = default_model
         self.default_router_model = default_router_model
         self.default_prompt_version = default_prompt_version
@@ -159,21 +157,10 @@ class ChangeOfPlanAgent:
         self.max_transient_retries = max_transient_retries
 
     def verify_connection(self) -> list[str]:
-        return [m.id for m in self._client.models.list().data]
+        return verify_mistral_connection(self._client)
 
     def _call_with_retry(self, fn: Any, **kwargs: Any) -> Any:
-        last_exc: Exception | None = None
-        for attempt in range(self.max_transient_retries + 1):
-            try:
-                return fn(**kwargs)
-            except Exception as exc:
-                last_exc = exc
-                msg = str(exc)
-                if attempt < self.max_transient_retries and any(m in msg for m in _TRANSIENT_MARKERS):
-                    time.sleep(1.5 * (2**attempt))
-                    continue
-                raise
-        raise last_exc  # type: ignore[misc]
+        return call_with_retry(fn, max_retries=self.max_transient_retries, **kwargs)
 
     def run(
         self,
@@ -289,16 +276,10 @@ class ChangeOfPlanAgent:
                 kwargs["reasoning_effort"] = active_reasoning
 
             response = self._call_with_retry(self._client.chat.parse, **kwargs)
-            p2 = response.usage.prompt_tokens or 0 if response.usage else 0
-            c2 = response.usage.completion_tokens or 0 if response.usage else 0
+            parsed, raw_content, p2, c2 = extract_parsed_structured(response, LLMChangeOfPlanExtraction)
             prompt_tokens += p2
             completion_tokens += c2
             cost_usd += estimate_cost_usd(active_model, p2, c2)
-            msg = response.choices[0].message
-            raw_content = msg.content if isinstance(msg.content, str) else str(msg.content or "")
-            parsed = getattr(msg, "parsed", None)
-            if parsed is None and raw_content:
-                parsed = LLMChangeOfPlanExtraction.model_validate_json(raw_content)
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
             if not isinstance(parsed, LLMChangeOfPlanExtraction):

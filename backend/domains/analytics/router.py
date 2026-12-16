@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -11,11 +11,14 @@ from pydantic import BaseModel, Field
 
 from backend.core.db import db_session, log_activity
 from backend.core.events import event_bus
+from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.core.seed import seed_database
 from backend.domains.analytics.kpis import get_leadership_dashboard_snapshot
 from backend.domains.analytics.qa_agent import LeadershipQAAgent
 
 router = APIRouter(tags=["analytics"])
+
+DemoScenario = Literal["golden_1b", "golden_1a", "golden_2b"]
 
 
 class LeadershipQAPayload(BaseModel):
@@ -24,8 +27,12 @@ class LeadershipQAPayload(BaseModel):
 
 
 class AlertDirectivePayload(BaseModel):
-    status: str = Field(default="actioned")
+    status: Literal["open", "acknowledged", "actioned"] = "actioned"
     directive_note: str = Field(min_length=1, max_length=2000)
+
+
+class DemoResetPayload(BaseModel):
+    scenario: DemoScenario = "golden_1b"
 
 
 @router.post("/api/analytics/qa")
@@ -58,13 +65,14 @@ def leadership_dashboard(
 ) -> dict[str, Any]:
     target_month = month or dt.date.today().strftime("%Y-%m")
     with db_session() as conn:
-        return get_leadership_dashboard_snapshot(conn, month=target_month, region=region or None)
+        try:
+            return get_leadership_dashboard_snapshot(conn, month=target_month, region=region or None)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/analytics/alerts/{alert_id}/directive")
 def action_leadership_alert(alert_id: str, payload: AlertDirectivePayload) -> dict[str, Any]:
-    if payload.status not in ("open", "acknowledged", "actioned"):
-        raise HTTPException(status_code=400, detail="Invalid status")
     with db_session() as conn:
         row = conn.execute("SELECT id FROM leadership_alerts WHERE id = ?", (alert_id,)).fetchone()
         if row is None:
@@ -86,14 +94,21 @@ def action_leadership_alert(alert_id: str, payload: AlertDirectivePayload) -> di
 
 
 @router.post("/api/demo/reset")
-def reset_demo_database(scenario: str = Query(default="golden_1b")) -> dict[str, Any]:
-    """Reset SQLite database to a clean 420-profile demo scenario anchored on today's real date."""
-    if scenario not in ("golden_1b", "golden_1a", "golden_2b"):
-        raise HTTPException(status_code=400, detail="scenario must be golden_1b, golden_1a, or golden_2b")
+def reset_demo_database(
+    payload: DemoResetPayload | None = None,
+    scenario: Annotated[DemoScenario | None, Query()] = None,
+) -> dict[str, Any]:
+    """Reset SQLite database to a clean 420-profile demo scenario (accepts JSON body `{scenario}` or query `?scenario=...`)."""
+    effective_scenario: DemoScenario = payload.scenario if payload is not None else (scenario or "golden_1b")
     with db_session() as conn:
-        stats = seed_database(conn, scenario=scenario, include_showcase_queue=True, anchor_date=dt.date.today())
-    event_bus.publish("demo_reset", {"scenario": scenario, "stats": stats})
-    return {"scenario": scenario, "stats": stats}
+        stats = seed_database(
+            conn,
+            scenario=effective_scenario,
+            include_showcase_queue=True,
+            anchor_date=dt.date.today(),
+        )
+        event_bus.publish("demo_reset", {"scenario": effective_scenario, "stats": stats})
+    return {"scenario": effective_scenario, "stats": stats}
 
 
 @router.get("/api/events/stream")

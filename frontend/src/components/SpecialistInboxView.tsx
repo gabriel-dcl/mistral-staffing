@@ -5,7 +5,8 @@ import { AllocationItem, apiJson, BriefRecord, PersonSummary, StaffCheckinRespon
 interface InboxData {
   person: PersonSummary & { bio_experience: string };
   skills: { slug: string; display_name: string; proficiency: number }[];
-  march_availability: {
+  availability_month: string;
+  current_month_availability: {
     min_free_fte: number;
     avg_free_fte: number;
     max_booked_fte: number;
@@ -203,7 +204,7 @@ export default function SpecialistInboxView({ onRefresh, refreshTick, resetCount
                 </div>
                 <div className="flex gap-2 text-[11px]">
                   <span className="rounded-full bg-slate-100 px-2.5 py-1 font-medium text-slate-700">
-                    {currentMonthLabel} Max Load: {Math.round(inbox.march_availability.max_booked_fte * 100)}% FTE
+                    {currentMonthLabel} Max Load: {Math.round(inbox.current_month_availability.max_booked_fte * 100)}% FTE
                   </span>
                   <span
                     className={`rounded-full px-2.5 py-1 font-medium ${
@@ -212,7 +213,7 @@ export default function SpecialistInboxView({ onRefresh, refreshTick, resetCount
                   >
                     {inbox.person.open_to_adhoc ? "Open to 1h Workshops" : "Prefers No Ad-Hoc"}
                   </span>
-                  {inbox.march_availability.has_exclusive_focus && (
+                  {inbox.current_month_availability.has_exclusive_focus && (
                     <span className="rounded-full bg-red-100 px-2.5 py-1 font-semibold text-red-800">
                       War-Room Exclusive
                     </span>

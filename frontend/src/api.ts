@@ -61,7 +61,7 @@ export interface AllocationItem {
   allocated_fte: number;
   adhoc_hours: number;
   role_in_slot: string;
-  is_handover_overlap: number;
+  is_handover_overlap: boolean | number;
   status: string;
   staff_approval_status: string;
   staff_feedback?: string | null;
@@ -171,6 +171,7 @@ export interface RequestItem {
   adhoc_hours: number;
   start_date?: string | null;
   end_date?: string | null;
+  workshop_datetime_iso?: string | null;
   workshop_datetime_utc?: string | null;
   region?: string | null;
   city?: string | null;
@@ -205,7 +206,7 @@ export interface ProjectQueueItem {
   account_lead_name: string;
   commercial_stage: string;
   contract_value_usd?: number | null;
-  exclusive_focus: number;
+  exclusive_focus: boolean | number;
   requests: RequestItem[];
   briefs: BriefRecord[];
 }
@@ -274,6 +275,6 @@ export interface PersonSummary {
   seniority: string;
   region: string;
   city: string;
-  open_to_adhoc: number;
+  open_to_adhoc: boolean | number;
   pending_options_count?: number;
 }

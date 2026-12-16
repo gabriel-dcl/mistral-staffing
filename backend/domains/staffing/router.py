@@ -1,31 +1,34 @@
-"""Staffing Domain Router — Cockpit Queue, 420+ Matching, Plans B, Propose, AL/Staff Approvals, Confirm, & Cutover."""
+"""Staffing Domain Router — Cockpit Queue, 420+ Matching, Plans B, Propose, AL/Staff Approvals, Confirm, Patch & Cutover."""
 
 from __future__ import annotations
 
 import datetime as dt
-import json
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.core.db import db_session
+from backend.core.exceptions import DomainError, raise_http_for_domain_error
+from backend.domains.intake.schemas import LanguageRequirement, RegionCode, SeniorityLevel, WorkMode
 from backend.domains.staffing.change_agent import ChangeOfPlanAgent
-from backend.domains.staffing.plan_b import generate_staffing_plans
-from backend.domains.staffing.schemas import EvaluatedChangeOfPlanResult
-from backend.domains.staffing.service import (
+from backend.domains.staffing.cutover_service import (
     apply_cutover_change,
     assign_slot_replacement,
+    get_partial_replacement_candidates,
+)
+from backend.domains.staffing.plan_b import generate_staffing_plans
+from backend.domains.staffing.plan_service import (
     confirm_plan,
     decide_plan_by_account_lead,
-    describe_partial_cutover,
-    get_partial_replacement_candidates,
     mark_request_unfilled_and_alert,
+    patch_staffing_request,
     propose_plan_for_request,
     respond_staff_checkin,
     withdraw_plan,
 )
-from backend.domains.talent.router import _build_active_plan_dict
+from backend.domains.staffing.read_models import build_active_plan_dict, build_staffing_queue
+from backend.domains.staffing.schemas import EvaluatedChangeOfPlanResult
 
 router = APIRouter(tags=["staffing"])
 
@@ -55,14 +58,18 @@ class ProposePlanPayload(BaseModel):
     client_brief_draft: str | None = None
 
 
+class EscalateUnfilledPayload(BaseModel):
+    reason: str = Field(default="0% viable internal coverage", min_length=1, max_length=1000)
+
+
 class ALDecisionPayload(BaseModel):
-    decision: str  # "approved" | "rejected"
-    reason: str | None = None
+    decision: Literal["approved", "rejected"]
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 class StaffCheckinPayload(BaseModel):
-    decision: str  # "approved" | "declined_with_constraint"
-    feedback: str | None = None
+    decision: Literal["approved", "declined_with_constraint"]
+    feedback: str | None = Field(default=None, max_length=1000)
 
 
 class ConfirmPlanPayload(BaseModel):
@@ -70,7 +77,7 @@ class ConfirmPlanPayload(BaseModel):
 
 
 class WithdrawPlanPayload(BaseModel):
-    reason: str | None = None
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 class ApplyChangePayload(BaseModel):
@@ -80,11 +87,30 @@ class ApplyChangePayload(BaseModel):
 
 class AssignReplacementPayload(BaseModel):
     request_id: str
-    slot_index: int = 2
+    slot_index: int = Field(default=2, ge=1)
     person_id: str
-    start_date: str
-    end_date: str
-    allocated_fte: float = 1.0
+    start_date: dt.date
+    end_date: dt.date
+    allocated_fte: float = Field(default=1.0, ge=0.0, le=1.0)
+
+
+class PatchStaffingRequestPayload(BaseModel):
+    customer_name: str | None = Field(default=None, max_length=200)
+    project_title: str | None = Field(default=None, max_length=300)
+    contract_value_usd: float | None = Field(default=None, ge=0.0)
+    headcount_needed: int | None = Field(default=None, ge=1)
+    fte_per_slot: float | None = Field(default=None, ge=0.0, le=1.0)
+    adhoc_hours: float | None = Field(default=None, ge=0.0)
+    start_date: dt.date | None = None
+    end_date: dt.date | None = None
+    workshop_datetime_iso: str | None = None
+    region: RegionCode | None = None
+    city: str | None = None
+    work_mode: WorkMode | None = None
+    min_seniority: SeniorityLevel | None = None
+    exclusive_focus: bool | None = None
+    primary_skill_slugs: list[str] | None = None
+    required_languages: list[LanguageRequirement] | None = None
 
 
 @router.post("/api/change-of-plan/parse", response_model=ChangeOfPlanResponse)
@@ -119,147 +145,32 @@ def parse_change_of_plan(payload: ChangeOfPlanRequest) -> ChangeOfPlanResponse:
 
 
 @router.get("/api/staffing/queue")
-def get_staffing_queue() -> dict[str, Any]:
-    """Full live queue of non-seed-background projects, requests, plans, allocations & briefs."""
+def get_staffing_queue(
+    include_seed: bool = Query(default=False, description="Include background golden seed projects (PRJ-ALPHA/BETA/GAMMA)."),
+    include_internal_briefs: bool = Query(default=True, description="Set false for external/Account Lead views (R9)."),
+) -> dict[str, Any]:
+    """Full live queue of projects, requests, plans, allocations & cloisonned briefs."""
     with db_session() as conn:
-        projects = conn.execute(
-            """
-            SELECT * FROM projects
-            WHERE id NOT LIKE 'PRJ-SEED-%'
-            ORDER BY CASE WHEN id IN ('PRJ-ALPHA', 'PRJ-BETA', 'PRJ-GAMMA') THEN 1 ELSE 0 END,
-                     created_at DESC
-            """
-        ).fetchall()
+        return build_staffing_queue(
+            conn,
+            include_seed=include_seed,
+            include_internal_briefs=include_internal_briefs,
+        )
 
-        out_projects: list[dict[str, Any]] = []
-        for prj in projects:
-            pid = str(prj["id"])
-            reqs = conn.execute(
-                "SELECT * FROM staffing_requests WHERE project_id = ? ORDER BY created_at ASC", (pid,)
-            ).fetchall()
-            req_items = []
-            for r in reqs:
-                rid = str(r["id"])
-                rd = dict(r)
-                rd["missing_blocking_fields"] = json.loads(r["missing_blocking_fields_json"] or "[]")
-                rd["assumed_defaults"] = json.loads(r["assumed_defaults_json"] or "{}")
-                rd["non_blocking_warnings"] = json.loads(r["non_blocking_warnings_json"] or "[]")
-                rd["plans"] = [
-                    dict(p)
-                    for p in conn.execute(
-                        "SELECT * FROM staffing_plans WHERE request_id = ? ORDER BY created_at DESC", (rid,)
-                    ).fetchall()
-                ]
-                rd["allocations"] = [
-                    dict(a)
-                    for a in conn.execute(
-                        """
-                        SELECT a.*, p.full_name AS person_name, p.role_title, p.city AS person_city, p.region AS person_region
-                        FROM allocations a JOIN people p ON p.id = a.person_id
-                        WHERE a.request_id = ? AND a.status != 'cancelled'
-                        ORDER BY a.slot_index ASC, a.start_date ASC
-                        """,
-                        (rid,),
-                    ).fetchall()
-                ]
-                rd["declined_allocations"] = [
-                    dict(a)
-                    for a in conn.execute(
-                        """
-                        SELECT a.id, a.request_id, a.plan_id, a.slot_index, a.person_id,
-                               a.start_date, a.end_date, a.staff_approval_status, a.staff_feedback, a.updated_at,
-                               p.full_name AS person_name, p.role_title, p.city AS person_city, p.region AS person_region
-                        FROM allocations a JOIN people p ON p.id = a.person_id
-                        WHERE a.request_id = ? AND a.staff_approval_status = 'declined_with_constraint'
-                        ORDER BY a.updated_at DESC
-                        """,
-                        (rid,),
-                    ).fetchall()
-                ]
-                latest_plan = rd["plans"][0] if rd["plans"] else None
-                rd["latest_rejected_plan"] = (
-                    {
-                        "plan_id": latest_plan["id"],
-                        "strategy": latest_plan["strategy"],
-                        "title": latest_plan["title"],
-                        "al_rejection_reason": latest_plan.get("al_rejection_reason"),
-                        "decided_at": latest_plan.get("decided_at"),
-                    }
-                    if rd["status"] == "ready"
-                    and latest_plan is not None
-                    and latest_plan.get("al_approval_status") == "rejected"
-                    else None
-                )
-                collision_notice = None
-                if (
-                    rd["status"] == "ready"
-                    and latest_plan is not None
-                    and latest_plan.get("al_approval_status") == "superseded"
-                ):
-                    col_rows = conn.execute(
-                        """
-                        SELECT payload_json, created_at FROM activity_log
-                        WHERE event_type = 'COLLISION_SUPERSEDED'
-                        ORDER BY created_at DESC LIMIT 25
-                        """
-                    ).fetchall()
-                    for crow in col_rows:
-                        cp = json.loads(crow["payload_json"] or "{}")
-                        if cp.get("loser_plan_id") == latest_plan["id"] or (
-                            cp.get("loser_plan_id") is None and cp.get("loser_request_id") == rid
-                        ):
-                            collision_notice = {
-                                "person_name": cp.get("person_name"),
-                                "winner_customer": cp.get("winner_customer"),
-                                "winner_request_id": cp.get("winner_request_id"),
-                                "created_at": crow["created_at"],
-                            }
-                            break
-                rd["collision_superseded_notice"] = collision_notice
-                rd["partial_cutover"] = describe_partial_cutover(conn, rid) if rd["status"] == "partial" else None
 
-                # Detect whether T2 date changes put confirmed/proposed allocations out of sync with request dates
-                active_window_allocs = [
-                    a for a in rd["allocations"] if a["status"] in ("proposed", "confirmed", "completed")
-                ]
-                is_proposed_shift = (
-                    rd["status"] == "proposed"
-                    and latest_plan is not None
-                    and latest_plan.get("strategy") == "date_shift"
-                    and latest_plan.get("al_approval_status") in ("draft", "sent_to_al")
-                )
-                dates_out_of_sync = False
-                if (
-                    rd["status"] in ("proposed", "confirmed")
-                    and active_window_allocs
-                    and not is_proposed_shift
-                ):
-                    min_alloc_s = min(str(a["start_date"]) for a in active_window_allocs)
-                    max_alloc_e = max(str(a["end_date"]) for a in active_window_allocs)
-                    if (rd["start_date"] and min_alloc_s != str(rd["start_date"])) or (
-                        rd["end_date"] and max_alloc_e != str(rd["end_date"])
-                    ):
-                        dates_out_of_sync = True
-                rd["dates_out_of_sync"] = dates_out_of_sync
-                req_items.append(rd)
-
-            briefs = [
-                dict(b)
-                for b in conn.execute(
-                    """
-                    SELECT b.*, p.full_name AS recipient_name
-                    FROM briefs b LEFT JOIN people p ON p.id = b.recipient_person_id
-                    WHERE b.project_id = ? ORDER BY b.created_at DESC
-                    """,
-                    (pid,),
-                ).fetchall()
-            ]
-            p_dict = dict(prj)
-            p_dict["requests"] = req_items
-            p_dict["briefs"] = briefs
-            out_projects.append(p_dict)
-
-        return {"projects": out_projects}
+@router.patch("/api/staffing/requests/{request_id}")
+def manual_patch_request(request_id: str, payload: PatchStaffingRequestPayload) -> dict[str, Any]:
+    """Direct manual UI edit on a staffing request (recomputes R3 completeness & supersedes stale proposals)."""
+    raw_updates = payload.model_dump(exclude_unset=True)
+    if "start_date" in raw_updates and isinstance(raw_updates["start_date"], dt.date):
+        raw_updates["start_date"] = raw_updates["start_date"].isoformat()
+    if "end_date" in raw_updates and isinstance(raw_updates["end_date"], dt.date):
+        raw_updates["end_date"] = raw_updates["end_date"].isoformat()
+    with db_session() as conn:
+        try:
+            return patch_staffing_request(conn, request_id, raw_updates)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.get("/api/staffing/requests/{request_id}/plans")
@@ -267,8 +178,8 @@ def get_request_plans(request_id: str, upgrade: bool = False) -> dict[str, Any]:
     with db_session() as conn:
         try:
             return generate_staffing_plans(conn, request_id, is_upgrade_rescan=upgrade)
-        except ValueError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/requests/{request_id}/propose")
@@ -282,17 +193,27 @@ def propose_plan(request_id: str, payload: ProposePlanPayload) -> dict[str, Any]
                 send_to_al=payload.send_to_al,
                 client_brief_draft=payload.client_brief_draft,
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/requests/{request_id}/escalate-unfilled")
-def escalate_unfilled(request_id: str, reason: str = "0% viable internal coverage") -> dict[str, Any]:
+def escalate_unfilled(
+    request_id: str,
+    payload: EscalateUnfilledPayload | None = None,
+    reason: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Escalate an unstaffable request to Leadership (accepts JSON body `{reason}` or query `?reason=...`)."""
+    effective_reason = (
+        payload.reason
+        if payload is not None
+        else (reason.strip() if reason and reason.strip() else "0% viable internal coverage")
+    )
     with db_session() as conn:
         try:
-            return mark_request_unfilled_and_alert(conn, request_id, reason)
-        except ValueError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            return mark_request_unfilled_and_alert(conn, request_id, effective_reason)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/plans/{plan_id}/al-decision")
@@ -302,8 +223,8 @@ def al_plan_decision(plan_id: str, payload: ALDecisionPayload) -> dict[str, Any]
             return decide_plan_by_account_lead(
                 conn, plan_id=plan_id, decision=payload.decision, reason=payload.reason
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/allocations/{allocation_id}/staff-checkin")
@@ -313,8 +234,8 @@ def staff_checkin(allocation_id: str, payload: StaffCheckinPayload) -> dict[str,
             return respond_staff_checkin(
                 conn, allocation_id=allocation_id, decision=payload.decision, feedback=payload.feedback
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/plans/{plan_id}/withdraw")
@@ -322,8 +243,8 @@ def withdraw_staffing_plan(plan_id: str, payload: WithdrawPlanPayload | None = N
     with db_session() as conn:
         try:
             return withdraw_plan(conn, plan_id=plan_id, reason=payload.reason if payload else None)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.get("/api/staffing/requests/{request_id}/replacement-candidates")
@@ -331,8 +252,8 @@ def get_request_replacement_candidates(request_id: str) -> dict[str, Any]:
     with db_session() as conn:
         try:
             return get_partial_replacement_candidates(conn, request_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/plans/{plan_id}/confirm")
@@ -341,37 +262,47 @@ def confirm_staffing_plan(plan_id: str, payload: ConfirmPlanPayload | None = Non
     with db_session() as conn:
         try:
             return confirm_plan(conn, plan_id=plan_id, force_staff_approval=force)
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/staffing/projects/{project_id}/apply-change")
 def apply_change_on_project(project_id: str, payload: ApplyChangePayload) -> dict[str, Any]:
     """Parse a free-text Change of Plan via T2 (`Large 4 r=low`) and execute deterministic R7 cutover!"""
     ref = payload.reference_date or dt.date.today()
+
+    # Step 1: Read active plan in a short DB session (no lock held during Mistral inference)
     with db_session() as conn:
-        active_plan = _build_active_plan_dict(conn, project_id)
         try:
-            agent = ChangeOfPlanAgent()
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=str(exc)) from exc
+            active_plan = build_active_plan_dict(conn, project_id)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
-        trace = agent.run(payload.message, active_plan=active_plan, reference_date=ref)
-        if not trace.schema_valid or trace.evaluated is None:
-            raise HTTPException(status_code=502, detail=trace.error or "Change parsing failed.")
+    # Step 2: Run T2 ChangeOfPlanAgent OUTSIDE SQLite transaction
+    try:
+        agent = ChangeOfPlanAgent()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    trace = agent.run(payload.message, active_plan=active_plan, reference_date=ref)
+    if not trace.schema_valid or trace.evaluated is None:
+        raise HTTPException(status_code=502, detail=trace.error or "Change parsing failed.")
+
+    # Step 3: Persist deterministic R7 cutover in a short transactional write session
+    with db_session() as conn:
         applied = apply_cutover_change(conn, project_id=project_id, evaluated=trace.evaluated, reference_date=ref)
-        return {
-            "model": trace.model,
-            "latency_ms": round(trace.latency_ms, 1),
-            "evaluated": trace.evaluated.model_dump(),
-            "applied": applied,
-        }
+
+    return {
+        "model": trace.model,
+        "latency_ms": round(trace.latency_ms, 1),
+        "evaluated": trace.evaluated.model_dump(),
+        "applied": applied,
+    }
 
 
 @router.post("/api/staffing/assign-replacement")
 def assign_midflight_replacement(payload: AssignReplacementPayload) -> dict[str, Any]:
-    """1-click confirmation of a replacement specialist on a mid-flight cutover slot (Variant 1E)."""
+    """1-click confirmation of a replacement or headcount-expansion specialist on a `partial` request."""
     with db_session() as conn:
         try:
             return assign_slot_replacement(
@@ -379,9 +310,9 @@ def assign_midflight_replacement(payload: AssignReplacementPayload) -> dict[str,
                 request_id=payload.request_id,
                 slot_index=payload.slot_index,
                 person_id=payload.person_id,
-                start_date=payload.start_date,
-                end_date=payload.end_date,
+                start_date=payload.start_date.isoformat(),
+                end_date=payload.end_date.isoformat(),
                 allocated_fte=payload.allocated_fte,
             )
-        except ValueError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)

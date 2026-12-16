@@ -14,7 +14,6 @@ import calendar
 import datetime as dt
 import sqlite3
 from dataclasses import dataclass, field
-from typing import Any
 
 REGION_DEFAULT_TZ: dict[str, float] = {
     "EMEA": 1.0,
@@ -302,37 +301,3 @@ def compute_prorated_fte_in_window(
         return 0.0
     active_wd = working_days_between(ov_start, ov_end)
     return round(allocated_fte * (active_wd / total_wd), 4)
-
-
-def serialize_availability(av: PersonWindowAvailability) -> dict[str, Any]:
-    return {
-        "person_id": av.person_id,
-        "min_free_fte": av.min_free_fte,
-        "avg_free_fte": av.avg_free_fte,
-        "max_booked_fte": av.max_booked_fte,
-        "has_exclusive_focus_conflict": av.has_exclusive_focus_conflict,
-        "weekly_adhoc_hours": av.weekly_adhoc_hours,
-        "concurrent_projects": av.concurrent_projects,
-        "free_segments": [
-            {
-                "start_date": s.start_date.isoformat(),
-                "end_date": s.end_date.isoformat(),
-                "working_days": s.working_days,
-                "min_free_fte": s.min_free_fte,
-            }
-            for s in av.free_segments
-        ],
-        "proposed_collisions": [
-            {
-                "alloc_id": c.alloc_id,
-                "request_id": c.request_id,
-                "project_id": c.project_id,
-                "customer_name": c.customer_name,
-                "contract_value_usd": c.contract_value_usd,
-                "start_date": c.start_date,
-                "end_date": c.end_date,
-                "allocated_fte": c.allocated_fte,
-            }
-            for c in av.proposed_collisions
-        ],
-    }

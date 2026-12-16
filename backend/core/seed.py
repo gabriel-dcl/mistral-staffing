@@ -26,8 +26,6 @@ from typing import Any
 from backend.core.db import connect, init_schema
 from backend.core.taxonomy import CANONICAL_JOBS, CANONICAL_LANGUAGES, CANONICAL_SKILLS
 
-DEFAULT_REFERENCE_DATE = dt.date(2026, 2, 16)
-
 _FIRST_NAMES = [
     "Lucas", "Emma", "Hugo", "Chloé", "Noah", "Liam", "Sofia", "Mateo", "Hannah", "Felix",
     "Maya", "Ethan", "Zoe", "Aria", "Leo", "Nadia", "Kenji", "Yuki", "Priya", "Arjun",
@@ -682,6 +680,35 @@ def _rebase_seeded_dates(conn: sqlite3.Connection, anchor_date: dt.date) -> None
             shifted = tuple(_shift_iso_str_by_months(r[c], month_shift) for c in cols)
             conn.execute(f"UPDATE {table} SET {set_sql} WHERE id = ?", (*shifted, r["id"]))
 
+    # Keep the seeded APAC leadership alert window wording aligned with the shifted REQ-NIPPON dates
+    nippon = conn.execute(
+        "SELECT start_date, end_date FROM staffing_requests WHERE id = 'REQ-NIPPON'"
+    ).fetchone()
+    if nippon and nippon["start_date"] and nippon["end_date"]:
+        try:
+            s_mo = dt.date.fromisoformat(str(nippon["start_date"])[:10]).strftime("%b")
+            e_mo = dt.date.fromisoformat(str(nippon["end_date"])[:10]).strftime("%b")
+            conn.execute(
+                """
+                UPDATE leadership_alerts
+                SET summary_md = REPLACE(summary_md, 'for Mar-Apr.', ?)
+                WHERE id = 'ALERT-APAC-TS'
+                """,
+                (f"for {s_mo}-{e_mo}.",),
+            )
+        except ValueError:
+            pass
+
+
+def get_db_stats(conn: sqlite3.Connection) -> dict[str, int]:
+    """Read-only table count snapshot for health checks and demo resets."""
+    return {
+        "people": int(conn.execute("SELECT COUNT(*) FROM people").fetchone()[0]),
+        "skills": int(conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0]),
+        "projects": int(conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0]),
+        "allocations": int(conn.execute("SELECT COUNT(*) FROM allocations").fetchone()[0]),
+    }
+
 
 def seed_database(
     conn: sqlite3.Connection,
@@ -717,17 +744,7 @@ def seed_database(
     if anchor_date is not None:
         _rebase_seeded_dates(conn, anchor_date)
     conn.commit()
-
-    people_count = int(conn.execute("SELECT COUNT(*) FROM people").fetchone()[0])
-    skills_count = int(conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0])
-    projects_count = int(conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0])
-    allocs_count = int(conn.execute("SELECT COUNT(*) FROM allocations").fetchone()[0])
-    return {
-        "people": people_count,
-        "skills": skills_count,
-        "projects": projects_count,
-        "allocations": allocs_count,
-    }
+    return get_db_stats(conn)
 
 
 def ensure_db_seeded(
@@ -742,11 +759,6 @@ def ensure_db_seeded(
         cnt = int(conn.execute("SELECT COUNT(*) FROM people").fetchone()[0])
         if cnt == 0:
             return seed_database(conn, scenario=scenario, anchor_date=anchor_date or dt.date.today())
-        return {
-            "people": cnt,
-            "skills": int(conn.execute("SELECT COUNT(*) FROM skills").fetchone()[0]),
-            "projects": int(conn.execute("SELECT COUNT(*) FROM projects").fetchone()[0]),
-            "allocations": int(conn.execute("SELECT COUNT(*) FROM allocations").fetchone()[0]),
-        }
+        return get_db_stats(conn)
     finally:
         conn.close()

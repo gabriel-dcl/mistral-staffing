@@ -13,9 +13,11 @@ Guarantees:
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sqlite3
 from typing import Any
 
+from backend.core.exceptions import DomainValidationError
 from backend.domains.talent.capacity import (
     compute_prorated_fte_in_window,
     month_bounds,
@@ -23,21 +25,30 @@ from backend.domains.talent.capacity import (
     working_days_between,
 )
 
+_MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
+
+
+def _default_month() -> str:
+    return dt.date.today().strftime("%Y-%m")
+
 
 def _parse_month(month: str) -> tuple[dt.date, dt.date]:
-    parts = month.strip().split("-")
-    year, m = int(parts[0]), int(parts[1])
+    match = _MONTH_RE.match(month.strip())
+    if not match:
+        raise DomainValidationError(f"Invalid month format '{month}'. Expected YYYY-MM (e.g. '2026-03').")
+    year, m = int(match.group(1)), int(match.group(2))
     return month_bounds(year, m)
 
 
 def get_contract_staffing_kpis(
     conn: sqlite3.Connection,
     *,
-    month: str = "2026-03",
+    month: str | None = None,
     region: str | None = None,
 ) -> dict[str, Any]:
     """Compute R8 Customer Contract staffing headcount, prorated FTE, utilization, and Contract Value / FTE."""
-    w_start, w_end = _parse_month(month)
+    target_month = month or _default_month()
+    w_start, w_end = _parse_month(target_month)
     w_start_iso, w_end_iso = w_start.isoformat(), w_end.isoformat()
 
     where_region = "AND p.region = ?" if region else ""
@@ -146,7 +157,7 @@ def get_contract_staffing_kpis(
         )
 
     return {
-        "month": month,
+        "month": target_month,
         "region_filter": region.upper() if region else "ALL",
         "working_days_in_month": working_days_between(w_start, w_end),
         "active_headcount": total_active_hc,
@@ -168,7 +179,7 @@ def get_contract_staffing_kpis(
 def get_unfilled_demand(
     conn: sqlite3.Connection,
     *,
-    month: str | None = "2026-03",
+    month: str | None = None,
     region: str | None = None,
     skill_slug: str | None = None,
 ) -> dict[str, Any]:
@@ -366,9 +377,10 @@ def get_systemic_latency_and_closing_stats(
 def get_leadership_dashboard_snapshot(
     conn: sqlite3.Connection,
     *,
-    month: str = "2026-03",
+    month: str | None = None,
     region: str | None = None,
 ) -> dict[str, Any]:
+    target_month = month or _default_month()
     alerts = [
         dict(r)
         for r in conn.execute(
@@ -376,9 +388,9 @@ def get_leadership_dashboard_snapshot(
         ).fetchall()
     ]
     return {
-        "month": month,
-        "staffing_kpis": get_contract_staffing_kpis(conn, month=month, region=region),
-        "unfilled_demand": get_unfilled_demand(conn, month=month, region=region),
+        "month": target_month,
+        "staffing_kpis": get_contract_staffing_kpis(conn, month=target_month, region=region),
+        "unfilled_demand": get_unfilled_demand(conn, month=target_month, region=region),
         "systemic_latency": get_systemic_latency_and_closing_stats(conn, region=region),
         "alerts": alerts,
     }

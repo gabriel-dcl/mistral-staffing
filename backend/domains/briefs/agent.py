@@ -14,10 +14,15 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from mistralai.client import Mistral
 from pydantic import ValidationError
 
-from backend.core.config import get_settings
+from backend.core.llm import (
+    call_with_retry,
+    create_mistral_client,
+    estimate_cost_usd,
+    extract_parsed_structured,
+    verify_mistral_connection,
+)
 from backend.domains.briefs.sanitizer import (
     build_cloisonned_brief_context,
     evaluate_brief_output,
@@ -29,7 +34,6 @@ from backend.domains.briefs.schemas import (
     EvaluatedBriefResult,
     LLMBriefOutput,
 )
-from backend.domains.intake.agent import _TRANSIENT_MARKERS, estimate_cost_usd
 
 BRIEF_PROMPT_V1 = """You are the Cloisonned Staffing Brief Writer (T4) for an Applied AI staffing platform.
 Your job is to draft crisp, executive-ready, 100% grounded, ZERO-LEAKAGE briefs from `<cloisonned_context>` and `<untrusted_free_text_notes>`.
@@ -119,34 +123,17 @@ class BriefAgent:
         default_reasoning_effort: str | None = "low",
         max_transient_retries: int = 3,
     ) -> None:
-        settings = get_settings()
-        resolved_key = (api_key or settings.mistral_api_key or "").strip()
-        if not resolved_key or resolved_key == "your_mistral_api_key_here":
-            raise RuntimeError(
-                "MISTRAL_API_KEY is not configured. Copy .env.example to .env and set your Mistral API key."
-            )
-        self._client = Mistral(api_key=resolved_key, timeout_ms=90_000)
+        self._client = create_mistral_client(api_key, timeout_ms=90_000)
         self.default_model = default_model
         self.default_prompt_version = default_prompt_version
         self.default_reasoning_effort = default_reasoning_effort
         self.max_transient_retries = max_transient_retries
 
     def verify_connection(self) -> list[str]:
-        return [m.id for m in self._client.models.list().data]
+        return verify_mistral_connection(self._client)
 
     def _call_with_retry(self, fn: Any, **kwargs: Any) -> Any:
-        last_exc: Exception | None = None
-        for attempt in range(self.max_transient_retries + 1):
-            try:
-                return fn(**kwargs)
-            except Exception as exc:
-                last_exc = exc
-                msg = str(exc)
-                if attempt < self.max_transient_retries and any(m in msg for m in _TRANSIENT_MARKERS):
-                    time.sleep(1.5 * (2**attempt))
-                    continue
-                raise
-        raise last_exc  # type: ignore[misc]
+        return call_with_retry(fn, max_retries=self.max_transient_retries, **kwargs)
 
     def run(
         self,
@@ -226,13 +213,9 @@ class BriefAgent:
                 kwargs["reasoning_effort"] = active_reasoning
 
             response = self._call_with_retry(self._client.chat.parse, **kwargs)
-            prompt_tokens = response.usage.prompt_tokens or 0 if response.usage else 0
-            completion_tokens = response.usage.completion_tokens or 0 if response.usage else 0
-            msg = response.choices[0].message
-            raw_content = msg.content if isinstance(msg.content, str) else str(msg.content or "")
-            parsed = getattr(msg, "parsed", None)
-            if parsed is None and raw_content:
-                parsed = LLMBriefOutput.model_validate_json(raw_content)
+            parsed, raw_content, prompt_tokens, completion_tokens = extract_parsed_structured(
+                response, LLMBriefOutput
+            )
 
             latency_ms = (time.perf_counter() - t0) * 1000.0
             if not isinstance(parsed, LLMBriefOutput):

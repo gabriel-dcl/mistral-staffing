@@ -726,9 +726,9 @@ def test_e2e_r5_collision_decline_reject_unavailability_ics_and_thread_isolation
     assert dec_body["top_replacement"] is not None
     assert declined_person_name not in dec_body["top_replacement"]["person_names"]
 
-    # Obsolete declined plan CANNOT be AL-approved (400) or confirmed even with force_staff_approval=True (409)
+    # Obsolete declined plan CANNOT be AL-approved (409) or confirmed even with force_staff_approval=True (409)
     stale_al = client.post(f"/api/staffing/plans/{p2['plan_id']}/al-decision", json={"decision": "approved"})
-    assert stale_al.status_code == 400
+    assert stale_al.status_code == 409
     stale_conf = client.post(f"/api/staffing/plans/{p2['plan_id']}/confirm", json={"force_staff_approval": True})
     assert stale_conf.status_code == 409
 
@@ -1160,9 +1160,9 @@ def test_e2e_r5_hard_overbooking_blocked_and_soft_collision_detected(
     client.post(f"/api/staffing/plans/{prop1['plan_id']}/al-decision", json={"decision": "approved"}).raise_for_status()
     assert client.post(f"/api/staffing/plans/{prop1['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 200
 
-    # Beta's losing plan was superseded cleanly (no AL ghost!): stale AL approve (400) & confirm (409) are blocked!
+    # Beta's losing plan was superseded cleanly (no AL ghost!): stale AL approve (409) & confirm (409) are blocked!
     stale_al = client.post(f"/api/staffing/plans/{prop2['plan_id']}/al-decision", json={"decision": "approved"})
-    assert stale_al.status_code == 400
+    assert stale_al.status_code == 409
     blocked_sup = client.post(f"/api/staffing/plans/{prop2['plan_id']}/confirm", json={"force_staff_approval": True})
     assert blocked_sup.status_code == 409
     assert "superseded" in blocked_sup.text.lower()
@@ -2914,8 +2914,8 @@ def test_r5_collision_supersedes_losing_plan_and_alerts_sm_without_al_ghost(
     assert conf_win.status_code == 200
     assert conf_win.json()["superseded_collisions"]
 
-    # Stale AL approve (400) and stale SM confirm (409) on Loser's superseded plan are BLOCKED!
-    assert client.post(f"/api/staffing/plans/{p_los['plan_id']}/al-decision", json={"decision": "approved"}).status_code == 400
+    # Stale AL approve (409) and stale SM confirm (409) on Loser's superseded plan are BLOCKED!
+    assert client.post(f"/api/staffing/plans/{p_los['plan_id']}/al-decision", json={"decision": "approved"}).status_code == 409
     assert client.post(f"/api/staffing/plans/{p_los['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 409
 
     # SM queue shows Loser back in 'ready', 0 sent_to_al ghost plans, and crisp collision_superseded_notice!
@@ -2957,9 +2957,9 @@ def test_sm_withdraws_proposed_plan_and_re_matches_without_excluding_specialist(
     assert wd.json()["al_approval_status"] == "superseded"
     assert wd.json()["request_status"] == "ready"
 
-    # Withdrawn plan cannot be confirmed (409) or withdrawn twice (400)
+    # Withdrawn plan cannot be confirmed (409) or withdrawn twice (409)
     assert client.post(f"/api/staffing/plans/{p1['plan_id']}/confirm", json={"force_staff_approval": True}).status_code == 409
-    assert client.post(f"/api/staffing/plans/{p1['plan_id']}/withdraw", json={}).status_code == 400
+    assert client.post(f"/api/staffing/plans/{p1['plan_id']}/withdraw", json={}).status_code == 409
 
     # Specialist inbox cleared AND AL queue cleared AND specialist still matchable!
     inbox_after = client.get(f"/api/talent/people/{first_pid}/inbox").json()
@@ -3432,6 +3432,292 @@ def test_t1b_prior_state_exposes_al_safe_live_staffing_status_without_r9_leak(
     assert st1["assigned_people"] == []
     assert "medical" not in str(prior).lower()
     assert "surgery" not in str(prior).lower()
+
+
+# =============================================================================
+# Suite 23: Backend Hardening & Normalized API Contract Tests (Pack 1 + Pack 2)
+# =============================================================================
+def test_api_contract_taxonomy_threads_patch_and_typed_errors(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify normalized frontend-ready API endpoints, typed 404/409/400 status codes,
+    server-side seed filtering, JSON body support, and read-only /api/health."""
+    client, db_file = e2e_env
+
+    # 1. Read-only /api/health returns database stats without errors
+    h = client.get("/api/health")
+    assert h.status_code == 200
+    assert h.json()["database"]["people"] == 420
+
+    # 2. Taxonomy endpoints for new UI selectors
+    sk = client.get("/api/taxonomy/skills?category=LLM%20%26%20Agents")
+    assert sk.status_code == 200
+    sk_body = sk.json()
+    assert sk_body["count"] >= 5
+    assert any(s["slug"] == "rag" for s in sk_body["skills"])
+
+    jobs = client.get("/api/taxonomy/jobs")
+    assert jobs.status_code == 200
+    jobs_body = jobs.json()
+    assert jobs_body["count"] >= 5
+    assert any(j["slug"] == "fde" for j in jobs_body["jobs"])
+    assert any(lg["code"] == "fr" for lg in jobs_body["languages"])
+
+    # 3. Single-thread fetch endpoint (200 + 404)
+    tid = client.post("/api/intake/threads", json={"account_lead_name": "Gabriel"}).json()["thread_id"]
+    th = client.get(f"/api/intake/threads/{tid}")
+    assert th.status_code == 200
+    assert th.json()["id"] == tid
+    assert client.get("/api/intake/threads/THR-DOES-NOT-EXIST").status_code == 404
+
+    # 4. Typed 404 status codes on unknown resources & 400 on invalid analytics month
+    assert client.get("/api/staffing/requests/REQ-MISSING/plans").status_code == 404
+    assert client.post("/api/staffing/requests/REQ-MISSING/propose", json={"plan": {"slots": [{"person_id": "P-ALICE"}]}}).status_code == 404
+    assert client.post("/api/staffing/plans/PLN-MISSING/al-decision", json={"decision": "approved"}).status_code == 404
+    assert client.post("/api/staffing/plans/PLN-MISSING/confirm", json={}).status_code == 404
+    assert client.post("/api/staffing/plans/PLN-MISSING/withdraw", json={}).status_code == 404
+    assert client.post("/api/staffing/allocations/ALLOC-MISSING/staff-checkin", json={"decision": "approved"}).status_code == 404
+    assert client.get("/api/staffing/requests/REQ-MISSING/replacement-candidates").status_code == 404
+    assert client.get("/api/briefs/allocations/ALLOC-MISSING/ics").status_code == 404
+    assert client.get("/api/analytics/dashboard?month=2026-99").status_code == 400
+    assert client.get("/api/analytics/dashboard?month=not-a-month").status_code == 400
+
+    # 5. Server-side include_seed filtering & cleaned queue schema (no raw *_json duplicates)
+    q_default = client.get("/api/staffing/queue").json()["projects"]
+    assert all(p["id"] not in ("PRJ-ALPHA", "PRJ-BETA", "PRJ-GAMMA") for p in q_default)
+    q_with_seed = client.get("/api/staffing/queue?include_seed=true").json()["projects"]
+    assert any(p["id"] == "PRJ-ALPHA" for p in q_with_seed)
+    sample_req = next(r for p in q_default for r in p["requests"])
+    assert "missing_blocking_fields_json" not in sample_req
+    assert "assumed_defaults_json" not in sample_req
+    assert "workshop_datetime_iso" in sample_req
+    assert isinstance(sample_req["exclusive_focus"], bool)
+
+    # 6. Talent directory returns filtered total_matching + inbox returns availability_month & current_month_availability
+    ppl = client.get("/api/talent/people?region=APAC&limit=5").json()
+    assert ppl["total_active"] == 420
+    assert 0 < ppl["total_matching"] < 420
+    assert len(ppl["people"]) == 5
+    inbox = client.get("/api/talent/people/P-ALICE/inbox").json()
+    assert inbox["availability_month"] == dt.date.today().strftime("%Y-%m")
+    assert inbox["current_month_availability"] == inbox["march_availability"]
+
+    # 7. Manual PATCH /api/staffing/requests/{id}: completes needs_info -> ready, supersedes stale proposal, validates dates
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="PatchableCorp",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        primary_skill_slugs=["rag"],
+                        region="EMEA",
+                    )
+                ],
+            )
+        ],
+    )
+    r_init = client.post(f"/api/intake/threads/{tid}/message", json={"message": "Need RAG in EMEA"}).json()
+    rid = r_init["persisted"]["request_ids"][0]
+
+    # Inverted dates rejected with 400
+    bad_dates = client.patch(
+        f"/api/staffing/requests/{rid}",
+        json={"start_date": "2026-04-30", "end_date": "2026-03-01"},
+    )
+    assert bad_dates.status_code == 400
+
+    # Completing dates + work_mode transitions needs_info -> ready
+    patched = client.patch(
+        f"/api/staffing/requests/{rid}",
+        json={
+            "start_date": "2026-03-09",
+            "end_date": "2026-04-17",
+            "work_mode": "remote_ok",
+            "contract_value_usd": 250000,
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.json()["status"] == "ready"
+    assert patched.json()["missing_blocking_fields"] == []
+
+    # Propose a plan, then PATCH request specs -> stale proposal is cleanly superseded!
+    plans = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"]
+    prop = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": plans[0]}).json()
+    patched2 = client.patch(
+        f"/api/staffing/requests/{rid}",
+        json={"headcount_needed": 2},
+    )
+    assert patched2.status_code == 200
+    assert patched2.json()["status"] == "ready"
+    conn = connect(db_file)
+    pl_st = conn.execute("SELECT al_approval_status FROM staffing_plans WHERE id = ?", (prop["plan_id"],)).fetchone()[0]
+    conn.close()
+    assert pl_st == "superseded"
+
+    # 8. Escalate unfilled via JSON body AND verify unified intake cancel closes that alert!
+    esc = client.post(
+        f"/api/staffing/requests/{rid}/escalate-unfilled",
+        json={"reason": "Client budget freeze test"},
+    )
+    assert esc.status_code == 200
+    alert_id = esc.json()["alert_id"]
+
+    _install_scripted_intake(
+        monkeypatch,
+        [LLMCorrectionPatch(intent="clarification_reply", remove_request_indices=[0])],
+    )
+    canc = client.post(f"/api/intake/threads/{tid}/message", json={"message": "Cancel everything"}).json()
+    assert canc["persisted"]["status"] == "cancelled"
+    conn = connect(db_file)
+    alert_st = conn.execute("SELECT status FROM leadership_alerts WHERE id = ?", (alert_id,)).fetchone()[0]
+    conn.close()
+    assert alert_st == "actioned"
+
+    # Editing a cancelled request returns 409 Conflict
+    assert client.patch(f"/api/staffing/requests/{rid}", json={"headcount_needed": 3}).status_code == 409
+
+    # 9. /api/demo/reset accepts clean JSON body
+    rst = client.post("/api/demo/reset", json={"scenario": "golden_1a"})
+    assert rst.status_code == 200
+    assert rst.json()["scenario"] == "golden_1a"
+
+
+def test_headcount_expansion_slot_gets_primary_role_and_unavailability_persists_reason(
+    e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify two subtle Pack 1 bug fixes:
+    1. Filling a new `headcount_expansion` slot marks `role_in_slot='primary'` & `is_handover_overlap=0`.
+    2. `ReportUnavailabilityRequest.reason` is persisted onto `time_off.reason`.
+    """
+    client, db_file = e2e_env
+    _install_scripted_intake(
+        monkeypatch,
+        [
+            LLMIntakeExtraction(
+                intent="staffing_request",
+                customer_name="ExpandTech",
+                requests=[
+                    LLMExtractedRequest(
+                        kind="delivery",
+                        headcount_needed=1,
+                        fte_per_slot=1.0,
+                        primary_skill_slugs=["rag"],
+                        start_date="2026-03-09",
+                        end_date="2026-04-24",
+                        region="EMEA",
+                        work_mode="remote_ok",
+                    )
+                ],
+            )
+        ],
+    )
+    tid = client.post("/api/intake/threads", json={}).json()["thread_id"]
+    r1 = client.post(f"/api/intake/threads/{tid}/message", json={"message": "1 RAG EMEA"}).json()
+    proj_id = r1["project_id"]
+    rid = r1["persisted"]["request_ids"][0]
+    p0 = client.get(f"/api/staffing/requests/{rid}/plans").json()["plans"][0]
+    prop = client.post(f"/api/staffing/requests/{rid}/propose", json={"plan": p0}).json()
+    client.post(f"/api/staffing/plans/{prop['plan_id']}/confirm", json={"force_staff_approval": True}).raise_for_status()
+
+    # Expand headcount 1 -> 2 via T2 cutover -> status becomes 'partial' with reason='headcount_expansion'
+    from backend.domains.staffing.cutover_service import apply_cutover_change
+    from backend.domains.staffing.read_models import build_active_plan_dict
+
+    conn = connect(db_file)
+    active = build_active_plan_dict(conn, proj_id)
+    raw = LLMChangeOfPlanExtraction(
+        intent="change_of_plan",
+        actions=[
+            LLMChangeAction(
+                action_type="change_headcount",
+                target_req_id=rid,
+                params=[ActionParam(key="new_headcount", value="2")],
+                reason_summary="Expand team to 2",
+            )
+        ],
+    )
+    ev = evaluate_change_of_plan(raw, active_plan=active, reference_date=dt.date(2026, 3, 20))
+    apply_cutover_change(conn, project_id=proj_id, evaluated=ev, reference_date=dt.date(2026, 3, 20))
+    conn.commit()
+    conn.close()
+
+    rep_cands = client.get(f"/api/staffing/requests/{rid}/replacement-candidates").json()
+    assert rep_cands["reason"] == "headcount_expansion"
+    assert rep_cands["slot_index"] == 2
+    cand2 = rep_cands["candidates"][0]
+
+    assigned = client.post(
+        "/api/staffing/assign-replacement",
+        json={
+            "request_id": rid,
+            "slot_index": 2,
+            "person_id": cand2["person_id"],
+            "start_date": rep_cands["cutover_date"],
+            "end_date": rep_cands["end_date"],
+            "allocated_fte": 1.0,
+        },
+    )
+    assert assigned.status_code == 200
+    assert assigned.json()["role_in_slot"] == "primary"
+    conn = connect(db_file)
+    row = conn.execute(
+        "SELECT role_in_slot, is_handover_overlap FROM allocations WHERE id = ?",
+        (assigned.json()["allocation_id"],),
+    ).fetchone()
+    conn.close()
+    assert row["role_in_slot"] == "primary"
+    assert int(row["is_handover_overlap"]) == 0
+
+    # Now trigger unavailability on Slot 2 with explicit enum reason -> verify persisted in time_off.reason!
+    unavail = client.post(
+        f"/api/talent/people/{cand2['person_id']}/unavailability",
+        json={
+            "project_id": proj_id,
+            "effective_date": "2026-04-06",
+            "reason": "pto",
+            "reference_date": "2026-04-01",
+        },
+    )
+    assert unavail.status_code == 200
+    conn = connect(db_file)
+    to_row = conn.execute(
+        "SELECT reason FROM time_off WHERE person_id = ? AND start_date = '2026-04-06'",
+        (cand2["person_id"],),
+    ).fetchone()
+    conn.close()
+    assert to_row is not None
+    assert to_row["reason"] == "pto"
+
+
+def test_transactional_sse_suppresses_events_on_rollback_and_flushes_on_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Events published inside `db_session()` MUST NOT fire on rollback and MUST fire after commit."""
+    from backend.core.db import db_session
+    from backend.core.events import event_bus
+
+    fired: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(event_bus, "publish_immediate", lambda ev_type, payload=None: fired.append((ev_type, payload or {})))
+
+    db_file = tmp_path / "sse_tx.db"
+
+    # 1. Rolled-back transaction -> 0 SSE events emitted
+    with pytest.raises(RuntimeError, match="boom"), db_session(db_file) as conn:
+        conn.execute("CREATE TABLE t (x INT)")
+        event_bus.publish("ghost_event", {"should_not_fire": True})
+        raise RuntimeError("boom")
+    assert fired == []
+
+    # 2. Committed transaction -> buffered SSE event flushed strictly after commit
+    with db_session(db_file) as conn:
+        conn.execute("CREATE TABLE t2 (x INT)")
+        event_bus.publish("committed_event", {"ok": True})
+        assert fired == []  # Not fired yet before commit!
+    assert fired == [("committed_event", {"ok": True})]
+
 
 
 

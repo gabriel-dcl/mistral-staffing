@@ -18,6 +18,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.core.exceptions import ConflictError, NotFoundError
 from backend.domains.staffing.matcher import (
     SENIORITY_RANK,
     CandidateMatch,
@@ -105,7 +106,6 @@ def _find_best_relay_pair(
     candidates: list[CandidateMatch],
     req_start: dt.date,
     req_end: dt.date,
-    fte: float,
     *,
     exclude_person_ids: set[str],
     min_segment_wd: int = 10,
@@ -177,9 +177,9 @@ def generate_staffing_plans(
         (request_id,),
     ).fetchone()
     if req is None:
-        raise ValueError(f"Staffing request not found: {request_id}")
+        raise NotFoundError(f"Staffing request not found: {request_id}")
     if str(req["status"]) == "cancelled":
-        raise ValueError(f"Staffing request {request_id} is cancelled and cannot be matched.")
+        raise ConflictError(f"Staffing request {request_id} is cancelled and cannot be matched.")
 
     kind = str(req["kind"])
     headcount = int(req["headcount_needed"] or 1)
@@ -251,7 +251,8 @@ def generate_staffing_plans(
         names = " + ".join(c.full_name for c in chosen)
         strat = "upgrade_rescan" if is_upgrade_rescan else "nominal"
         if is_upgrade_rescan:
-            title = f"Upgrade Direct Pair (Zero Relay): {names}"
+            upgrade_label = "Upgrade Direct Coverage" if headcount == 1 else "Upgrade Direct Pair"
+            title = f"{upgrade_label} (Zero Relay): {names}"
         elif is_partial_skill_nominal:
             title = f"Plan A — Direct Coverage (Partial Skill Match): {names}"
         else:
@@ -288,7 +289,7 @@ def generate_staffing_plans(
         used_ids: set[str] = set()
         # Try building a relay on slot 1 using top partial candidates (prioritizing continuity / high skill)
         relay_pair = _find_best_relay_pair(
-            local_candidates, req_start, req_end, fte, exclude_person_ids=used_ids
+            local_candidates, req_start, req_end, exclude_person_ids=used_ids
         )
         if relay_pair is not None:
             out_c, o_s, o_e, inc_c, i_s, i_e, ov_wd = relay_pair
