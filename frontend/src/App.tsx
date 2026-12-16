@@ -20,15 +20,30 @@ import type {
   ThreadItem,
 } from "./types";
 
-function initialAccountFromHash(): AccountRole {
+function initialDeepLink(): {
+  role: AccountRole;
+  projectId: string | null;
+  requestId: string | null;
+  threadId: string | null;
+} {
+  const params = new URLSearchParams(window.location.search);
+  const qRole = (params.get("role") || "").toLowerCase();
   const h = window.location.hash.replace("#", "").toLowerCase();
-  if (h === "sm" || h === "al" || h === "staff" || h === "lead") return h;
-  return "al";
+  const raw = qRole || h;
+  const role: AccountRole =
+    raw === "sm" || raw === "al" || raw === "staff" || raw === "lead" ? raw : "al";
+  return {
+    role,
+    projectId: params.get("project"),
+    requestId: params.get("request"),
+    threadId: params.get("thread"),
+  };
 }
 
 export default function App() {
-  const [account, setAccount] = useState<AccountRole>(initialAccountFromHash);
-  const [activePage, setActivePage] = useState<string>(() => PERSONAS[initialAccountFromHash()].defaultPage);
+  const bootLink = useMemo(() => initialDeepLink(), []);
+  const [account, setAccount] = useState<AccountRole>(bootLink.role);
+  const [activePage, setActivePage] = useState<string>(() => PERSONAS[bootLink.role].defaultPage);
   const [specialistPerson, setSpecialistPerson] = useState<{ id: string; name: string }>({
     id: "P-ALICE",
     name: "Alice Martin",
@@ -38,7 +53,7 @@ export default function App() {
   const [sseConnected, setSseConnected] = useState(false);
   const [projects, setProjects] = useState<ProjectQueueItem[]>([]);
   const [threads, setThreads] = useState<ThreadItem[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(bootLink.threadId);
   const [skillsCatalog, setSkillsCatalog] = useState<TaxonomySkill[]>([]);
   const [openAlertsCount, setOpenAlertsCount] = useState(0);
   const [specialistPendingCount, setSpecialistPendingCount] = useState(0);
@@ -48,7 +63,11 @@ export default function App() {
     projectId: string;
     requestId: string;
     tab?: DrawerTab;
-  } | null>(null);
+  } | null>(() =>
+    bootLink.role === "sm" && bootLink.projectId && bootLink.requestId
+      ? { projectId: bootLink.projectId, requestId: bootLink.requestId, tab: "plans" }
+      : null
+  );
   const [cmdOpen, setCmdOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -113,7 +132,7 @@ export default function App() {
       try {
         const parsed = JSON.parse(ev.data);
         if (parsed.type && parsed.type !== "connected") {
-          const d = parsed.data || {};
+          const d = parsed.payload || parsed.data || {};
           if (parsed.type === "plan_ready_for_al" && d.customer_name) {
             showToast(`✅ Équipe OK sur ${d.customer_name} — prêt dans Plans à valider !`);
           } else if (parsed.type === "plan_confirmed" && d.customer_name) {

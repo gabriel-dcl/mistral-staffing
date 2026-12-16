@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Callable
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Active transaction event buffer (set by `db_session()` so SSE fires ONLY after SQLite commit).
 _tx_event_buffer: ContextVar[list[tuple[str, dict[str, Any]]] | None] = ContextVar(
@@ -21,6 +24,17 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
+        self._listeners: list[Callable[[str, dict[str, Any]], None]] = []
+
+    def add_listener(self, listener: Callable[[str, dict[str, Any]], None]) -> None:
+        """Register a post-commit in-process listener (e.g. outbound Slack bridge)."""
+        if listener not in self._listeners:
+            self._listeners.append(listener)
+
+    def remove_listener(self, listener: Callable[[str, dict[str, Any]], None]) -> None:
+        """Unregister a previously attached post-commit listener."""
+        if listener in self._listeners:
+            self._listeners.remove(listener)
 
     def begin_tx_buffer(self) -> tuple[list[tuple[str, dict[str, Any]]], Token[list[tuple[str, dict[str, Any]]] | None]]:
         """Start buffering SSE events for the current DB transaction until commit succeeds."""
@@ -68,6 +82,11 @@ class EventBus:
                 dead.append(sub)
         for sub in dead:
             self._subscribers.discard(sub)
+        for listener in list(self._listeners):
+            try:
+                listener(event_type, payload or {})
+            except Exception:
+                logger.exception("EventBus listener failed for event=%s", event_type)
 
     def publish(self, event_type: str, payload: dict[str, Any] | None = None) -> None:
         """Publish an SSE event, buffering until post-commit when called inside `db_session()`."""
