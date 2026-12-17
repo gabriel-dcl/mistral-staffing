@@ -28,7 +28,7 @@ from backend.core.db import connect, init_schema
 from backend.core.seed import seed_database
 from backend.domains.analytics.qa_agent import LeadershipQAResult
 from backend.domains.intake.agent import IntakeRunTrace
-from backend.domains.intake.persistence import persist_intake_result
+from backend.domains.intake.repository import persist_intake_result
 from backend.domains.intake.rules import evaluate_intake
 from backend.domains.intake.schemas import LLMExtractedRequest, LLMIntakeExtraction
 from backend.domains.staffing.cutover.agent import ChangeOfPlanRunTrace

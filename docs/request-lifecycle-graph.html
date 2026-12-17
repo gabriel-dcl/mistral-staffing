@@ -328,7 +328,7 @@
             <text x="89" y="279" fill="#7dd3fc" font-size="10.5" font-weight="700">SQLITE WAL (19 TABLES)</text>
             <text x="89" y="300" fill="#fff" font-size="13" font-weight="700">staffing_requests</text>
             <text x="89" y="318" fill="#94a3b8" font-size="10.5">request_skills (weight) + langs</text>
-            <text x="89" y="335" fill="#94a3b8" font-size="10.5">persistence.py + coverage.py</text>
+            <text x="89" y="335" fill="#94a3b8" font-size="10.5">repository.py + coverage.py</text>
           </g>
 
           <g class="node" data-id="matcher" data-sc="all happy planb chaos scarcity">
@@ -553,7 +553,7 @@
       },
       rules_engine: {
         kicker: "VALIDATION R1–R3 + UX SIDECAR",
-        title: "rules.py + persistence.py + Small 4 Responder",
+        title: "rules.py + repository.py + Small 4 Responder",
         badges: [["b-det", "Python R1–R3 · R8"], ["b-llm", "Small 4 Responder (~450ms)"]],
         what: "Expanse chaque job en skills pondérés purs (1.5 explicite / 0.6×w job), applique R8 (workshop/scoping → pre_sales), normalise les villes i18n, protège contre les no-op, puis Small 4 formule la réponse sous garde-fou R3.",
         rules: [
@@ -561,7 +561,7 @@
           "Un garde-fou Python vérifie et complète la réponse si des champs bloquants manquants ont été omis."
         ],
         tables: ["staffing_requests", "request_skills (weight)", "request_languages"],
-        files: ["backend/domains/intake/rules.py", "backend/domains/intake/patch_engine.py", "backend/domains/intake/persistence.py", "backend/domains/intake/responder.py"]
+        files: ["backend/domains/intake/rules.py", "backend/domains/intake/patch_engine.py", "backend/domains/intake/repository.py", "backend/domains/intake/responder.py"]
       },
       sqlite_req: {
         kicker: "PERSISTANCE TRANSACTIONNELLE",
@@ -573,7 +573,7 @@
           "Les éditions PATCH Web conservent les poids de skills et l'horaire workshop."
         ],
         tables: ["projects", "staffing_requests", "request_skills", "activity_log"],
-        files: ["backend/domains/intake/persistence.py", "backend/domains/staffing/request_patch_service.py", "backend/domains/staffing/coverage.py"]
+        files: ["backend/domains/intake/repository.py", "backend/domains/staffing/request_patch_service.py", "backend/domains/staffing/coverage.py"]
       },
       matcher: {
         kicker: "MOTEUR DE MATCHING (0 LLM)",

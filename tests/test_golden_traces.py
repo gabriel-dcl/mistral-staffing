@@ -17,7 +17,7 @@ from backend.core.exceptions import ConflictError
 from backend.core.seed import seed_database
 from backend.domains.analytics.kpis import get_contract_staffing_kpis, get_unfilled_demand
 from backend.domains.briefs.ics import build_google_calendar_url, build_ics_event
-from backend.domains.intake.persistence import persist_intake_result
+from backend.domains.intake.repository import persist_intake_result
 from backend.domains.intake.rules import evaluate_intake
 from backend.domains.intake.schemas import (
     LanguageRequirement,

@@ -27,7 +27,7 @@ from backend.domains.analytics.kpis import (
     get_leadership_dashboard_snapshot,
     get_unfilled_demand,
 )
-from backend.domains.intake.persistence import persist_intake_result
+from backend.domains.intake.repository import persist_intake_result
 from backend.domains.intake.rules import evaluate_intake
 from backend.domains.intake.schemas import LLMExtractedRequest, LLMIntakeExtraction
 from backend.domains.staffing.coverage import evaluate_request_coverage

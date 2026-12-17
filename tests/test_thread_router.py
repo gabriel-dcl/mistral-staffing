@@ -8,7 +8,7 @@ import sqlite3
 from types import SimpleNamespace
 
 from backend.core.seed import seed_database
-from backend.domains.intake.persistence import persist_intake_result
+from backend.domains.intake.repository import persist_intake_result
 from backend.domains.intake.schemas import EvaluatedIntakeResult, EvaluatedRequest
 from backend.domains.intake.skill_search import execute_search_skills
 from backend.domains.intake.thread_router import RouterDecision, route_thread_message

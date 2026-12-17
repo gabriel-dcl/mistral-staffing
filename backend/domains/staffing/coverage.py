@@ -4,7 +4,7 @@ Single source of truth shared across:
 - `kpis.py` (R8 Unfilled Demand prorated by real working days & partial-slot gaps)
 - `plan_service.py` (pre-confirmation stale-plan & temporal-overlap validation, alert open FTE)
 - `cutover/service.py` & `cutover/actions.py` (partial-cutover gap detection & post-mutation status derivation)
-- `intake/persistence.py` & `request_patch_service.py` (customer-contract-only `projects.contract_start_date/end_date`)
+- `intake/repository.py` & `request_patch_service.py` (customer-contract-only `projects.contract_start_date/end_date`)
 """
 
 from __future__ import annotations

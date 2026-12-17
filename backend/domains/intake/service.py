@@ -10,7 +10,7 @@ from backend.core.db import db_session
 from backend.core.exceptions import ConflictError, DomainError, NotFoundError
 from backend.core.threads_repository import get_thread_messages, post_thread_message
 from backend.domains.intake.agent import IntakeAgent
-from backend.domains.intake.persistence import (
+from backend.domains.intake.repository import (
     build_prior_state_from_db,
     persist_intake_result,
     project_has_confirmed_staffing,

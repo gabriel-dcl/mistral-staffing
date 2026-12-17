@@ -31,7 +31,7 @@ from backend.domains.analytics.kpis import get_unfilled_demand
 from backend.domains.briefs.agent import BriefRunTrace
 from backend.domains.briefs.schemas import EvaluatedBriefResult
 from backend.domains.briefs.service import generate_and_persist_project_briefs
-from backend.domains.intake.persistence import persist_intake_result
+from backend.domains.intake.repository import persist_intake_result
 from backend.domains.intake.rules import evaluate_intake
 from backend.domains.intake.schemas import LLMExtractedRequest, LLMIntakeExtraction
 from backend.domains.staffing.cutover.agent import ChangeOfPlanRunTrace
