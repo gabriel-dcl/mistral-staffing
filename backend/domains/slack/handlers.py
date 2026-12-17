@@ -15,11 +15,11 @@ import threading
 from collections import deque
 from typing import Any
 
-from backend.adapters.channel import find_or_create_slack_thread
 from backend.core.config import get_settings
 from backend.core.db import db_session, log_activity
 from backend.core.events import event_bus
 from backend.core.exceptions import DomainError
+from backend.core.threads_repository import find_or_create_slack_thread
 from backend.domains.analytics.qa_agent import LeadershipQAAgent
 from backend.domains.intake import router as intake_router_mod
 from backend.domains.intake.service import (

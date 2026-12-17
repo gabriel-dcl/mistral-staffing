@@ -6,9 +6,9 @@ import json
 import sqlite3
 from typing import Any
 
-from backend.adapters.channel import post_thread_message
 from backend.core.db import log_activity
 from backend.core.events import event_bus
+from backend.core.threads_repository import post_thread_message
 from backend.domains.talent.capacity import compute_person_window_availability
 
 

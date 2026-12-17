@@ -10,7 +10,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from backend.adapters.channel import channel_status
 from backend.core.config import get_settings
 from backend.core.db import connect
 from backend.core.llm import is_mistral_configured
@@ -20,6 +19,7 @@ from backend.domains.briefs.router import router as briefs_router
 from backend.domains.intake.router import router as intake_router
 from backend.domains.slack.router import router as slack_router
 from backend.domains.slack.socket_worker import start_slack_integration, stop_slack_integration
+from backend.domains.slack.transport import channel_status
 from backend.domains.staffing.router import router as staffing_router
 from backend.domains.talent.router import router as talent_router
 from backend.domains.talent.router import taxonomy_router

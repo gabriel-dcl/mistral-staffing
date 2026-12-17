@@ -8,9 +8,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.adapters.channel import create_thread
 from backend.core.db import db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
+from backend.core.threads_repository import create_thread
 from backend.domains.intake.agent import IntakeAgent
 from backend.domains.intake.repository import get_intake_thread, list_intake_threads
 from backend.domains.intake.responder import compose_natural_thread_reply

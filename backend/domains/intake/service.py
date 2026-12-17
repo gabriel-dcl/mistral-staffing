@@ -6,9 +6,9 @@ import datetime as dt
 from collections.abc import Callable
 from typing import Any
 
-from backend.adapters.channel import get_thread_messages, post_thread_message
 from backend.core.db import db_session
 from backend.core.exceptions import ConflictError, DomainError, NotFoundError
+from backend.core.threads_repository import get_thread_messages, post_thread_message
 from backend.domains.intake.agent import IntakeAgent
 from backend.domains.intake.persistence import (
     build_prior_state_from_db,

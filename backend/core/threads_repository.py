@@ -1,4 +1,4 @@
-"""Decoupled ChannelAdapter (Web Thread Simulator + Optional Slack Socket Mode)."""
+"""Shared SQLite repository for `conversation_threads` and `thread_messages` (Web & Slack)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import sqlite3
 import uuid
 from typing import Any
 
-from backend.core.config import get_settings
 from backend.core.events import event_bus
 
 
@@ -143,11 +142,3 @@ def get_thread_messages(conn: sqlite3.Connection, thread_id: str, limit: int = 3
                 pass
         out.append(item)
     return out
-
-
-def channel_status() -> dict[str, Any]:
-    s = get_settings()
-    return {
-        "active_adapter": "slack_socket_mode" if s.slack_enabled else "web_thread_simulator",
-        "slack_enabled": s.slack_enabled,
-    }

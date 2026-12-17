@@ -5,8 +5,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from backend.adapters.channel import get_thread_messages
 from backend.core.exceptions import NotFoundError
+from backend.core.threads_repository import get_thread_messages
 
 
 def list_intake_threads(conn: sqlite3.Connection) -> list[dict[str, Any]]:

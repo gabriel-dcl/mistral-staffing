@@ -1422,7 +1422,7 @@ def test_r9_queue_redaction_dlp_scanner_and_slack_dm_isolation(
     assert scan_external_brief_for_leaks("Bonjour, votre équipe Applied AI démarre le 6 avril.", other_customer_names=["EDF", "BNP"]) == []
 
     # 3. get_thread_messages(limit=5) returns the LATEST 5 messages (not the oldest 5!)
-    from backend.adapters.channel import get_thread_messages, post_thread_message
+    from backend.core.threads_repository import get_thread_messages, post_thread_message
 
     conn = connect(_db_file)
     for idx in range(12):

@@ -6,15 +6,14 @@ FastAPI + SQLite/FTS5 + Mistral AI SDK v3 (`mistralai>=3.12.0`) backend structur
 
 ## 1. Architecture Style & Module Boundaries
 
-The codebase is organized by business domain rather than horizontal layers, with a thin shared `core/` kernel and an explicit `adapters/` boundary for external channels. Three architectural invariants are **strictly enforced by AST tests in `tests/`**:
+The codebase is organized by business domain rather than horizontal layers, with a thin shared `core/` kernel (DB, taxonomy, LLM client, shared threads repository, post-commit `EventBus`). Three architectural invariants are **strictly enforced by AST tests in `tests/`**:
 1. **Zero cross-module `_private` imports** inside `backend/`.
 2. **Zero raw SQL inside FastAPI `router.py` files** — all HTTP routers delegate DB access to pure-function `repository.py` modules (`(conn, ...)`), keeping routers strictly HTTP-only without Java-style boilerplate classes.
 3. **Isolated system prompts** — all 4 AI domains (`intake`, `staffing/cutover`, `briefs`, `analytics`) store their versioned prompts in dedicated `prompts.py` modules (exported verbatim to [`docs/prompts-review.html`](../docs/prompts-review.html)).
 
 ```text
 backend/
-├── adapters/            # External channel boundary (live Slack Socket Mode vs dry-run simulator)
-├── core/                # Shared kernel (config, SQLite WAL pool, schema/seed, taxonomy, LLM client, EventBus)
+├── core/                # Shared kernel (config, SQLite WAL pool, schema/seed, threads repository, taxonomy, LLM client, EventBus)
 └── domains/
     ├── intake/          # Step-1 FTS5 router, T1 intake, T1b atomic patches, R1–R3 rules, UX responder
     ├── staffing/        # Unified coverage, deterministic matching, Plans B (0 LLM), shared orchestrator

@@ -8,6 +8,8 @@ import time
 from collections import deque
 from typing import Any, Protocol
 
+from backend.core.config import get_settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -277,3 +279,11 @@ def set_slack_transport(transport: SlackTransport) -> None:
     global _active_transport
     with _transport_lock:
         _active_transport = transport
+
+
+def channel_status() -> dict[str, Any]:
+    s = get_settings()
+    return {
+        "active_adapter": "slack_socket_mode" if s.slack_enabled else "web_thread_simulator",
+        "slack_enabled": s.slack_enabled,
+    }

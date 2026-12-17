@@ -15,9 +15,9 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from backend.adapters.channel import find_project_slack_thread
 from backend.core.config import get_settings
 from backend.core.db import connect
+from backend.core.threads_repository import find_project_slack_thread
 from backend.domains.slack.blocks import (
     build_al_approval_blocks,
     build_client_brief_blocks,
