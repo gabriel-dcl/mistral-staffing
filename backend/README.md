@@ -49,7 +49,7 @@ Mistral **never** writes raw SQL, never computes availability or working days, a
 
 ## 3. Data Persistence, Concurrency & Real-Time Events
 
-- **Schema (`core/schema.sql`)**: **19 normalized 3NF tables** across 5 clusters (Shared Taxonomies, Talent & Time Off, Commercial Demand, Plans & Allocations, Briefs/Threads/Audit/Alerts) + `people_fts` SQLite FTS5 virtual table. Full DDL and design notes live in [`docs/data-schema.md`](../docs/data-schema.md).
+- **Schema (`core/schema.sql`)**: **19 normalized 3NF tables** across 5 clusters (Shared Taxonomies, Talent & Time Off, Commercial Demand, Plans & Allocations, Briefs/Threads/Audit/Alerts) + `people_fts` SQLite FTS5 virtual table. ER diagram and design notes live in [`docs/data-schema.md`](../docs/data-schema.md).
 - **Write Serialization & Optimistic Concurrency**:
   - SQLite runs in `WAL` mode with `busy_timeout = 5000` and `PRAGMA foreign_keys = ON`.
   - All state-changing staffing mutations acquire `BEGIN IMMEDIATE` via `db_session(immediate=True)` (`staffing/orchestrator.py`).
