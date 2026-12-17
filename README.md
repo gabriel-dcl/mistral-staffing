@@ -48,7 +48,7 @@ flowchart LR
 | [`backend/`](backend/) | FastAPI backend (*Pragmatic Domain Slices*), Mistral AI SDK v3 agents, deterministic Plan B & R7 cutover engines, 19-table SQLite/FTS5 DB, Slack Socket Mode + Dry-Run Simulator | [`backend/README.md`](backend/README.md) |
 | [`frontend/`](frontend/) | React 18 + Vite + TypeScript + Tailwind CSS v4 studio for all 4 personas, live-filling form + offer status card, 4-tab SM slide-over drawer, Capacity Gantt, real-time SSE sync | [`frontend/README.md`](frontend/README.md) |
 | [`evals/`](evals/) | Trace-first LLM evaluation harness (**191 structured cases** across 6 suites incl. 20 unseen blind held-out + **56 live full-stack E2E journeys**) | [`evals/README.md`](evals/README.md) |
-| [`tests/`](tests/) | **252 offline CI tests** (`pytest`): HTTP/SQLite E2E workflows, 12 Golden Traces, 420-step State-Machine Fuzzer, domain/R9/DLP/Slack invariants, AST module-boundary check | [`docs/eval-decisions.md`](docs/eval-decisions.md) |
+| [`tests/`](tests/) | **254 offline CI tests** (`pytest`): HTTP/SQLite E2E workflows, 12 Golden Traces, 420-step State-Machine Fuzzer, domain/R9/DLP/Slack invariants, AST boundary/SQL/prompt guards | [`docs/eval-decisions.md`](docs/eval-decisions.md) |
 | [`docs/`](docs/) | Architecture ADRs, eval history, SQL schema, golden traces, interactive HTML pipeline/lifecycle/prompt diagrams, Slack manifest & setup guide | See **Documentation** below |
 
 ---
@@ -69,7 +69,7 @@ All core domain extraction, brief drafting, and KPI Q&A tasks run on a disciplin
 
 | Layer / Suite | Scope | Latest Verified Result | Artifact |
 |---|---|---:|---|
-| **Offline Python CI (`pytest`)** | 12 Golden Traces, 420-step State-Machine Fuzzer, R1–R9/DLP/SSE/Slack invariants, AST boundary check | **252/252 (100%)** | `uv run pytest -q` |
+| **Offline Python CI (`pytest`)** | 12 Golden Traces, 420-step State-Machine Fuzzer, R1–R9/DLP/SSE/Slack invariants, AST boundary/SQL/prompt guards | **254/254 (100%)** | `uv run pytest -q` |
 | **Offline Frontend Tests** | Patch payload hygiene, offer status tracker, cutover outcomes | **6/6 (100%)** | `npm --prefix frontend test` |
 | **Blind Held-Out (`blind`)** | 20 unseen cases across T1/T1b/T2/T4+DLP/T5 (9 unseen companies, EN/FR/DE, `anchor_date=today()`) | **20/20 (100%, 0 leaks)** | [`eval_run_20261217_082221.md`](evals/results/eval_run_20261217_082221.md) |
 | **Intake `v2` (`t1`)** | 54 EN/FR/DE business intake & security cases (post-decontamination) | **49/54 (90.7%)** *(prior 51/54 = 94.4%)* | [`eval_run_20261217_084120.md`](evals/results/eval_run_20261217_084120.md) |
@@ -113,7 +113,7 @@ Open `http://127.0.0.1:5173`. Use the top-right account menu (or `⌘K`) to swit
 
 ### 4. Run Tests & Evaluations
 ```bash
-# Offline Python CI (252 tests, no API key required):
+# Offline Python CI (254 tests, no API key required):
 uv run pytest -q
 
 # Offline Frontend unit tests (6 tests):

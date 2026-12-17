@@ -9,12 +9,13 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from backend.core.db import db_session, log_activity
+from backend.core.db import db_session
 from backend.core.events import event_bus
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.core.seed import seed_database
 from backend.domains.analytics.kpis import get_leadership_dashboard_snapshot
 from backend.domains.analytics.qa_agent import LeadershipQAAgent
+from backend.domains.analytics.repository import update_leadership_alert_directive
 from backend.domains.slack.bridge import slack_bridge
 
 router = APIRouter(tags=["analytics"])
@@ -74,23 +75,15 @@ def leadership_dashboard(
 @router.post("/api/analytics/alerts/{alert_id}/directive")
 def action_leadership_alert(alert_id: str, payload: AlertDirectivePayload) -> dict[str, Any]:
     with db_session() as conn:
-        row = conn.execute("SELECT id FROM leadership_alerts WHERE id = ?", (alert_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Alert not found: {alert_id}")
-        conn.execute(
-            "UPDATE leadership_alerts SET status = ?, directive_note = ? WHERE id = ?",
-            (payload.status, payload.directive_note, alert_id),
-        )
-        log_activity(
-            conn,
-            entity_type="alert",
-            entity_id=alert_id,
-            event_type="LEADERSHIP_DIRECTIVE",
-            actor_role="leadership",
-            payload=payload.model_dump(),
-        )
-        event_bus.publish("leadership_alert_updated", {"alert_id": alert_id, "status": payload.status})
-        return {"alert_id": alert_id, "status": payload.status, "directive_note": payload.directive_note}
+        try:
+            return update_leadership_alert_directive(
+                conn,
+                alert_id,
+                status=payload.status,
+                directive_note=payload.directive_note,
+            )
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/api/demo/reset")

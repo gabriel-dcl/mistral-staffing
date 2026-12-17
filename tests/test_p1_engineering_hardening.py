@@ -593,3 +593,64 @@ def test_p2_modular_boundaries_and_zero_cross_module_private_imports() -> None:
     )
     assert drawer_lines < 350, f"RequestDrawer.tsx grew monolithic again ({drawer_lines} lines)"
     assert plan_service_lines < 100, f"plan_service.py facade grew monolithic again ({plan_service_lines} lines)"
+
+
+def test_no_raw_sql_in_domain_routers() -> None:
+    """Architecture guard: FastAPI domain routers stay HTTP-only (zero `.execute()` / `.executescript()` SQL)."""
+    import ast
+
+    repo_root = Path(__file__).resolve().parent.parent
+    routers = sorted((repo_root / "backend" / "domains").rglob("router.py"))
+    assert len(routers) >= 6, f"Expected >= 6 domain routers, found {len(routers)}"
+
+    violations: list[str] = []
+    for router_file in routers:
+        tree = ast.parse(router_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in {"execute", "executemany", "executescript"}
+            ):
+                rel = router_file.relative_to(repo_root)
+                violations.append(f"{rel}:{node.lineno}: .{node.func.attr}()")
+    assert violations == [], f"Raw SQL execution found inside HTTP routers (extract to repository.py): {violations}"
+
+
+def test_ai_domain_prompts_live_in_dedicated_prompts_modules() -> None:
+    """Architecture guard: all 4 AI domains store system prompt constants in dedicated `prompts.py` files."""
+    import ast
+
+    repo_root = Path(__file__).resolve().parent.parent
+    expected_prompt_modules = [
+        repo_root / "backend/domains/intake/prompts.py",
+        repo_root / "backend/domains/staffing/cutover/prompts.py",
+        repo_root / "backend/domains/briefs/prompts.py",
+        repo_root / "backend/domains/analytics/prompts.py",
+    ]
+    for path in expected_prompt_modules:
+        assert path.exists(), f"Missing canonical prompt module: {path.relative_to(repo_root)}"
+
+    # No non-prompts.py domain module may define a top-level *_PROMPT* string literal constant inline
+    violations: list[str] = []
+    for py_file in sorted((repo_root / "backend" / "domains").rglob("*.py")):
+        if py_file.name == "prompts.py":
+            continue
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in tree.body:
+            target_names: list[str] = []
+            value_node: ast.AST | None = None
+            if isinstance(node, ast.Assign):
+                target_names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                value_node = node.value
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                target_names = [node.target.id]
+                value_node = node.value
+            if (
+                isinstance(value_node, ast.Constant)
+                and isinstance(value_node.value, str)
+                and any("PROMPT" in name for name in target_names)
+            ):
+                rel = py_file.relative_to(repo_root)
+                violations.append(f"{rel}:{node.lineno}: {', '.join(target_names)}")
+    assert violations == [], f"Inline system prompt literal found outside prompts.py: {violations}"

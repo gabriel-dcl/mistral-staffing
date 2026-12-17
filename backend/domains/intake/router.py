@@ -8,10 +8,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from backend.adapters.channel import create_thread, get_thread_messages
+from backend.adapters.channel import create_thread
 from backend.core.db import db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.domains.intake.agent import IntakeAgent
+from backend.domains.intake.repository import get_intake_thread, list_intake_threads
 from backend.domains.intake.responder import compose_natural_thread_reply
 from backend.domains.intake.schemas import EvaluatedIntakeResult, ThreadMessage
 from backend.domains.intake.service import (
@@ -88,41 +89,17 @@ def parse_intake(payload: IntakeParseRequest) -> IntakeParseResponse:
 @router.get("/threads")
 def list_threads() -> dict[str, Any]:
     with db_session() as conn:
-        rows = conn.execute(
-            """
-            SELECT ct.*, pr.customer_name, pr.title AS project_title, pr.contract_value_usd
-            FROM conversation_threads ct
-            LEFT JOIN projects pr ON pr.id = ct.project_id
-            WHERE ct.thread_purpose = 'al_intake'
-            ORDER BY ct.created_at DESC
-            """
-        ).fetchall()
-        threads = []
-        for r in rows:
-            item = dict(r)
-            item["messages"] = get_thread_messages(conn, str(r["id"]))
-            threads.append(item)
-        return {"threads": threads}
+        return {"threads": list_intake_threads(conn)}
 
 
 @router.get("/threads/{thread_id}")
 def get_thread(thread_id: str) -> dict[str, Any]:
     """Fetch a single intake conversation thread and its messages."""
     with db_session() as conn:
-        row = conn.execute(
-            """
-            SELECT ct.*, pr.customer_name, pr.title AS project_title, pr.contract_value_usd
-            FROM conversation_threads ct
-            LEFT JOIN projects pr ON pr.id = ct.project_id
-            WHERE ct.id = ?
-            """,
-            (thread_id,),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail=f"Thread not found: {thread_id}")
-        item = dict(row)
-        item["messages"] = get_thread_messages(conn, thread_id)
-        return item
+        try:
+            return get_intake_thread(conn, thread_id)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
 
 
 @router.post("/threads")

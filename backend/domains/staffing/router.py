@@ -32,6 +32,7 @@ from backend.domains.staffing.plan_service import (
     withdraw_plan,
 )
 from backend.domains.staffing.read_models import build_active_plan_dict, build_staffing_queue
+from backend.domains.staffing.repository import get_project_id_for_request
 from backend.domains.staffing.request_patch_service import patch_staffing_request
 
 router = APIRouter(tags=["staffing"])
@@ -393,10 +394,7 @@ def assign_midflight_replacement(
                 end_date=payload.end_date.isoformat(),
                 allocated_fte=payload.allocated_fte,
             )
-            prj_row = conn.execute(
-                "SELECT project_id FROM staffing_requests WHERE id = ?", (payload.request_id,)
-            ).fetchone()
-            project_id = str(prj_row["project_id"]) if prj_row else None
+            project_id = get_project_id_for_request(conn, payload.request_id)
         except DomainError as exc:
             raise_http_for_domain_error(exc)
     if project_id:

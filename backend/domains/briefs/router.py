@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from backend.core.db import db_session
 from backend.core.exceptions import DomainError, raise_http_for_domain_error
 from backend.domains.briefs.agent import BriefAgent
+from backend.domains.briefs.repository import list_other_customer_names
 from backend.domains.briefs.schemas import BriefLanguage, BriefType, EvaluatedBriefResult
 from backend.domains.briefs.service import (
     build_allocation_ics_payload,
@@ -51,12 +52,9 @@ def generate_brief(payload: BriefGenerateRequest) -> BriefGenerateResponse:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     with db_session() as conn:
-        cur_cust = str(payload.context.get("customer_name") or "").strip().lower()
-        other_customers = [
-            str(r["customer_name"])
-            for r in conn.execute("SELECT DISTINCT customer_name FROM projects").fetchall()
-            if r["customer_name"] and str(r["customer_name"]).strip().lower() != cur_cust
-        ]
+        other_customers = list_other_customer_names(
+            conn, exclude_customer_name=str(payload.context.get("customer_name") or "")
+        )
 
     trace = agent.run(
         brief_type=payload.brief_type,

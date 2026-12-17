@@ -395,7 +395,7 @@ After completing our 171-case development eval suites, we ran a strict **anti-ov
 | **T5 — Leadership Q&A (R8/R9)** | `mistral-large-latest` *(`r=low`)* | Structured `chat.parse(LeadershipToolPlan)` Step-1 router + short-lived read-only SQLite KPI tools (`coverage.py` prorated) + `chat.parse(LeadershipQAResult)` | **17/17 (100%)** *(post-hardening)* | **9.1s** |
 | **Blind Held-Out Generalization (`evals/blind_generalization/`)** | `Small 4` Router + `Large 4 (r=low)` | 20 strengthened unseen cases (T1/T1b/T2/T4+DLP/T5, 9 unseen companies, EN/FR/DE, real `anchor_date=today()`, zero prompt tuning) | **20/20 (100%, 0 observed leaks)** | **14.2s** |
 | **UX Sidecar — Natural Thread Responder** | `mistral-small-latest` *(Small 4)* | EN/FR colleague prose + XML spotlighting + injection stripping + deterministic R3 missing-field guard | **100% R3 guarded** | **~0.45s** |
-| **Full-Stack E2E — Live Multi-Role Chaos Journeys & CI** | Real Mistral API × FastAPI × SQLite | **56 live multi-turn journeys** (FR/EN/DE/PT) + **252 offline Python pytest + 6 frontend unit tests** (18-invariant 420-step fuzzer, P0/P1 invariants, Round-3 R9/DLP/cutover, 4-role Slack E2E) | **252/252 Python · 6/6 FE · 56 live journeys** | **~17–159s / journey** |
+| **Full-Stack E2E — Live Multi-Role Chaos Journeys & CI** | Real Mistral API × FastAPI × SQLite | **56 live multi-turn journeys** (FR/EN/DE/PT) + **254 offline Python pytest + 6 frontend unit tests** (18-invariant 420-step fuzzer, P0/P1 invariants, Round-3 R9/DLP/cutover, 4-role Slack E2E, AST boundary/SQL/prompt guards) | **254/254 Python · 6/6 FE · 56 live journeys** | **~17–159s / journey** |
 
 ---
 
@@ -420,7 +420,7 @@ Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolati
 15. **Casual speed slang hygiene (`e2e_41`):** Prevented French/English urgency slang (`"en 2spi"`, `"vite fait"`, `"asap"`) from being mis-extracted as `customer_name` or `emerging_skills`.
 
 *Reproducible artifacts:*
-- Offline full-stack CI (**252 Python pytest + 6 frontend unit tests**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_e2e_redteam_gaps.py`](../tests/test_e2e_redteam_gaps.py), [`tests/test_p0_domain_invariants.py`](../tests/test_p0_domain_invariants.py), [`tests/test_p1_staffing_regressions.py`](../tests/test_p1_staffing_regressions.py), [`tests/test_round3_surgical_fixes.py`](../tests/test_round3_surgical_fixes.py), [`tests/test_slack_integration.py`](../tests/test_slack_integration.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py)) + `npm --prefix frontend test`
+- Offline full-stack CI (**254 Python pytest + 6 frontend unit tests**): `uv run pytest -q` ([`tests/test_e2e_workflows.py`](../tests/test_e2e_workflows.py), [`tests/test_e2e_redteam_gaps.py`](../tests/test_e2e_redteam_gaps.py), [`tests/test_p0_domain_invariants.py`](../tests/test_p0_domain_invariants.py), [`tests/test_p1_staffing_regressions.py`](../tests/test_p1_staffing_regressions.py), [`tests/test_round3_surgical_fixes.py`](../tests/test_round3_surgical_fixes.py), [`tests/test_slack_integration.py`](../tests/test_slack_integration.py), [`tests/test_thread_router.py`](../tests/test_thread_router.py)) + `npm --prefix frontend test`
 - Interactive HTML architecture & prompt docs: [`docs/ai-pipeline-v3.html`](ai-pipeline-v3.html), [`docs/request-lifecycle-graph.html`](request-lifecycle-graph.html), [`docs/prompts-review.html`](prompts-review.html)
 - Historical live full-stack milestone reports (**56/56** verified across batches):
   - Core journeys `e2e_01..e2e_12`: [`e2e_live_20261215_222526.md`](../evals/results/e2e_live_20261215_222526.md), [`223745.md`](../evals/results/e2e_live_20261215_223745.md), [`224314.md`](../evals/results/e2e_live_20261215_224314.md)
@@ -430,7 +430,7 @@ Unit LLM evals (`T1`, `T1b`, `T2`, `T4`, `T5`) evaluate JSON accuracy in isolati
 - Fresh post-hardening live E2E shard verification (`2026-12-17`, after Round-3 P0/P1 fixes): [`e2e_live_20261217_084227.md`](../evals/results/e2e_live_20261217_084227.md), [`084556.md`](../evals/results/e2e_live_20261217_084556.md), [`084700.md`](../evals/results/e2e_live_20261217_084700.md), [`084728.md`](../evals/results/e2e_live_20261217_084728.md) *(3 stale harness assertions in `e2e_08`/`e2e_52`/`e2e_56` updated post-run to match stricter R9/state-machine behavior; 2 genuine LLM multi-turn variance misses on `e2e_07` & `e2e_41` documented honestly)*.
 
 ```bash
-# Run all 252 offline unit + golden-trace + fuzzer + Slack + HTTP E2E tests (no API key needed):
+# Run all 254 offline unit + golden-trace + fuzzer + Slack + HTTP E2E tests (no API key needed):
 uv run pytest -q
 
 # Run all 56 live multi-role full-stack journeys against the real Mistral API:

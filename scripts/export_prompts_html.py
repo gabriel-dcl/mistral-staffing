@@ -15,21 +15,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from backend.domains.analytics.qa_agent import (
+from backend.domains.analytics.prompts import (
     LEADERSHIP_SYNTHESIS_PROMPT_V1,
     LEADERSHIP_TOOL_ROUTER_PROMPT,
-    LeadershipToolPlan,
 )
-from backend.domains.briefs.agent import BRIEF_PROMPT_V1
+from backend.domains.analytics.qa_agent import LeadershipToolPlan
+from backend.domains.briefs.prompts import BRIEF_PROMPT_V1
 from backend.domains.intake.prompts import (
     INTAKE_CATALOG_ROUTER_PROMPT,
     INTAKE_PROMPT_V1,
     INTAKE_V2_EXTRACT_PROMPT,
     INTAKE_V2_PATCH_PROMPT,
+    RESPONDER_SYSTEM_PROMPT,
 )
-from backend.domains.intake.responder import RESPONDER_SYSTEM_PROMPT
 from backend.domains.intake.thread_router import RouterDecision
-from backend.domains.staffing.cutover.agent import CHANGE_OF_PLAN_PROMPT_V1
+from backend.domains.staffing.cutover.prompts import CHANGE_OF_PLAN_PROMPT_V1
 
 PROMPTS: list[dict[str, str]] = [
     {
@@ -70,7 +70,7 @@ PROMPTS: list[dict[str, str]] = [
         "group": "UX Sidecar — Natural Thread Responder",
         "title": "Natural Conversational Thread Responder",
         "const_name": "RESPONDER_SYSTEM_PROMPT",
-        "source": "backend/domains/intake/responder.py",
+        "source": "backend/domains/intake/prompts.py",
         "model": "mistral-small-latest (~450ms)",
         "mode": "chat.complete + Python R3 missing-field guard",
         "eval_score": "100% R3 guarded",
@@ -81,7 +81,7 @@ PROMPTS: list[dict[str, str]] = [
         "group": "T2 — Change of Plan & R7 Cutover",
         "title": "T2 — Post-Staffing Change of Plan & Plan Q&A",
         "const_name": "CHANGE_OF_PLAN_PROMPT_V1",
-        "source": "backend/domains/staffing/cutover/agent.py",
+        "source": "backend/domains/staffing/cutover/prompts.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LLMChangeOfPlanExtraction (14 atomic actions)",
         "eval_score": "38/38 (100%)",
@@ -92,7 +92,7 @@ PROMPTS: list[dict[str, str]] = [
         "group": "T4 — Cloisonned Briefs (R9)",
         "title": "T4 — External Client, Staff Mission & Handover Brief Writer",
         "const_name": "BRIEF_PROMPT_V1",
-        "source": "backend/domains/briefs/agent.py",
+        "source": "backend/domains/briefs/prompts.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "Layer-1 Python whitelist + Layer-2 spotlighting + Layer-3 DLP scanner -> LLMBriefOutput",
         "eval_score": "24/24 (100% · 0 observed leaks)",
@@ -103,7 +103,7 @@ PROMPTS: list[dict[str, str]] = [
         "group": "T5 — Leadership Analytics Q&A",
         "title": "T5 · Step 1 — Structured Leadership SQL KPI Router",
         "const_name": "LEADERSHIP_TOOL_ROUTER_PROMPT",
-        "source": "backend/domains/analytics/qa_agent.py",
+        "source": "backend/domains/analytics/prompts.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LeadershipToolPlan (call_tools | no_tools over 4 SQL KPI tools)",
         "eval_score": "17/17 (100%)",
@@ -114,7 +114,7 @@ PROMPTS: list[dict[str, str]] = [
         "group": "T5 — Leadership Analytics Q&A",
         "title": "T5 · Step 2 — Executive Synthesis & R9 Anti-Flicage",
         "const_name": "LEADERSHIP_SYNTHESIS_PROMPT_V1",
-        "source": "backend/domains/analytics/qa_agent.py",
+        "source": "backend/domains/analytics/prompts.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LeadershipQAResult",
         "eval_score": "17/17 (100%)",
