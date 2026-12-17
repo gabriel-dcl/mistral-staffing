@@ -145,5 +145,5 @@ This repository is engineered as a production-shaped **single-node demo & evalua
 
 - **Component Guides:** [`backend/README.md`](backend/README.md) · [`frontend/README.md`](frontend/README.md) · [`evals/README.md`](evals/README.md)
 - **Engineering & Eval Decisions:** [`docs/eval-decisions.md`](docs/eval-decisions.md) · [`docs/ai-and-integrations-contract.md`](docs/ai-and-integrations-contract.md) · [`docs/data-schema.md`](docs/data-schema.md) · [`docs/fake-cases.md`](docs/fake-cases.md)
-- **Interactive Visual Specs (open in browser):** [`docs/ai-pipeline-v3.html`](docs/ai-pipeline-v3.html) · [`docs/request-lifecycle-graph.html`](docs/request-lifecycle-graph.html) · [`docs/prompts-review.html`](docs/prompts-review.html)
+- **Interactive Visual Specs (open in browser):** [`docs/ai-pipeline-v3.html`](docs/ai-pipeline-v3.html) · [`docs/request-lifecycle-graph.html`](docs/request-lifecycle-graph.html) · [`docs/data-schema.html`](docs/data-schema.html) · [`docs/prompts-review.html`](docs/prompts-review.html)
 - **Slack Setup:** [`docs/slack-setup-guide.md`](docs/slack-setup-guide.md) · [`docs/slack-app-manifest.yaml`](docs/slack-app-manifest.yaml)

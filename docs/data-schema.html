@@ -1,0 +1,1126 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mistral Staffing — Schéma de Base de Données Interactif (19 Tables 3NF + FTS5)</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --card: #172133;
+      --border: #293548;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --c1: #38bdf8; /* Taxonomies */
+      --c2: #10b981; /* Talents */
+      --c3: #f97316; /* Demande */
+      --c4: #a78bfa; /* Plans & Allocations */
+      --c5: #f59e0b; /* Briefs, Canaux, Audit */
+      --orange: #f97316;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(17, 24, 39, 0.95);
+      backdrop-filter: blur(8px);
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .title-wrap h1 {
+      margin: 0 0 3px;
+      font-size: 18px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 3px;
+      background: var(--orange); box-shadow: 0 0 12px var(--orange);
+    }
+    .title-wrap p { margin: 0; font-size: 12.5px; color: var(--muted); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .search-box {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: #f8fafc;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 12.5px;
+      width: 240px;
+      outline: none;
+    }
+    .search-box:focus { border-color: var(--orange); }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      padding: 10px 24px;
+      background: #0e1627;
+      border-bottom: 1px solid var(--border);
+    }
+    .tb-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 700; margin-right: 4px; }
+    .tb-sep { width: 1px; height: 20px; background: var(--border); margin: 0 6px; }
+    .pill-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #172133;
+      color: #cbd5e1;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s;
+    }
+    .pill-btn:hover { border-color: #64748b; color: #fff; }
+    .pill-btn.active {
+      background: var(--orange);
+      border-color: var(--orange);
+      color: #fff;
+      box-shadow: 0 0 14px rgba(249, 115, 22, 0.35);
+    }
+    .sw { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 415px;
+      flex: 1;
+      min-height: 0;
+    }
+    .canvas-area {
+      padding: 18px 22px 32px;
+      overflow: auto;
+    }
+    .hint-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding: 9px 14px;
+      background: rgba(255,255,255,0.025);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .hint-bar strong { color: #f8fafc; }
+    .rel-legend { display: flex; gap: 14px; align-items: center; font-size: 11.5px; }
+    .rel-tag { display: inline-flex; align-items: center; gap: 5px; }
+    .rel-line { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+
+    .svg-frame {
+      background:
+        radial-gradient(circle at 12% 14%, rgba(56,189,248,0.06), transparent 34%),
+        radial-gradient(circle at 86% 18%, rgba(249,115,22,0.06), transparent 36%),
+        radial-gradient(circle at 52% 65%, rgba(167,139,250,0.06), transparent 40%),
+        #0d1526;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 12px;
+      overflow-x: auto;
+    }
+    svg#erd { display: block; width: 100%; min-width: 1140px; height: auto; user-select: none; }
+
+    .zone-box { fill: rgba(255,255,255,0.018); stroke-width: 1.2; stroke-dasharray: 5 5; rx: 14; }
+    .zone-title { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; }
+
+    .tbl-node { cursor: pointer; transition: opacity 0.18s ease; }
+    .tbl-node rect.card-bg { fill: #141e30; stroke-width: 1.6; rx: 10; transition: all 0.15s; }
+    .tbl-node:hover rect.card-bg { stroke-width: 2.5; filter: drop-shadow(0 0 10px rgba(255,255,255,0.14)); }
+    .tbl-node.selected rect.card-bg { stroke: #f97316 !important; stroke-width: 3; filter: drop-shadow(0 0 16px rgba(249,115,22,0.55)); }
+    .tbl-node.match-hit rect.card-bg { stroke: #fde047 !important; stroke-width: 2.6; }
+    .tbl-node.dimmed { opacity: 0.2; }
+    .tbl-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-weight: 700; fill: #f8fafc; }
+    .tbl-sub { font-size: 10px; fill: #94a3b8; }
+    .tbl-col { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; fill: #cbd5e1; }
+    .tbl-col-pk { fill: #fde047; font-weight: 700; }
+    .tbl-col-fk { fill: #7dd3fc; }
+
+    .fk-edge { fill: none; stroke: #334155; stroke-width: 1.5; opacity: 0.52; transition: all 0.18s; pointer-events: none; }
+    .fk-edge.dimmed { opacity: 0.08; }
+    .fk-edge.out-lit { stroke: #38bdf8; stroke-width: 2.7; opacity: 1; }
+    .fk-edge.in-lit { stroke: #10b981; stroke-width: 2.7; opacity: 1; }
+    .fk-edge.self-lit { stroke: #f97316; stroke-width: 2.7; opacity: 1; }
+    .fk-edge.flow-lit { stroke: #94a3b8; stroke-width: 2; opacity: 0.85; }
+
+    .state-grid {
+      margin-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .state-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 15px;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .state-card:hover { border-color: var(--orange); }
+    .state-card h4 {
+      margin: 0 0 8px;
+      font-size: 12px;
+      font-family: ui-monospace, monospace;
+      color: #f8fafc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .state-card h4 span { font-family: Inter, sans-serif; font-size: 10.5px; color: var(--muted); font-weight: 600; }
+    .st-flow { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 11px; }
+    .st-chip {
+      font-family: ui-monospace, monospace;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      color: #e2e8f0;
+      font-weight: 600;
+    }
+    .st-chip.good { border-color: rgba(16,185,129,0.5); color: #6ee7b7; }
+    .st-chip.warn { border-color: rgba(245,158,11,0.5); color: #fcd34d; }
+    .st-chip.danger { border-color: rgba(244,63,94,0.45); color: #fda4af; }
+    .st-arr { color: #64748b; font-weight: 700; }
+
+    aside.inspector {
+      border-left: 1px solid var(--border);
+      background: var(--panel);
+      padding: 20px;
+      overflow-y: auto;
+      position: sticky;
+      top: 116px;
+      height: calc(100vh - 116px);
+    }
+    .insp-kicker {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      font-weight: 800;
+      margin-bottom: 5px;
+    }
+    .insp-title {
+      margin: 0 0 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 20px;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .insp-desc {
+      margin: 0 0 14px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #cbd5e1;
+    }
+    .insp-sec {
+      padding-top: 12px;
+      margin-top: 12px;
+      border-top: 1px solid rgba(255,255,255,0.07);
+    }
+    .insp-sec h4 {
+      margin: 0 0 8px;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+    }
+    .col-list { display: flex; flex-direction: column; gap: 5px; }
+    .col-row {
+      background: #0d1526;
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 11.5px;
+    }
+    .col-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .col-name { font-family: ui-monospace, monospace; font-weight: 700; color: #f1f5f9; }
+    .col-type { font-family: ui-monospace, monospace; font-size: 10.5px; color: #94a3b8; }
+    .col-badges { display: flex; gap: 4px; align-items: center; }
+    .cbadge {
+      font-size: 9.5px; font-weight: 800; padding: 1px 5px; border-radius: 4px;
+      font-family: ui-monospace, monospace;
+    }
+    .cb-pk { background: rgba(250,204,21,0.18); color: #fde047; }
+    .cb-fk { background: rgba(56,189,248,0.18); color: #7dd3fc; }
+    .cb-uk { background: rgba(167,139,250,0.2); color: #ddd6fe; }
+    .cb-fts { background: rgba(16,185,129,0.2); color: #6ee7b7; }
+    .col-note { margin-top: 3px; font-size: 11px; color: #94a3b8; line-height: 1.38; }
+    .col-note code { color: #fdba74; font-size: 10.5px; }
+
+    .rel-links { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rel-btn {
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: #172133;
+      color: #e2e8f0;
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-family: ui-monospace, monospace;
+      transition: all 0.15s;
+    }
+    .rel-btn.out { border-color: rgba(56,189,248,0.45); color: #7dd3fc; }
+    .rel-btn.in { border-color: rgba(16,185,129,0.45); color: #6ee7b7; }
+    .rel-btn:hover { background: #1e293b; transform: translateY(-1px); }
+
+    .rule-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: #cbd5e1; line-height: 1.45; }
+    .idx-pill {
+      display: inline-block;
+      font-family: ui-monospace, monospace;
+      font-size: 10.5px;
+      color: #94a3b8;
+      background: #0d1526;
+      border: 1px solid var(--border);
+      padding: 3px 7px;
+      border-radius: 6px;
+      margin: 0 5px 5px 0;
+    }
+    @media (max-width: 1150px) {
+      .layout { grid-template-columns: 1fr; }
+      aside.inspector { position: static; height: auto; border-left: none; border-top: 1px solid var(--border); }
+      .state-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="title-wrap">
+    <h1><span class="dot"></span>Mistral Staffing — Schéma de Base de Données (19 Tables 3NF + FTS5)</h1>
+    <p>Source : <code>backend/core/schema.sql</code> · SQLite WAL + FTS5 (conçu pour migrer vers PostgreSQL) · Clique sur une table pour inspecter ses colonnes et ses FK</p>
+  </div>
+  <div class="controls">
+    <input id="searchInput" class="search-box" type="search" placeholder="Chercher table ou colonne (ex: fte, cutover)..." />
+  </div>
+</header>
+
+<div class="toolbar">
+  <span class="tb-label">Clusters :</span>
+  <button class="pill-btn active" data-filter="all" onclick="setFilter('all', this)">Tout (19 + FTS5)</button>
+  <button class="pill-btn" data-filter="c1" onclick="setFilter('c1', this)"><span class="sw" style="background:var(--c1)"></span>1. Taxonomies (4)</button>
+  <button class="pill-btn" data-filter="c2" onclick="setFilter('c2', this)"><span class="sw" style="background:var(--c2)"></span>2. Talents &amp; Dispo (4+FTS)</button>
+  <button class="pill-btn" data-filter="c3" onclick="setFilter('c3', this)"><span class="sw" style="background:var(--c3)"></span>3. Demande (4)</button>
+  <button class="pill-btn" data-filter="c4" onclick="setFilter('c4', this)"><span class="sw" style="background:var(--c4)"></span>4. Plans &amp; Alloc (2)</button>
+  <button class="pill-btn" data-filter="c5" onclick="setFilter('c5', this)"><span class="sw" style="background:var(--c5)"></span>5. Briefs &amp; Canaux (5)</button>
+  <span class="tb-sep"></span>
+  <span class="tb-label">Parcours :</span>
+  <button class="pill-btn" data-filter="flow_intake" onclick="setFilter('flow_intake', this)">Intake &rarr; Matching</button>
+  <button class="pill-btn" data-filter="flow_cutover" onclick="setFilter('flow_cutover', this)">Staffing &rarr; Cutover R7</button>
+  <button class="pill-btn" data-filter="flow_r9" onclick="setFilter('flow_r9', this)">Briefs R9 &amp; Slack</button>
+</div>
+
+<div class="layout">
+  <main class="canvas-area">
+    <div class="hint-bar">
+      <div id="statusMsg"><strong>Astuce :</strong> clique sur une table pour éclairer uniquement ses clés étrangères entrantes et sortantes (reclique sur le fond pour réinitialiser).</div>
+      <div class="rel-legend">
+        <span class="rel-tag"><span class="rel-line" style="background:#38bdf8"></span>FK sortante (référence)</span>
+        <span class="rel-tag"><span class="rel-line" style="background:#10b981"></span>FK entrante (référencée par)</span>
+        <span class="rel-tag"><span class="rel-line" style="background:#f97316"></span>Auto-référence</span>
+      </div>
+    </div>
+
+    <div class="svg-frame">
+      <svg id="erd" viewBox="0 0 1240 830" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#475569"/>
+          </marker>
+          <marker id="arr-out" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+          <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#10b981"/>
+          </marker>
+          <marker id="arr-self" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1 L 9 5 L 0 9 z" fill="#f97316"/>
+          </marker>
+        </defs>
+
+        <!-- Background click catcher -->
+        <rect x="0" y="0" width="1240" height="830" fill="transparent" onclick="clearSelection()" />
+
+        <!-- Cluster Zones -->
+        <g id="zones">
+          <!-- Cluster 1: Taxonomies -->
+          <rect class="zone-box" x="16" y="14" width="560" height="225" stroke="rgba(56,189,248,0.4)"/>
+          <text class="zone-title" x="30" y="34" fill="#38bdf8">Cluster 1 · Référentiels Partagés (Skills, Jobs Pondérés &amp; Langues)</text>
+
+          <!-- Cluster 3: Commercial Demand -->
+          <rect class="zone-box" x="600" y="14" width="624" height="278" stroke="rgba(249,115,22,0.42)"/>
+          <text class="zone-title" x="616" y="34" fill="#f97316">Cluster 3 · Demande Commerciale &amp; Requêtes (R1–R3, R8)</text>
+
+          <!-- Cluster 2: Talent Pool -->
+          <rect class="zone-box" x="16" y="256" width="560" height="312" stroke="rgba(16,185,129,0.4)"/>
+          <text class="zone-title" x="30" y="276" fill="#10b981">Cluster 2 · Vivier 420 Talents, FTS5 &amp; Congés (R4)</text>
+
+          <!-- Cluster 4: Plans & Allocations -->
+          <rect class="zone-box" x="600" y="310" width="624" height="258" stroke="rgba(167,139,250,0.45)"/>
+          <text class="zone-title" x="616" y="330" fill="#a78bfa">Cluster 4 · Plans B (R6), Allocations &amp; Cutover (R5, R7)</text>
+
+          <!-- Cluster 5: Briefs, Threads & Governance -->
+          <rect class="zone-box" x="16" y="586" width="1208" height="228" stroke="rgba(245,158,11,0.4)"/>
+          <text class="zone-title" x="30" y="606" fill="#f59e0b">Cluster 5 · Briefs Cloisonnés (R9), Threads Web/Slack, Alertes Leadership &amp; Audit</text>
+        </g>
+
+        <!-- Edges rendered first (behind cards) -->
+        <g id="edgesLayer"></g>
+        <!-- Table nodes rendered on top -->
+        <g id="nodesLayer"></g>
+      </svg>
+    </div>
+
+    <!-- 3 Key State Machines strip -->
+    <div class="state-grid">
+      <div class="state-card" onclick="selectTable('staffing_requests')">
+        <h4>staffing_requests.status <span>Cycle demande</span></h4>
+        <div class="st-flow">
+          <span class="st-chip warn">needs_info</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip">ready</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip">proposed</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip good">confirmed</span>
+          <span class="st-chip warn">partial</span>
+          <span class="st-chip danger">unfilled</span>
+          <span class="st-chip danger">cancelled</span>
+        </div>
+      </div>
+      <div class="state-card" onclick="selectTable('staffing_plans')">
+        <h4>staffing_plans.al_approval_status <span>Validation AL</span></h4>
+        <div class="st-flow">
+          <span class="st-chip">draft</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip warn">sent_to_al</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip good">approved</span>
+          <span class="st-chip warn">bypassed_by_sm</span>
+          <span class="st-chip danger">rejected</span>
+          <span class="st-chip">superseded</span>
+        </div>
+      </div>
+      <div class="state-card" onclick="selectTable('allocations')">
+        <h4>allocations.status <span>Cutover R7</span></h4>
+        <div class="st-flow">
+          <span class="st-chip">proposed</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip good">confirmed</span><span class="st-arr">&rarr;</span>
+          <span class="st-chip good">completed</span>
+          <span class="st-chip warn">released</span>
+          <span class="st-chip danger">cancelled</span>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="inspector" id="inspector"></aside>
+</div>
+
+<script>
+const CLUSTERS = {
+  c1: { name: "Cluster 1 · Référentiels Partagés", color: "#38bdf8" },
+  c2: { name: "Cluster 2 · Vivier Talents & Dispo", color: "#10b981" },
+  c3: { name: "Cluster 3 · Demande Commerciale", color: "#f97316" },
+  c4: { name: "Cluster 4 · Plans B & Allocations", color: "#a78bfa" },
+  c5: { name: "Cluster 5 · Briefs, Canaux & Audit", color: "#f59e0b" },
+};
+
+const FLOWS = {
+  flow_intake: ["jobs","job_skills","skills","languages","projects","staffing_requests","request_skills","request_languages","people","people_fts","person_skills","person_languages","time_off"],
+  flow_cutover: ["projects","staffing_requests","staffing_plans","allocations","people","time_off","activity_log"],
+  flow_r9: ["projects","staffing_requests","allocations","people","briefs","conversation_threads","thread_messages","leadership_alerts"],
+};
+
+const TABLES = {
+  // Cluster 1: Taxonomies
+  jobs: {
+    cluster: "c1", x: 34, y: 50, w: 162, h: 78,
+    summary: "9 métiers types servant uniquement de traduction à l'intake (ex: FDE, GenAI Engineer). Jamais utilisés comme filtre rigide au matching.",
+    preview: ["PK id", "UK slug", "aliases"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "slug", t: "TEXT", b: ["UK"], note: "Identifiant canonique (ex: fde_ai_engineer)" },
+      { n: "display_name", t: "TEXT" },
+      { n: "aliases", t: "TEXT", note: "Synonymes multilingues pour l'index FTS5 intake" },
+      { n: "created_at", t: "TEXT" },
+    ],
+    indexes: [],
+    rules: ["Couche de traduction uniquement : étendu en skills pondérés via job_skills."]
+  },
+  job_skills: {
+    cluster: "c1", x: 218, y: 50, w: 166, h: 78,
+    summary: "Table de liaison N:M qui traduit chaque job en un vecteur pondéré de compétences canoniques.",
+    preview: ["PK,FK job_id", "PK,FK skill_id", "weight > 0"],
+    cols: [
+      { n: "job_id", t: "TEXT", b: ["PK","FK"], note: "→ jobs(id) ON DELETE CASCADE" },
+      { n: "skill_id", t: "TEXT", b: ["PK","FK"], note: "→ skills(id) ON DELETE CASCADE" },
+      { n: "weight", t: "REAL", note: "CHECK (weight > 0) · multiplié par 0.6 à l'expansion" },
+    ],
+    indexes: ["idx_job_skills_skill(skill_id, weight)"],
+    rules: ["Permet à un profil hybride de matcher sur ses vraies compétences plutôt que sur un titre RH."]
+  },
+  skills: {
+    cluster: "c1", x: 404, y: 50, w: 158, h: 98,
+    summary: "Référentiel des ~56 skills canoniques + skills émergents créés à la volée (is_canonical = 0) pour ne jamais crasher une FK.",
+    preview: ["PK id", "UK slug", "category", "is_canonical"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "slug", t: "TEXT", b: ["UK"], note: "Ex: time_series, rag, fine_tuning, python" },
+      { n: "display_name", t: "TEXT" },
+      { n: "category", t: "TEXT", note: "Catégorie pour agréger l'Unfilled Demand" },
+      { n: "is_canonical", t: "INTEGER", note: "1 = catalogue officiel · 0 = techno émergente (ex: grpo)" },
+      { n: "created_at", t: "TEXT" },
+    ],
+    indexes: ["idx_skills_category(category, is_canonical)"],
+    rules: ["Partagé entre job_skills, person_skills et request_skills : un seul vocabulaire pour tout le matching et les KPIs."]
+  },
+  languages: {
+    cluster: "c1", x: 34, y: 150, w: 162, h: 72,
+    summary: "Référentiel ISO-639-1 fermé des langues (en, fr, de, es, ja, pt...) partagé entre profils et demandes.",
+    preview: ["PK code", "display_name"],
+    cols: [
+      { n: "code", t: "TEXT", b: ["PK"], note: "Code ISO-639-1 (ex: fr, en, de, ja)" },
+      { n: "display_name", t: "TEXT" },
+    ],
+    indexes: [],
+    rules: ["Évite les écarts 'French' vs 'Français' vs 'fr' lors du filtrage langue."]
+  },
+
+  // Cluster 2: Talent Pool
+  person_languages: {
+    cluster: "c2", x: 34, y: 294, w: 172, h: 78,
+    summary: "Langues maîtrisées par chaque spécialiste et niveau exact.",
+    preview: ["PK,FK person_id", "PK,FK language_code", "level"],
+    cols: [
+      { n: "person_id", t: "TEXT", b: ["PK","FK"], note: "→ people(id) ON DELETE CASCADE" },
+      { n: "language_code", t: "TEXT", b: ["PK","FK"], note: "→ languages(code)" },
+      { n: "level", t: "TEXT", note: "CHECK: conversational | fluent | native" },
+    ],
+    indexes: ["idx_person_languages_code(language_code, level)"],
+    rules: ["Filtrage strict quand une demande exige ex. ja native (1F-D1)."]
+  },
+  person_skills: {
+    cluster: "c2", x: 394, y: 294, w: 168, h: 78,
+    summary: "Compétences et niveau de maîtrise (1 à 5) de chaque spécialiste.",
+    preview: ["PK,FK person_id", "PK,FK skill_id", "proficiency 1..5"],
+    cols: [
+      { n: "person_id", t: "TEXT", b: ["PK","FK"], note: "→ people(id) ON DELETE CASCADE" },
+      { n: "skill_id", t: "TEXT", b: ["PK","FK"], note: "→ skills(id)" },
+      { n: "proficiency", t: "INTEGER", note: "CHECK (1..5) · utilisé pour le dot-product & Senior Advisor" },
+    ],
+    indexes: ["idx_person_skills_skill(skill_id, proficiency)"],
+    rules: ["Alimente le score déterministe pondéré (seuil >= 40.0 sur Plans B)."]
+  },
+  people: {
+    cluster: "c2", x: 196, y: 394, w: 196, h: 102,
+    summary: "Table centrale des 420 spécialistes actifs sur 4 régions (EMEA, NA, APAC, LATAM) avec métadonnées HRIS, fuseau et préférences ad-hoc.",
+    preview: ["PK id · UK email", "region · city · tz", "seniority · is_active", "open_to_adhoc"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "external_hris_id", t: "TEXT", b: ["UK"], note: "Hook intégration Workday / HiBob" },
+      { n: "full_name", t: "TEXT" },
+      { n: "email", t: "TEXT", b: ["UK"] },
+      { n: "slack_user_id", t: "TEXT", note: "Pour DMs & mentions Slack" },
+      { n: "role_title", t: "TEXT" },
+      { n: "seniority", t: "TEXT", note: "CHECK: mid | senior | staff | principal" },
+      { n: "region", t: "TEXT", note: "CHECK: EMEA | NA | APAC | LATAM" },
+      { n: "city", t: "TEXT", note: "Normalisée (Munich / Paris / NYC...) pour hard_onsite" },
+      { n: "timezone_offset_utc", t: "REAL", note: "Vérifie l'overlap >= 3h sur Plan B4 Cross-Region" },
+      { n: "bio_experience", t: "TEXT", note: "Indexée dans people_fts (FTS5)" },
+      { n: "open_to_adhoc", t: "INTEGER", note: "R4 : autorise ou bloque les workshops 1h" },
+      { n: "max_adhoc_hours_per_week", t: "REAL", note: "Défaut 4.0h/semaine" },
+      { n: "max_concurrent_projects", t: "INTEGER", note: "Défaut 3" },
+      { n: "is_active", t: "INTEGER", note: "Dénominateur KPI effectif actif (420)" },
+    ],
+    indexes: ["idx_people_region_city(region, city, is_active)"],
+    rules: ["R4 : la capacité réelle d'une personne vaut toujours 1.0 - time_off - SUM(allocations confirmées)."]
+  },
+  people_fts: {
+    cluster: "c2", x: 34, y: 468, w: 146, h: 78,
+    summary: "Table virtuelle SQLite FTS5 indexant role_title et bio_experience pour un matching hybride transparent sans embeddings.",
+    preview: ["FTS5 person_id", "role_title", "bio_experience"],
+    cols: [
+      { n: "person_id", t: "TEXT", b: ["FTS"], note: "UNINDEXED · lien logique 1:1 avec people(id)" },
+      { n: "role_title", t: "TEXT", b: ["FTS"] },
+      { n: "bio_experience", t: "TEXT", b: ["FTS"], note: "Match les bio_keywords extraits à l'intake" },
+    ],
+    indexes: ["Virtual FTS5 inverted index"],
+    rules: ["Évite les vecteurs opaques sur 420 profils ; pgvector pertinent seulement au-delà de 5 000+ CVs."]
+  },
+  time_off: {
+    cluster: "c2", x: 412, y: 462, w: 150, h: 98,
+    summary: "Congés, maladie, formation ou indisponibilité partielle/totale d'un spécialiste (inclut les déclarations 1E en cours de mission).",
+    preview: ["PK id", "FK person_id", "start..end_date", "fte_unavailable"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "person_id", t: "TEXT", b: ["FK"], note: "→ people(id)" },
+      { n: "start_date", t: "TEXT" },
+      { n: "end_date", t: "TEXT", note: "CHECK (end_date >= start_date)" },
+      { n: "fte_unavailable", t: "REAL", note: "CHECK (0 < x <= 1.0) · supporte les absences partielles" },
+      { n: "reason", t: "TEXT", note: "CHECK: pto | sick | training | unavailable" },
+      { n: "created_at", t: "TEXT" },
+    ],
+    indexes: ["idx_time_off_person_dates(person_id, start_date, end_date)"],
+    rules: ["R4 : soustrait jour par jour de la capacité disponible.", "R9 : reason='sick' n'est jamais exposé au client (DLP + whitelist)."]
+  },
+
+  // Cluster 3: Commercial Demand
+  request_skills: {
+    cluster: "c3", x: 618, y: 50, w: 168, h: 98,
+    summary: "Compétences exigées ou souhaitées sur une staffing_request, avec poids de scoring explicite (1.5) vs issu d'un job (0.6×w).",
+    preview: ["PK,FK request_id", "PK,FK skill_id", "requirement_type", "weight > 0"],
+    cols: [
+      { n: "request_id", t: "TEXT", b: ["PK","FK"], note: "→ staffing_requests(id) ON DELETE CASCADE" },
+      { n: "skill_id", t: "TEXT", b: ["PK","FK"], note: "→ skills(id)" },
+      { n: "requirement_type", t: "TEXT", note: "CHECK: must_have | nice_to_have" },
+      { n: "weight", t: "REAL", note: "CHECK (weight > 0) · préservé lors des PATCH UI" },
+    ],
+    indexes: ["idx_request_skills_skill(skill_id, requirement_type)"],
+    rules: ["Permet d'agréger les pénuries (Unfilled Demand) par compétence en SQL pur."]
+  },
+  request_languages: {
+    cluster: "c3", x: 618, y: 166, w: 168, h: 82,
+    summary: "Exigences linguistiques minimales d'une demande (ex: ja native, de fluent).",
+    preview: ["PK,FK request_id", "PK,FK language_code", "min_level"],
+    cols: [
+      { n: "request_id", t: "TEXT", b: ["PK","FK"], note: "→ staffing_requests(id) ON DELETE CASCADE" },
+      { n: "language_code", t: "TEXT", b: ["PK","FK"], note: "→ languages(code)" },
+      { n: "min_level", t: "TEXT", note: "CHECK: conversational | fluent | native" },
+    ],
+    indexes: [],
+    rules: ["Non inférée depuis la langue du prompt AL (évite les faux filtres)."]
+  },
+  projects: {
+    cluster: "c3", x: 816, y: 50, w: 186, h: 98,
+    summary: "Opportunité ou contrat client. Porte contract_value_usd au niveau projet pour éviter tout double comptage multi-slots.",
+    preview: ["PK id · UK crm_id", "customer_name", "commercial_stage", "contract_value_usd"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "external_crm_id", t: "TEXT", b: ["UK"], note: "Hook Salesforce / HubSpot" },
+      { n: "customer_name", t: "TEXT" },
+      { n: "title", t: "TEXT" },
+      { n: "account_lead_name", t: "TEXT" },
+      { n: "account_lead_slack_id", t: "TEXT" },
+      { n: "commercial_stage", t: "TEXT", note: "CHECK: pipeline | signed | active | closed_won | closed_lost | cancelled" },
+      { n: "contract_value_usd", t: "REAL", note: "R8 : source du ratio ACV / Staffed FTE" },
+      { n: "contract_start_date", t: "TEXT" },
+      { n: "contract_end_date", t: "TEXT" },
+      { n: "exclusive_focus", t: "INTEGER", note: "Verrou war-room (0/1)" },
+      { n: "priority_override", t: "INTEGER" },
+      { n: "created_at / updated_at", t: "TEXT", note: "updated_at utilisé pour le verrou optimiste (HTTP 409)" },
+    ],
+    indexes: [],
+    rules: ["R8 : contract_value_usd est stocké ici (pas sur staffing_requests) pour empêcher le double comptage."]
+  },
+  staffing_requests: {
+    cluster: "c3", x: 1010, y: 120, w: 192, h: 148,
+    summary: "Cœur de la demande : un besoin unitaire ou une phase (workshop, scoping, delivery). Porte le statut R3, le scope R8 et les horodatages de latence.",
+    preview: ["PK id · FK project_id", "FK preceded_by_req", "kind · commercial_scope", "status · headcount · fte", "region · work_mode"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "project_id", t: "TEXT", b: ["FK"], note: "→ projects(id)" },
+      { n: "preceded_by_request_id", t: "TEXT", b: ["FK"], note: "→ staffing_requests(id) · chaînage R1 (scoping → delivery)" },
+      { n: "kind", t: "TEXT", note: "CHECK: workshop | scoping | delivery" },
+      { n: "commercial_scope", t: "TEXT", note: "R8 CHECK: customer_contract | pre_sales | internal" },
+      { n: "status", t: "TEXT", note: "CHECK: needs_info | ready | proposed | partial | confirmed | unfilled | cancelled" },
+      { n: "headcount_needed", t: "INTEGER", note: "CHECK (>= 1)" },
+      { n: "fte_per_slot", t: "REAL", note: "CHECK (0..1) · R2: workshop remote=0.0, hard_onsite=0.5" },
+      { n: "adhoc_hours", t: "REAL", note: "Pour les workshops 1h" },
+      { n: "start_date / end_date", t: "TEXT" },
+      { n: "workshop_datetime_utc", t: "TEXT" },
+      { n: "region", t: "TEXT", note: "CHECK: EMEA | NA | APAC | LATAM | GLOBAL" },
+      { n: "city / work_mode", t: "TEXT", note: "work_mode: remote_ok | hybrid | hard_onsite" },
+      { n: "min_seniority", t: "TEXT", note: "CHECK: mid | senior | staff | principal" },
+      { n: "exclusive_focus", t: "INTEGER", note: "R4 : bloque les autres affectations concurrentes" },
+      { n: "missing_blocking_fields_json", t: "TEXT", note: "R3 : bloque le passage à ready tant que non vide" },
+      { n: "assumed_defaults / warnings", t: "TEXT", note: "JSON traçabilité des défauts & alertes non bloquantes" },
+      { n: "ready_at / confirmed_at / unfilled_since", t: "TEXT", note: "Mesure la latence systémique KPI Leadership" },
+    ],
+    indexes: ["idx_requests_status_region(status, region, start_date, end_date)", "idx_requests_project(project_id)"],
+    rules: ["R1 : plusieurs phases liées par preceded_by_request_id.", "R3 : reste needs_info tant que des champs bloquants manquent.", "P0.3 : reste compté en Unfilled Demand en ready ET proposed jusqu'à confirmed."]
+  },
+
+  // Cluster 4: Plans & Allocations
+  staffing_plans: {
+    cluster: "c4", x: 1010, y: 356, w: 192, h: 112,
+    summary: "Proposition de staffing nommée (Plan A ou Plan B1–B4) générée en 0-LLM, avec suivi de validation Account Lead (Staff-First → Auto-Confirm).",
+    preview: ["PK id · FK request_id", "strategy (A / B1..B4)", "requested vs proposed dates", "al_approval_status"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "request_id", t: "TEXT", b: ["FK"], note: "→ staffing_requests(id)" },
+      { n: "strategy", t: "TEXT", note: "CHECK: nominal | relay | senior_advisor | complementary_pair | date_shift | cross_region | upgrade_rescan" },
+      { n: "title / rationale_md", t: "TEXT", note: "R9 : rationale_md caché dans les vues AL" },
+      { n: "requested_start / end_date", t: "TEXT", note: "Fenêtre demandée d'origine (comparaison Plan B3)" },
+      { n: "proposed_start / end_date", t: "TEXT", note: "Fenêtre proposée (peut différer sur Plan B3 date_shift)" },
+      { n: "fit_score", t: "REAL" },
+      { n: "client_brief_draft", t: "TEXT" },
+      { n: "al_approval_status", t: "TEXT", note: "CHECK: draft | sent_to_al | approved | bypassed_by_sm | rejected | superseded" },
+      { n: "al_rejection_reason / decided_at", t: "TEXT" },
+    ],
+    indexes: [],
+    rules: ["R6 : 7 stratégies déterministes (0 LLM).", "P1.5 : une confirmation forcée SM écrit bypassed_by_sm, jamais approved."]
+  },
+  allocations: {
+    cluster: "c4", x: 642, y: 368, w: 224, h: 162,
+    summary: "Pivot opérationnel reliant un spécialiste, une demande et un plan sur un slot et une fenêtre de dates. Porte toute l'immutabilité R7.",
+    preview: ["PK id · FK person_id", "FK request_id · plan_id", "FK cutover_from_alloc", "slot_index · fte · role", "status · staff_approval", "completed_commercial_*"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "request_id", t: "TEXT", b: ["FK"], note: "→ staffing_requests(id)" },
+      { n: "plan_id", t: "TEXT", b: ["FK"], note: "→ staffing_plans(id)" },
+      { n: "person_id", t: "TEXT", b: ["FK"], note: "→ people(id)" },
+      { n: "slot_index", t: "INTEGER", note: "1..headcount_needed (relais 1B & remplacements 1E)" },
+      { n: "start_date / end_date", t: "TEXT", note: "CHECK (end_date >= start_date)" },
+      { n: "allocated_fte", t: "REAL", note: "CHECK (0..1) · R5: somme confirmée <= 1.0 FTE/jour" },
+      { n: "adhoc_hours", t: "REAL" },
+      { n: "role_in_slot", t: "TEXT", note: "CHECK: primary | relay_outgoing | relay_incoming | senior_advisor | support" },
+      { n: "is_handover_overlap", t: "INTEGER", note: "Marque la période de passation relais (1B)" },
+      { n: "status", t: "TEXT", note: "CHECK: draft | proposed | confirmed | completed | released | cancelled" },
+      { n: "staff_approval_status", t: "TEXT", note: "CHECK: pending | approved | declined_with_constraint" },
+      { n: "staff_feedback", t: "TEXT", note: "R9 : strictement masqué côté Account Lead" },
+      { n: "cutover_from_allocation_id", t: "TEXT", b: ["FK"], note: "→ allocations(id) · traçabilité remplacement R7" },
+      { n: "completed_commercial_scope", t: "TEXT", note: "R8 : fige le scope commercial de l'historique réalisé" },
+      { n: "completed_contract_start/end", t: "TEXT", note: "R8 : fige les dates contrat lors d'une conversion mid-flight" },
+    ],
+    indexes: ["idx_allocations_person_active(person_id, status, start_date, end_date)", "idx_allocations_request_slot(request_id, slot_index, status)"],
+    rules: ["R5 : validation atomique <= 1.0 FTE en BEGIN IMMEDIATE.", "R7 : le passé passe en completed, jamais supprimé ; le futur est libéré en released."]
+  },
+
+  // Cluster 5: Briefs, Threads, Alerts & Audit
+  briefs: {
+    cluster: "c5", x: 34, y: 632, w: 200, h: 112,
+    summary: "Brouillons générés par T4 (client externe, mission interne, handover relais) avec visibilité cloisonnée R9 et relecture obligatoire.",
+    preview: ["PK id · FK project_id", "FK request_id · person_id", "recipient_role", "audience_visibility (R9)"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "project_id", t: "TEXT", b: ["FK"], note: "→ projects(id)" },
+      { n: "request_id", t: "TEXT", b: ["FK"], note: "→ staffing_requests(id)" },
+      { n: "recipient_person_id", t: "TEXT", b: ["FK"], note: "→ people(id) · null pour client_external" },
+      { n: "recipient_role", t: "TEXT", note: "CHECK: client_external | staff_mission | staff_handover" },
+      { n: "audience_visibility", t: "TEXT", note: "R9 CHECK: external_safe | internal_only" },
+      { n: "content_md / version", t: "TEXT / INT" },
+    ],
+    indexes: [],
+    rules: ["R9 : filtrage SQL sur audience_visibility='external_safe' pour les vues AL + scanner DLP Layer-3 avant persistance."]
+  },
+  conversation_threads: {
+    cluster: "c5", x: 274, y: 632, w: 222, h: 124,
+    summary: "Fils de discussion unifiés Web & Slack reliant messages humains/IA à un projet, une allocation (check-in) ou une alerte leadership.",
+    preview: ["PK id · thread_purpose", "FK project · alloc · person", "FK alert_id", "channel_type · slack_ts"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "thread_purpose", t: "TEXT", note: "CHECK: al_intake | staff_checkin | leadership_alert" },
+      { n: "project_id", t: "TEXT", b: ["FK"], note: "→ projects(id)" },
+      { n: "allocation_id", t: "TEXT", b: ["FK"], note: "→ allocations(id)" },
+      { n: "person_id", t: "TEXT", b: ["FK"], note: "→ people(id)" },
+      { n: "alert_id", t: "TEXT", b: ["FK"], note: "→ leadership_alerts(id)" },
+      { n: "channel_type", t: "TEXT", note: "CHECK: slack | web_simulator" },
+      { n: "external_channel_id / ts", t: "TEXT", note: "Corrélation exacte avec un thread Slack live" },
+    ],
+    indexes: [],
+    rules: ["Supporte le mode dual-channel Web + Slack Socket Mode sans dupliquer l'état conversationnel."]
+  },
+  thread_messages: {
+    cluster: "c5", x: 540, y: 638, w: 196, h: 108,
+    summary: "Messages individuels d'un conversation_thread, incluant le payload structuré renvoyé par les agents Mistral.",
+    preview: ["PK id · FK thread_id", "sender_role · sender_name", "content", "structured_payload"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "thread_id", t: "TEXT", b: ["FK"], note: "→ conversation_threads(id)" },
+      { n: "sender_role", t: "TEXT", note: "CHECK: account_lead | staffing_manager | staff | leadership | assistant" },
+      { n: "sender_name", t: "TEXT" },
+      { n: "content", t: "TEXT" },
+      { n: "structured_payload", t: "TEXT", note: "JSON trace extraction/patch/cutover" },
+      { n: "external_message_ts", t: "TEXT" },
+    ],
+    indexes: [],
+    rules: ["Les 6 derniers messages servent d'historique multi-tours (protégé par XML spotlighting)."]
+  },
+  leadership_alerts: {
+    cluster: "c5", x: 780, y: 632, w: 204, h: 112,
+    summary: "Alertes proactives de pénurie, tension régionale ou pic de latence remontées au VP Leadership + directives en réponse.",
+    preview: ["PK id · alert_type", "region · severity", "status (open/actioned)", "directive_note"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "alert_type", t: "TEXT", note: "CHECK: unfilled_threshold | regional_tension | staffing_latency_spike | weekly_digest" },
+      { n: "region", t: "TEXT" },
+      { n: "severity", t: "TEXT", note: "CHECK: warning | critical" },
+      { n: "summary_md / metrics_snapshot", t: "TEXT" },
+      { n: "status", t: "TEXT", note: "CHECK: open | acknowledged | actioned" },
+      { n: "directive_note", t: "TEXT", note: "Décision VP Leadership (ex: autoriser sous-traitance / shift)" },
+      { n: "delivered_via", t: "TEXT", note: "CHECK: slack | web | both" },
+    ],
+    indexes: [],
+    rules: ["Auto-clôturée proprement si la demande en pénurie est finalement modifiée ou staffée."]
+  },
+  activity_log: {
+    cluster: "c5", x: 1020, y: 638, w: 186, h: 108,
+    summary: "Journal d'audit append-only de chaque transition métier, collision R5, confirmation forcée SM et appel LLM.",
+    preview: ["PK id", "entity_type · entity_id", "event_type", "actor_role · payload"],
+    cols: [
+      { n: "id", t: "TEXT", b: ["PK"] },
+      { n: "entity_type", t: "TEXT", note: "CHECK: project | request | allocation | plan | alert" },
+      { n: "entity_id", t: "TEXT", note: "Référence polymorphe vers l'entité concernée" },
+      { n: "event_type", t: "TEXT", note: "Ex: COLLISION_SUPERSEDED, SM_FORCED_CONFIRM_OVERRIDE" },
+      { n: "actor_role", t: "TEXT" },
+      { n: "payload_json", t: "TEXT" },
+    ],
+    indexes: [],
+    rules: ["P1.5 : journalise SM_FORCED_CONFIRM_OVERRIDE avec la liste exacte des allocations encore en pending."]
+  }
+};
+
+// Directed Foreign Keys: from (child with FK) -> to (parent PK)
+const EDGES = [
+  { from: "job_skills", to: "jobs", col: "job_id" },
+  { from: "job_skills", to: "skills", col: "skill_id" },
+  { from: "person_skills", to: "people", col: "person_id" },
+  { from: "person_skills", to: "skills", col: "skill_id" },
+  { from: "person_languages", to: "people", col: "person_id" },
+  { from: "person_languages", to: "languages", col: "language_code" },
+  { from: "people_fts", to: "people", col: "person_id (FTS5)" },
+  { from: "time_off", to: "people", col: "person_id" },
+
+  { from: "staffing_requests", to: "projects", col: "project_id" },
+  { from: "staffing_requests", to: "staffing_requests", col: "preceded_by_request_id", self: true },
+  { from: "request_skills", to: "staffing_requests", col: "request_id" },
+  { from: "request_skills", to: "skills", col: "skill_id" },
+  { from: "request_languages", to: "staffing_requests", col: "request_id" },
+  { from: "request_languages", to: "languages", col: "language_code" },
+
+  { from: "staffing_plans", to: "staffing_requests", col: "request_id" },
+  { from: "allocations", to: "staffing_requests", col: "request_id" },
+  { from: "allocations", to: "staffing_plans", col: "plan_id" },
+  { from: "allocations", to: "people", col: "person_id" },
+  { from: "allocations", to: "allocations", col: "cutover_from_allocation_id", self: true },
+
+  { from: "briefs", to: "projects", col: "project_id" },
+  { from: "briefs", to: "staffing_requests", col: "request_id" },
+  { from: "briefs", to: "people", col: "recipient_person_id" },
+  { from: "conversation_threads", to: "projects", col: "project_id" },
+  { from: "conversation_threads", to: "allocations", col: "allocation_id" },
+  { from: "conversation_threads", to: "people", col: "person_id" },
+  { from: "conversation_threads", to: "leadership_alerts", col: "alert_id" },
+  { from: "thread_messages", to: "conversation_threads", col: "thread_id" },
+];
+
+let selectedId = "staffing_requests";
+let currentFilter = "all";
+let searchTerm = "";
+
+function anchorPoints(a, b) {
+  const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+  const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+  const dx = bx - ax, dy = by - ay;
+  let x1, y1, x2, y2;
+  if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+    x1 = dx > 0 ? a.x + a.w : a.x;
+    y1 = ay;
+    x2 = dx > 0 ? b.x : b.x + b.w;
+    y2 = by;
+    const cx = (x1 + x2) / 2;
+    return `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
+  } else {
+    x1 = ax;
+    y1 = dy > 0 ? a.y + a.h : a.y;
+    x2 = bx;
+    y2 = dy > 0 ? b.y : b.y + b.h;
+    const cy = (y1 + y2) / 2;
+    return `M ${x1} ${y1} C ${x1} ${cy}, ${x2} ${cy}, ${x2} ${y2}`;
+  }
+}
+
+function selfLoopPath(t) {
+  const x1 = t.x + t.w - 22, y1 = t.y;
+  const x2 = t.x + t.w, y2 = t.y + 22;
+  return `M ${x1} ${y1} C ${x1} ${y1 - 28}, ${x2 + 28} ${y2}, ${x2} ${y2}`;
+}
+
+function buildSVG() {
+  const edgesLayer = document.getElementById("edgesLayer");
+  const nodesLayer = document.getElementById("nodesLayer");
+  const ns = "http://www.w3.org/2000/svg";
+
+  EDGES.forEach((e, idx) => {
+    const path = document.createElementNS(ns, "path");
+    const a = TABLES[e.from], b = TABLES[e.to];
+    path.setAttribute("d", e.self ? selfLoopPath(a) : anchorPoints(a, b));
+    path.setAttribute("class", "fk-edge");
+    path.setAttribute("id", `edge-${idx}`);
+    path.setAttribute("marker-end", "url(#arr-dim)");
+    edgesLayer.appendChild(path);
+  });
+
+  Object.entries(TABLES).forEach(([id, t]) => {
+    const color = CLUSTERS[t.cluster].color;
+    const g = document.createElementNS(ns, "g");
+    g.setAttribute("class", "tbl-node");
+    g.setAttribute("id", `node-${id}`);
+    g.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      selectTable(id);
+    });
+
+    const rect = document.createElementNS(ns, "rect");
+    rect.setAttribute("class", "card-bg");
+    rect.setAttribute("x", t.x);
+    rect.setAttribute("y", t.y);
+    rect.setAttribute("width", t.w);
+    rect.setAttribute("height", t.h);
+    rect.setAttribute("stroke", color);
+    g.appendChild(rect);
+
+    // Header band
+    const hdr = document.createElementNS(ns, "rect");
+    hdr.setAttribute("x", t.x);
+    hdr.setAttribute("y", t.y);
+    hdr.setAttribute("width", t.w);
+    hdr.setAttribute("height", 24);
+    hdr.setAttribute("rx", 9);
+    hdr.setAttribute("fill", color);
+    hdr.setAttribute("fill-opacity", "0.17");
+    g.appendChild(hdr);
+
+    const title = document.createElementNS(ns, "text");
+    title.setAttribute("class", "tbl-name");
+    title.setAttribute("x", t.x + 10);
+    title.setAttribute("y", t.y + 16);
+    title.textContent = id;
+    g.appendChild(title);
+
+    t.preview.forEach((line, i) => {
+      const col = document.createElementNS(ns, "text");
+      let cls = "tbl-col";
+      if (line.startsWith("PK")) cls += " tbl-col-pk";
+      else if (line.startsWith("FK")) cls += " tbl-col-fk";
+      col.setAttribute("class", cls);
+      col.setAttribute("x", t.x + 10);
+      col.setAttribute("y", t.y + 40 + i * 15);
+      col.textContent = line;
+      g.appendChild(col);
+    });
+
+    nodesLayer.appendChild(g);
+  });
+}
+
+function getActiveSet() {
+  const allIds = Object.keys(TABLES);
+  if (searchTerm) {
+    const q = searchTerm.toLowerCase();
+    return new Set(allIds.filter(id => {
+      const t = TABLES[id];
+      if (id.toLowerCase().includes(q) || t.summary.toLowerCase().includes(q)) return true;
+      return t.cols.some(c => c.n.toLowerCase().includes(q) || (c.note && c.note.toLowerCase().includes(q)));
+    }));
+  }
+  if (currentFilter === "all") return new Set(allIds);
+  if (CLUSTERS[currentFilter]) return new Set(allIds.filter(id => TABLES[id].cluster === currentFilter));
+  if (FLOWS[currentFilter]) return new Set(FLOWS[currentFilter]);
+  return new Set(allIds);
+}
+
+function updateVisuals() {
+  const filterSet = getActiveSet();
+  const related = new Set();
+  if (selectedId && !searchTerm) {
+    related.add(selectedId);
+    EDGES.forEach(e => {
+      if (e.from === selectedId) related.add(e.to);
+      if (e.to === selectedId) related.add(e.from);
+    });
+  }
+
+  Object.keys(TABLES).forEach(id => {
+    const el = document.getElementById(`node-${id}`);
+    el.classList.remove("selected", "dimmed", "match-hit");
+    if (searchTerm) {
+      if (filterSet.has(id)) el.classList.add("match-hit");
+      else el.classList.add("dimmed");
+      if (id === selectedId) el.classList.add("selected");
+    } else if (selectedId) {
+      if (id === selectedId) el.classList.add("selected");
+      else if (!related.has(id) || (currentFilter !== "all" && !filterSet.has(id))) {
+        el.classList.add("dimmed");
+      }
+    } else if (currentFilter !== "all" && !filterSet.has(id)) {
+      el.classList.add("dimmed");
+    }
+  });
+
+  EDGES.forEach((e, idx) => {
+    const el = document.getElementById(`edge-${idx}`);
+    el.classList.remove("dimmed", "out-lit", "in-lit", "self-lit", "flow-lit");
+    el.setAttribute("marker-end", "url(#arr-dim)");
+
+    if (searchTerm) {
+      if (filterSet.has(e.from) && filterSet.has(e.to)) el.classList.add("flow-lit");
+      else el.classList.add("dimmed");
+      return;
+    }
+
+    if (selectedId) {
+      if (e.self && e.from === selectedId) {
+        el.classList.add("self-lit");
+        el.setAttribute("marker-end", "url(#arr-self)");
+      } else if (e.from === selectedId) {
+        el.classList.add("out-lit");
+        el.setAttribute("marker-end", "url(#arr-out)");
+      } else if (e.to === selectedId) {
+        el.classList.add("in-lit");
+        el.setAttribute("marker-end", "url(#arr-in)");
+      } else {
+        el.classList.add("dimmed");
+      }
+    } else if (currentFilter !== "all") {
+      if (filterSet.has(e.from) && filterSet.has(e.to)) el.classList.add("flow-lit");
+      else el.classList.add("dimmed");
+    }
+  });
+
+  const statusEl = document.getElementById("statusMsg");
+  if (searchTerm) {
+    statusEl.innerHTML = `<strong>Recherche "${searchTerm}" :</strong> ${filterSet.size} table(s) correspondante(s) surlignée(s) en jaune.`;
+  } else if (selectedId) {
+    const outs = EDGES.filter(e => e.from === selectedId && !e.self).length;
+    const ins = EDGES.filter(e => e.to === selectedId && !e.self).length;
+    statusEl.innerHTML = `<strong>${selectedId}</strong> sélectionnée : ${outs} FK sortante(s) · ${ins} FK entrante(s). Clique sur le fond pour tout afficher.`;
+  } else {
+    statusEl.innerHTML = `<strong>Vue globale :</strong> clique sur une table pour éclairer ses relations et inspecter ses colonnes.`;
+  }
+}
+
+function renderInspector(id) {
+  const pane = document.getElementById("inspector");
+  if (!id || !TABLES[id]) {
+    pane.innerHTML = `<div class="insp-kicker" style="color:var(--orange)">Inspecteur de table</div>
+      <h2 class="insp-title">Sélectionne une table</h2>
+      <p class="insp-desc">Clique sur n'importe laquelle des 19 tables (ou <code>people_fts</code>) dans le schéma à gauche pour afficher ses colonnes, contraintes <code>CHECK</code>, clés étrangères cliquables et règles métier.</p>`;
+    return;
+  }
+  const t = TABLES[id];
+  const cl = CLUSTERS[t.cluster];
+  const outs = EDGES.filter(e => e.from === id);
+  const ins = EDGES.filter(e => e.to === id && !e.self);
+
+  const colsHtml = t.cols.map(c => {
+    const badges = (c.b || []).map(k => {
+      const cls = k === "PK" ? "cb-pk" : k === "FK" ? "cb-fk" : k === "UK" ? "cb-uk" : "cb-fts";
+      return `<span class="cbadge ${cls}">${k}</span>`;
+    }).join("");
+    return `<div class="col-row">
+      <div class="col-top">
+        <span class="col-name">${c.n}</span>
+        <span class="col-badges">${badges}<span class="col-type">${c.t}</span></span>
+      </div>
+      ${c.note ? `<div class="col-note">${c.note}</div>` : ""}
+    </div>`;
+  }).join("");
+
+  const outsHtml = outs.length
+    ? outs.map(e => `<button class="rel-btn out" onclick="selectTable('${e.to}')">&rarr; ${e.to} (${e.col})</button>`).join("")
+    : `<span style="font-size:12px;color:var(--muted)">Aucune FK sortante (table racine)</span>`;
+
+  const insHtml = ins.length
+    ? ins.map(e => `<button class="rel-btn in" onclick="selectTable('${e.from}')">&larr; ${e.from}.${e.col}</button>`).join("")
+    : `<span style="font-size:12px;color:var(--muted)">Aucune table enfant directe</span>`;
+
+  const idxHtml = t.indexes.length
+    ? t.indexes.map(x => `<span class="idx-pill">${x}</span>`).join("")
+    : `<span style="font-size:12px;color:var(--muted)">PK / UNIQUE uniquement</span>`;
+
+  const rulesHtml = t.rules.map(r => `<li>${r}</li>`).join("");
+
+  pane.innerHTML = `
+    <div class="insp-kicker" style="color:${cl.color}">${cl.name}</div>
+    <h2 class="insp-title">${id}</h2>
+    <p class="insp-desc">${t.summary}</p>
+
+    <div class="insp-sec">
+      <h4>Relations (cliquables)</h4>
+      <div style="font-size:11px;color:#7dd3fc;margin-bottom:5px;font-weight:700">Référence (FK sortantes) :</div>
+      <div class="rel-links" style="margin-bottom:10px">${outsHtml}</div>
+      <div style="font-size:11px;color:#6ee7b7;margin-bottom:5px;font-weight:700">Référencée par (tables enfants) :</div>
+      <div class="rel-links">${insHtml}</div>
+    </div>
+
+    <div class="insp-sec">
+      <h4>Colonnes &amp; Contraintes (${t.cols.length})</h4>
+      <div class="col-list">${colsHtml}</div>
+    </div>
+
+    <div class="insp-sec">
+      <h4>Règles Métier &amp; Architecture</h4>
+      <ul class="rule-list">${rulesHtml}</ul>
+    </div>
+
+    <div class="insp-sec">
+      <h4>Index SQL</h4>
+      <div>${idxHtml}</div>
+    </div>
+  `;
+}
+
+function selectTable(id) {
+  selectedId = id;
+  renderInspector(id);
+  updateVisuals();
+}
+
+function clearSelection() {
+  selectedId = null;
+  renderInspector(null);
+  updateVisuals();
+}
+
+function setFilter(f, btn) {
+  currentFilter = f;
+  document.querySelectorAll(".pill-btn").forEach(b => b.classList.remove("active"));
+  btn.classList.add("active");
+  if (f !== "all") selectedId = null;
+  renderInspector(selectedId);
+  updateVisuals();
+}
+
+document.getElementById("searchInput").addEventListener("input", (e) => {
+  searchTerm = e.target.value.trim();
+  updateVisuals();
+});
+
+buildSVG();
+renderInspector(selectedId);
+updateVisuals();
+</script>
+</body>
+</html>
