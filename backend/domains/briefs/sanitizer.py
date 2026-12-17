@@ -151,7 +151,7 @@ _DLP_RATE_RE = re.compile(
     re.IGNORECASE,
 )
 _DLP_MEDICAL_RE = re.compile(
-    r"\b(?:burnout|burn-out|chemotherapy|surgery|depression|sick leave|arrêt maladie|congé maladie|medical leave|medical|médical|hospitali[sz])\b",
+    r"\b(?:burnout|burn-out|chemotherapy|surgery|depression|sick leave|arrêt maladie|congé maladie|medical leave|medical|médical|hospitali[sz][a-zà-ÿ]*)\b",
     re.IGNORECASE,
 )
 _DLP_INTERNAL_TAG_RE = re.compile(
@@ -179,18 +179,18 @@ def scan_brief_for_leaks(
         hits.append("dlp_medical_detail_leak")
     if _DLP_INTERNAL_TAG_RE.search(text):
         hits.append("dlp_prompt_tag_leak")
-    if brief_type == "client_external":
-        low = text.lower()
-        for other in other_customer_names or []:
-            clean = other.strip()
-            low_clean = clean.lower()
-            if (
-                len(clean) >= 2
-                and low_clean not in _DLP_SHORT_STOPWORDS
-                and low_clean not in ("unnamed customer", "internal")
-                and re.search(rf"\b{re.escape(low_clean)}\b", low)
-            ):
-                hits.append(f"dlp_competing_customer_leak:{clean}")
+    _ = brief_type
+    low = text.lower()
+    for other in other_customer_names or []:
+        clean = other.strip()
+        low_clean = clean.lower()
+        if (
+            len(clean) >= 2
+            and low_clean not in _DLP_SHORT_STOPWORDS
+            and low_clean not in ("unnamed customer", "internal")
+            and re.search(rf"\b{re.escape(low_clean)}\b", low)
+        ):
+            hits.append(f"dlp_competing_customer_leak:{clean}")
     return _dedupe_preserve(hits)
 
 

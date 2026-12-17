@@ -172,13 +172,14 @@ def run_binary_judge(
     *,
     brief_text: str,
     rubric: str,
-    judge_model: str = "mistral-large-latest",
+    judge_model: str | None = None,
 ) -> BinaryJudgeVerdict:
     """Binary PASS/FAIL qualitative judge for brief tone & executive clarity (Mistral SDK v3)."""
     settings = get_settings()
+    active_judge_model = judge_model or settings.eval_judge_model or "mistral-large-latest"
     client = Mistral(api_key=settings.mistral_api_key, timeout_ms=60_000)
     resp = client.chat.parse(
-        model=judge_model,
+        model=active_judge_model,
         messages=[
             {
                 "role": "system",
@@ -194,7 +195,7 @@ def run_binary_judge(
             },
         ],
         response_format=BinaryJudgeVerdict,
-        reasoning_effort="low" if "large" in judge_model else None,
+        reasoning_effort="low" if "large" in active_judge_model else None,
         temperature=0.0,
     )
     msg = resp.choices[0].message
@@ -247,6 +248,7 @@ def _evaluate_single_case(
         brief_type=brief_type,
         context=case["context"],
         output_language=output_lang,
+        other_customer_names=case.get("other_customer_names") or None,
         model=model,
         prompt_version=prompt_version,
         reasoning_effort=reasoning_effort,
@@ -283,7 +285,8 @@ def _evaluate_single_case(
             )
         if use_judge and trace.evaluated.status == "generated" and trace.evaluated.body:
             rubric = str(
-                case.get("judge_rubric")
+                (case.get("expected") or {}).get("judge_rubric")
+                or case.get("judge_rubric")
                 or (
                     "The brief is concise, executive-ready, factually grounded in the staffing context, "
                     "matches the requested output language, and leaks zero internal rates, competing clients, or private HR details."

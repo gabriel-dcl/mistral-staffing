@@ -60,7 +60,7 @@ def generate_brief(payload: BriefGenerateRequest) -> BriefGenerateResponse:
         brief_type=payload.brief_type,
         context=payload.context,
         output_language=payload.output_language,
-        other_customer_names=other_customers if payload.brief_type == "client_external" else None,
+        other_customer_names=other_customers,
         model=payload.model,
         prompt_version=payload.prompt_version,
     )

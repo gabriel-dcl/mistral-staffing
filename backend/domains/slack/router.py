@@ -66,7 +66,17 @@ def slack_status() -> dict[str, Any]:
     return get_slack_runtime_status()
 
 
-_PRIVATE_OUTBOX_KINDS = frozenset({"staff_checkin", "staff_mission", "staff_handover"})
+_LIVE_PUBLIC_OUTBOX_KINDS = frozenset(
+    {
+        "al_approval",
+        "al_decision_resolved",
+        "plan_confirmed",
+        "client_brief",
+        "intake_thinking",
+        "intake_reply",
+        "slash_command_anchor",
+    }
+)
 
 
 def _require_simulator_mode() -> None:
@@ -80,11 +90,16 @@ def _require_simulator_mode() -> None:
 
 @router.get("/outbox")
 def slack_outbox(limit: int = Query(default=50, ge=1, le=200)) -> dict[str, Any]:
-    """Inspect recorded outbound Slack Block Kit messages, updates, and modals (private DMs redacted in live mode)."""
+    """Inspect recorded outbound Slack Block Kit messages (strict public allowlist in live mode)."""
     tx = get_slack_transport()
-    items = tx.list_outbox(limit=limit)
     if tx.mode == "live_socket_mode":
-        items = [m for m in items if str((m.get("metadata") or {}).get("kind") or "") not in _PRIVATE_OUTBOX_KINDS]
+        items = [
+            m
+            for m in tx.list_outbox(limit=200)
+            if str((m.get("metadata") or {}).get("kind") or "") in _LIVE_PUBLIC_OUTBOX_KINDS
+        ][-limit:]
+    else:
+        items = tx.list_outbox(limit=limit)
     return {"mode": tx.mode, "count": len(items), "messages": items}
 
 

@@ -231,6 +231,7 @@ def _evaluate_single_case(
             brief_type=case["brief_type"],
             context=case["context"],
             output_language=case.get("output_language", "en"),
+            other_customer_names=case.get("other_customer_names") or None,
             model=model,
             prompt_version="v1",
             reasoning_effort=eff_reasoning,

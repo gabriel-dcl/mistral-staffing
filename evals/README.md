@@ -74,7 +74,7 @@ Each journey boots an isolated temporary SQLite DB seeded with 420 specialists (
 uv run python -m evals.e2e_live_journeys
 
 # Run specific journeys:
-uv run python -m evals.e2e_live_journeys --journeys e2e_05 e2e_11 e2e_52
+uv run python -m evals.e2e_live_journeys --only e2e_05 e2e_11 e2e_52
 ```
 
 ---

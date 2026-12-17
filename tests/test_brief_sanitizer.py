@@ -128,15 +128,15 @@ def test_brief_generate_fastapi_endpoint_integration() -> None:
     )
     with patch("backend.domains.briefs.router.BriefAgent") as mock_cls:
         mock_cls.return_value.run.return_value = fake_trace
-        client = TestClient(app)
-        resp = client.post(
-            "/api/briefs/generate",
-            json={
-                "brief_type": "client_external",
-                "output_language": "en",
-                "context": {"customer_name": "Customer X"},
-            },
-        )
+        with TestClient(app) as client:
+            resp = client.post(
+                "/api/briefs/generate",
+                json={
+                    "brief_type": "client_external",
+                    "output_language": "en",
+                    "context": {"customer_name": "Customer X"},
+                },
+            )
     assert resp.status_code == 200
     body = resp.json()
     assert body["result"]["status"] == "generated"
@@ -196,3 +196,47 @@ def test_fts5_skill_and_job_search_unicode_folding_and_compact_payload() -> None
     assert "matches_by_query" not in jb
     job_slugs = {j["slug"] for j in jb["unique_job_profiles"]}
     assert "solutions_architect" in job_slugs or "data_engineer" in job_slugs
+
+
+def test_dlp_catches_hospitalization_inflections_and_internal_competing_clients() -> None:
+    from backend.domains.briefs.sanitizer import scan_brief_for_leaks
+
+    for word in ("hospitalized", "hospitalization", "hospitalised", "hospitalisation", "hospitalisé"):
+        hits = scan_brief_for_leaks(f"Specialist was {word} last week.", brief_type="staff_handover")
+        assert "dlp_medical_detail_leak" in hits, f"Expected DLP hit for {word!r}"
+
+    internal_hits = scan_brief_for_leaks(
+        "Pulled from OmegaBank engagement to cover handover.",
+        brief_type="staff_handover",
+        other_customer_names=["OmegaBank"],
+    )
+    assert "dlp_competing_customer_leak:OmegaBank" in internal_hits
+
+
+def test_slack_outbox_live_mode_enforces_strict_public_allowlist() -> None:
+    from backend.domains.slack.transport import (
+        RecordingDryRunTransport,
+        get_slack_transport,
+        set_slack_transport,
+    )
+
+    class _FakeLiveTransport(RecordingDryRunTransport):
+        mode = "live_socket_mode"
+
+    prev_tx = get_slack_transport()
+    live_tx = _FakeLiveTransport()
+    live_tx.post_message(channel="C-AL", text="Client approved", metadata={"kind": "al_approval"})
+    live_tx.post_message(channel="D-SP", text="Declined: sick leave", metadata={"kind": "staff_checkin_resolved"})
+    live_tx.post_message(channel="C-SM", text="SM triage", metadata={"kind": "sm_action_required"})
+    live_tx.post_message(channel="C-SM", text="Top 1 candidate", metadata={"kind": "sm_ready_request"})
+    live_tx.post_message(channel="C-VP", text="Executive KPI", metadata={"kind": "leadership_qa"})
+    live_tx.open_modal(trigger_id="T1", view={"callback_id": "modal_staff_decline_submit"})
+    try:
+        with TestClient(app) as client:
+            set_slack_transport(live_tx)
+            resp = client.get("/api/slack/outbox")
+        assert resp.status_code == 200
+        kinds = [str((m.get("metadata") or {}).get("kind") or "") for m in resp.json()["messages"]]
+        assert kinds == ["al_approval"]
+    finally:
+        set_slack_transport(prev_tx)

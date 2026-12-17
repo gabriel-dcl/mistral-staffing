@@ -313,7 +313,7 @@ def generate_and_persist_project_briefs(
             brief_type=j["brief_type"],
             context=j["context"],
             output_language=output_language,
-            other_customer_names=other_customers if j["brief_type"] == "client_external" else None,
+            other_customer_names=other_customers,
         )
 
     if len(jobs) > 1:
