@@ -47,7 +47,12 @@ def _collect_explicit_targets(
     operations: list[PatchOperation],
     num_reqs: int,
 ) -> dict[str, set[int]]:
-    """Pre-scan batch operations so cross-field interactions stay 100% order-independent."""
+    """Pre-scan the whole patch batch to record which request indices explicitly set coupled fields.
+
+    Why this exists: the LLM can emit `operations` in any order (e.g., `region="NA"` after `city="NYC"`,
+    or `replace_primary_skills` before `replace_jobs`). Knowing up-front which fields were explicitly
+    supplied prevents one operation's automatic cleanup from wiping out a sibling operation in the same turn.
+    """
     tracked: dict[str, set[int]] = {
         "city": set(),
         "fte_per_slot": set(),
@@ -67,7 +72,11 @@ def _collect_explicit_targets(
 
 
 def _apply_language_patch(req: dict[str, Any], field: str, raw_val: str | None) -> bool:
-    """Apply `clear_languages` / `remove_language` / `add_language`. Return True if handled."""
+    """Mutate `req["required_languages"]` for `clear_languages`, `remove_language`, or `add_language`.
+
+    Normalizes full language names (e.g., "German" -> "de", "Japonais" -> "ja") via `_LANGUAGE_ALIASES`
+    and parses `"code:level"` pairs (defaulting level to `"fluent"`). Returns True if `field` was handled.
+    """
     if field == "clear_languages":
         req["required_languages"] = []
         return True
@@ -106,7 +115,13 @@ def _apply_skill_patch(
     *,
     has_explicit_jobs_target: bool,
 ) -> bool:
-    """Apply skill/job/bio list mutations. Return True if handled."""
+    """Mutate skill, job-profile, and FTS5 bio-keyword lists on a single request.
+
+    Handles `add_primary_skill`, `remove_primary_skill`, `replace_primary_skills`, `replace_jobs`,
+    `add_emerging_skill`, `add_adjacent_skill`, and `add_bio_keyword`. On a full skill pivot
+    (`replace_primary_skills`), clears stale `emerging_skills` and also clears `matched_job_slugs`
+    unless `replace_jobs` was explicitly provided in the same batch. Returns True if handled.
+    """
     if field == "add_primary_skill" and raw_val:
         req["primary_skill_slugs"] = dedupe_preserve(
             list(req.get("primary_skill_slugs") or []) + parse_csv_slugs(raw_val)
@@ -155,7 +170,15 @@ def _apply_request_patch_op(
     raw_val: str | None,
     explicit_targets: dict[str, set[int]],
 ) -> None:
-    """Apply one atomic field update onto a single request dictionary."""
+    """Apply one atomic field mutation onto a single request dict, enforcing coupled domain invariants.
+
+    Delegates language/skill list ops first, then updates scalar fields (`kind`, `commercial_scope`,
+    `headcount_needed`, `fte_per_slot`, `adhoc_hours`, dates, `region`, `work_mode`, `city`, `min_seniority`)
+    while maintaining cross-field consistency:
+    - `kind` pivot (`delivery` <-> `workshop`/`scoping`): updates default `commercial_scope` (R8) and resets stale FTE.
+    - `region` change / `GLOBAL`: clears stale `city` unless a new city is also supplied in the same batch.
+    - `work_mode` switch on workshops (R2): `remote_ok` clears `city` & resets `0.5 -> 0.0 FTE`; `hard_onsite` sets `0.5 FTE`.
+    """
     if _apply_language_patch(req, field, raw_val):
         return
     if _apply_skill_patch(
@@ -217,7 +240,17 @@ def apply_correction_patch(
     prior_state: dict[str, Any],
     patch: LLMCorrectionPatch,
 ) -> LLMIntakeExtraction:
-    """Deterministically apply an order-independent `LLMCorrectionPatch` onto authoritative `prior_state`."""
+    """Entrypoint: merge an `LLMCorrectionPatch` (T1b diff) onto DB `prior_state` -> `LLMIntakeExtraction`.
+
+    Execution order (strictly deterministic so untouched fields & manual UI edits are preserved):
+    0. Short-circuit read-only/blocked intents (`question_about_request`, `off_topic`, `analytics_redirect`,
+       `unsafe_or_rejected`) with `requests=[]` (zero mutations).
+    1. Apply every `PatchOperation` using ORIGINAL 0-based indices (project-level fields, `exclusive_focus`,
+       or per-request updates via `_apply_request_patch_op`).
+    2. Drop indices listed in `remove_request_indices` and reset broken `preceded_by_index` links.
+    3. Re-validate surviving requests + append `add_requests`, tagging `all_requests_cancelled` (if all
+       phases were dropped) or `no_op_confirmation` (if zero mutations were emitted) for `rules.py`.
+    """
     if patch.intent in ("question_about_request", "off_topic", "analytics_redirect", "unsafe_or_rejected"):
         is_qa = patch.intent == "question_about_request"
         return LLMIntakeExtraction(
