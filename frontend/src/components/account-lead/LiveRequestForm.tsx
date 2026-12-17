@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, Loader2, Sparkles, X } from "lucide-react";
 import { api } from "../../api/client";
+import { extractRequestSkills } from "../../state/requestEditor";
 import type {
   PatchRequestPayload,
   ProjectQueueItem,
@@ -45,20 +46,6 @@ interface FormDraft {
   skills: string[];
 }
 
-function extractRequestSkills(req: RequestItem): string[] {
-  const fromExp = [
-    ...(req.search_expansion?.explicit_primary_skills ?? []),
-    ...(req.search_expansion?.emerging_skills ?? []),
-  ];
-  if (fromExp.length > 0) return Array.from(new Set(fromExp));
-  if (req.skills_summary) {
-    return req.skills_summary
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }
-  return [];
-}
 
 function buildDraft(project: ProjectQueueItem | null, req: RequestItem | null): FormDraft {
   if (!req) {

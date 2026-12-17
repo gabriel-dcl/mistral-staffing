@@ -8,6 +8,7 @@ T2 Change-of-Plan & R7 Cutovers, T4 Briefs, and R8/R9 Analytics KPIs.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -600,6 +601,13 @@ def test_e2e_t2_change_fte_r5_block_keeps_request_fte_and_valid_raise_supersedes
         json={"message": "Raise to 100% FTE starting March 16", "reference_date": "2026-03-10"},
     ).json()
     assert "replan_options" not in res_blk["applied"]
+    assert res_blk["applied"]["applied"] is False
+    assert res_blk["applied"]["status"] == "blocked"
+    assert res_blk["applied"]["action_results"] == [
+        {"action_type": "change_fte", "status": "blocked", "reason": "capacity"}
+    ]
+    assert "applied" not in res_blk["bot_message"]["content"].lower()
+    assert "BlockerCo" not in json.dumps(res_blk)
     assert "R5" in res_blk["bot_message"]["content"] or "capacity" in res_blk["bot_message"]["content"].lower()
 
     conn = connect(db_file)
@@ -797,7 +805,7 @@ def test_e2e_t2_toggle_exclusive_focus_supersedes_proposed_workshops_and_flags_c
     e2e_env: tuple[TestClient, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, db_file = e2e_env
-    _tid, pid, rid, allocs = _create_and_confirm_delivery(
+    tid, pid, rid, allocs = _create_and_confirm_delivery(
         client, monkeypatch, customer="WarRoomCo", start_date="2026-03-02", end_date="2026-04-30"
     )
     conn = connect(db_file)
@@ -827,7 +835,7 @@ def test_e2e_t2_toggle_exclusive_focus_supersedes_proposed_workshops_and_flags_c
                     )
                 ],
             )
-        ],
+        ] * 2,
     )
     res = client.post(
         f"/api/staffing/projects/{pid}/apply-change",
@@ -836,7 +844,24 @@ def test_e2e_t2_toggle_exclusive_focus_supersedes_proposed_workshops_and_flags_c
     conflicts = res["applied"]["replan_options"][rid]["exclusive_focus_conflicts"]
     assert any(c["conflicting_allocation_id"] == "ALLOC-WS2" for c in conflicts)
 
+    # Same confirmed conflict, seen through the Account Lead's channel. Check
+    # both the immediate reply and the structured payload read on a later visit.
+    al_response = client.post(
+        f"/api/intake/threads/{tid}/message",
+        json={"message": "Enter war room exclusive focus March 16", "reference_date": "2026-03-10"},
+    )
+    al_response.raise_for_status()
+    body = al_response.json()
+    assert body["applied"]["applied"] is True
     conn = connect(db_file)
+    persisted = conn.execute(
+        "SELECT content, structured_payload FROM thread_messages WHERE thread_id=? AND sender_role='assistant' ORDER BY rowid DESC LIMIT 1",
+        (tid,),
+    ).fetchone()
+    assert json.loads(persisted["structured_payload"])["applied"] == body["applied"]
+    for private_value in ("replan_options", "SideWS2", "REQ-WS2", "ALLOC-WS2"):
+        assert private_value not in json.dumps(body)
+        assert private_value not in persisted["content"] + persisted["structured_payload"]
     assert conn.execute("SELECT status FROM allocations WHERE id='ALLOC-WS1'").fetchone()[0] == "cancelled"
     assert conn.execute("SELECT exclusive_focus FROM projects WHERE id=?", (pid,)).fetchone()[0] == 1
     conn.close()
@@ -1136,12 +1161,15 @@ def test_e2e_variant_1e_handover_brief_dedup_and_r8_partial_relay_unfilled(
     _, pid, rid, _allocs = _create_and_confirm_delivery(
         client, monkeypatch, customer="HandoverCo", start_date="2026-03-02", end_date="2026-04-30", headcount=2, contract_value=400000.0
     )
+    handovers: list[dict[str, Any]] = []
 
     class _StubBriefAgent(BriefAgent):
         def __init__(self) -> None:
             pass
 
         def run(self, *, brief_type: Any, context: dict[str, Any], output_language: Any = "en", **kwargs: Any) -> BriefRunTrace:
+            if brief_type == "staff_handover":
+                handovers.append(context)
             body = f"Brief {brief_type} for {context.get('customer_name')} ({context.get('outgoing_person', '')}->{context.get('incoming_person', '')})"
             return BriefRunTrace(
                 model="stub",
@@ -1170,10 +1198,13 @@ def test_e2e_variant_1e_handover_brief_dedup_and_r8_partial_relay_unfilled(
     conn = connect(db_file)
     slot2 = conn.execute("SELECT person_id FROM allocations WHERE request_id=? AND slot_index=2", (rid,)).fetchone()
     conn.close()
-    client.post(
+    reported = client.post(
         f"/api/talent/people/{slot2['person_id']}/unavailability",
         json={"project_id": pid, "effective_date": "2026-04-06", "reason": "pto", "reference_date": "2026-03-20"},
-    ).raise_for_status()
+    )
+    reported.raise_for_status()
+    assert reported.json()["applied"]["applied"]
+    assert "replan_options" not in reported.json()["applied"]
 
     # Check R8 Unfilled Demand sees exact prorated open FTE on partial request (Apr 6-30 = 19/22 = 0.86 FTE; nominal = 1.0)!
     dash_partial = client.get("/api/analytics/dashboard?month=2026-04").json()
@@ -1200,6 +1231,11 @@ def test_e2e_variant_1e_handover_brief_dedup_and_r8_partial_relay_unfilled(
     gen2 = generate_and_persist_project_briefs(pid, output_language="fr", agent=stub)
     roles_created = [b["recipient_role"] for b in gen2["briefs"]]
     assert "staff_handover" in roles_created
+    handover, = handovers
+    assert handover["outgoing_dates"] == "2026-03-02 to 2026-04-05"
+    assert handover["incoming_dates"] == "2026-04-06 to 2026-04-30"
+    assert handover["overlap_window"].startswith("Cutover on 2026-04-06")
+    assert handover["incoming_person"] == rc["candidates"][0]["full_name"]
 
     conn = connect(db_file)
     # Stale client_external was replaced (deduped -> exactly 1!)

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Loader2, Zap } from "lucide-react";
 import { api } from "../../../api/client";
 import type { ApplyChangeResponse } from "../../../types";
+import { cutoverOutcome } from "../../../state/cutoverOutcome";
 
 interface CutoverTabProps {
   projectId: string;
@@ -67,15 +68,8 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
       const res = await api.applyChangeOnProject(projectId, t2Input.trim());
       setT2Result(res);
       setT2Input("");
-      const ev = res.evaluated;
-      const didApply = Boolean(res.applied?.applied === true);
-      if (didApply) {
-        onToast("Changement de plan appliqué (historique passé préservé) !");
-      } else if (ev.overall_status === "needs_info" || ev.clarification_question) {
-        onToast("Clarification requise avant d'appliquer le changement.", "error");
-      } else {
-        onToast("Analyse terminée — aucune modification appliquée.");
-      }
+      const outcome = cutoverOutcome(res);
+      onToast(outcome.message, outcome.kind);
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur changement de plan", "error");
@@ -97,26 +91,28 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
     const intent = ev.intent || "change_of_plan";
     const regime = ev.timing_regime || "—";
     const cutover = ev.cutover_date || "immédiat";
-    const isApplied = Boolean(applied?.applied === true);
+    const outcome = cutoverOutcome(t2Result);
 
     return (
       <div className="space-y-3 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-3.5 text-[12.5px]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-              isApplied ? "bg-[#ECFDF5] text-[#047857]" : "bg-[#FFFBEB] text-[#B45309]"
+              outcome.success ? "bg-[#ECFDF5] text-[#047857]" : "bg-[#FFFBEB] text-[#B45309]"
             }`}
           >
-            {isApplied ? "✓ Changement appliqué" : "⏳ Clarification / Sans mutation"}
+            {outcome.label}
           </span>
           <span className="font-mono-num text-[11px] text-[#6C6962]">
             {intent} · {regime} · cutover {cutover}
           </span>
         </div>
 
-        {(clarification || assistantReply) && (
+        {(outcome.kind === "error" || clarification || assistantReply) && (
           <div className="rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[12px] text-[#92400E]">
-            {clarification || assistantReply}
+            {applied?.status === "blocked" || applied?.status === "partial"
+              ? outcome.message
+              : clarification || assistantReply || outcome.message}
           </div>
         )}
 
@@ -133,6 +129,9 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
                 >
                   <span className="font-mono-num font-semibold text-[#141413]">
                     {String(act.action_type || "action")}
+                    {applied?.action_results?.[idx]?.status === "blocked" && (
+                      <span className="ml-2 text-[#B45309]">Bloqué · capacité insuffisante</span>
+                    )}
                   </span>
                   <span className="truncate text-[11.5px] text-[#6C6962]">
                     {formatActionDetails(act)}

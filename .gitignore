@@ -22,6 +22,7 @@ __pycache__/
 # Node / Vite frontend
 frontend/node_modules/
 frontend/dist/
+frontend/.test-build/
 frontend/.vite/
 
 # Eval run raw traces (keep lightweight .md summary reports tracked for docs/eval-decisions.md links)

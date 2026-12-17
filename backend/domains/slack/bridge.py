@@ -321,6 +321,12 @@ class SlackEventBridge:
         req_id = str(req_row["id"]) if req_row else None
         cut_date = str(payload.get("cutover_date") or "immédiat")
         regime = str(payload.get("timing_regime") or "pre_kickoff")
+        partial = payload.get("status") == "partial"
+        outcome = "partiellement appliqué" if partial else "appliqué"
+        instruction = (
+            "La hausse de charge est bloquée faute de capacité disponible (R5)."
+            if partial else "Vérifie les créneaux libérés ou le re-match dans le Cockpit SM."
+        )
         blocks = build_sm_action_required_blocks(
             event_kind="t2_cutover",
             customer_name=customer_name,
@@ -328,8 +334,8 @@ class SlackEventBridge:
             request_id=req_id,
             headline=f"🔄 Change of Plan (T2) · {customer_name}",
             details=(
-                f"Un changement de plan a été appliqué sur *{customer_name}* (régime `{regime}`, cutover `{cut_date}`).\n"
-                "Vérifie les créneaux libérés ou le re-match dans le Cockpit SM."
+                f"Un changement de plan a été {outcome} sur *{customer_name}* (régime `{regime}`, cutover `{cut_date}`).\n"
+                f"{instruction}"
             ),
             cta_label="🔗 Re-staffer dans le Cockpit SM",
             app_url=app_url,
@@ -337,7 +343,7 @@ class SlackEventBridge:
         )
         tx.post_message(
             channel=dest_ch,
-            text=f"Change of Plan (T2) appliqué sur {customer_name} (cutover {cut_date})",
+            text=f"Change of Plan (T2) {outcome} sur {customer_name} (cutover {cut_date})",
             blocks=blocks,
             metadata={"kind": "sm_action_required", "event_kind": "t2_cutover", "project_id": project_id, "request_id": req_id},
         )

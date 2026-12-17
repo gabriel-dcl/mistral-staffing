@@ -84,8 +84,12 @@ export function SpecialistStudio({
     if (!unavailProjectId || !unavailDate) return;
     setBusyId("r7");
     try {
-      await api.reportUnavailability(personId, unavailProjectId, unavailDate, unavailReason);
-      onToast("Relais déclenché : le passé est figé en completed et un remplacement est ouvert !");
+      const result = await api.reportUnavailability(personId, unavailProjectId, unavailDate, unavailReason);
+      if (!result.applied.applied) {
+        onToast(result.evaluated.clarification_question || "Indisponibilité non enregistrée. Vérifie le projet et la date.", "error");
+        return;
+      }
+      onToast("Indisponibilité enregistrée. Les missions concernées ont été mises à jour.");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur lors du signalement d'indisponibilité", "error");
@@ -181,8 +185,8 @@ export function SpecialistStudio({
             </h3>
           </div>
           <p className="mt-1.5 text-[12.5px] text-[#6C6962]">
-            Gèle automatiquement tes jours déjà réalisés en <code>completed</code> et ouvre un
-            remplacement sur ton slot uniquement sans perturber les autres consultants.
+            Ton absence s’applique à toutes tes missions sur la période restante de l’affectation
+            sélectionnée. Les jours déjà travaillés et les affectations de tes collègues sont conservés.
           </p>
 
           <form onSubmit={handleUnavailability} className="mt-4 space-y-3">
@@ -239,7 +243,7 @@ export function SpecialistStudio({
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#141413] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-[#FA500F] disabled:opacity-45"
             >
               {busyId === "r7" && <Loader2 className="h-4 w-4 animate-spin" />}
-              Déclencher le relais de mission
+              Signaler mon absence
             </button>
           </form>
         </section>

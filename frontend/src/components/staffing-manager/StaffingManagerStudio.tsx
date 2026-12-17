@@ -248,13 +248,13 @@ export function StaffingManagerStudio({
                           : "bg-[#141413] text-white hover:bg-[#FA500F]"
                       }`}
                     >
-                        {request.status === "needs_info"
-                          ? "Compléter"
-                          : request.status === "partial"
-                        ? "Remplacer"
-                        : request.status === "proposed"
-                          ? "Suivi & Confirm"
-                          : "Plans & Gantt"}
+                      {request.status === "needs_info"
+                        ? "Compléter"
+                        : request.status === "partial"
+                          ? "Remplacer"
+                          : request.status === "proposed"
+                            ? "Suivi & Confirm"
+                            : "Plans & Gantt"}
                       <ArrowRight className="h-3.5 w-3.5" />
                     </button>
                   </div>

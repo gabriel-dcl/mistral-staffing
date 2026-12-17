@@ -99,7 +99,9 @@ export function PlansTab({
                 Slot <strong>#{replacementData.slot_index}</strong> ouvert du{" "}
                 <strong className="font-mono-num">{replacementData.cutover_date}</strong> au{" "}
                 <strong className="font-mono-num">{replacementData.end_date}</strong> (
-                {Math.round(replacementData.allocated_fte * 100)}% FTE).{" "}
+                {request.kind === "workshop" && replacementData.allocated_fte === 0
+                  ? `${request.adhoc_hours} h`
+                  : `${Math.round(replacementData.allocated_fte * 100)}% FTE`}).{" "}
                 {replacementData.outgoing_person_name && (
                   <span>
                     Passé de <strong>{replacementData.outgoing_person_name}</strong> figé en{" "}

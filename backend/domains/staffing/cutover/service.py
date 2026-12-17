@@ -31,11 +31,12 @@ from backend.domains.staffing.cutover.actions import (
     r7_release_or_split_allocation,
 )
 from backend.domains.staffing.cutover.schemas import EvaluatedChangeOfPlanResult
+from backend.domains.staffing.plans.confirmation import validate_plan_allocations_capacity
 from backend.domains.staffing.plans.lifecycle_helpers import (
     close_open_alerts_for_request,
     supersede_competing_soft_holds_for_confirmed,
 )
-from backend.domains.talent.capacity import compute_person_window_availability, parse_date
+from backend.domains.talent.capacity import parse_date
 
 __all__ = [
     "apply_cutover_change",
@@ -45,8 +46,25 @@ __all__ = [
     "get_partial_replacement_candidates",
     "insert_cutover_lineage_allocation",
     "normalize_time_off_reason",
+    "public_cutover_summary",
     "r7_release_or_split_allocation",
 ]
+
+
+def public_cutover_summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Keep manager-only matches, declines and competing projects out of other channels."""
+    fields = (
+        "applied", "status", "timing_regime", "cutover_date",
+        "completed_allocation_ids", "released_allocation_ids", "preserved_allocation_ids",
+        "requires_handover_brief", "upgrade_opportunity_check",
+    )
+    summary = {key: result[key] for key in fields if key in result}
+    if "action_results" in result:
+        summary["action_results"] = [
+            {key: action[key] for key in ("action_type", "status", "reason") if key in action}
+            for action in result["action_results"]
+        ]
+    return summary
 
 
 def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[str, Any] | None:
@@ -62,23 +80,30 @@ def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[
     if req is None or str(req["status"]) != "partial":
         return None
 
-    cov = evaluate_request_coverage(conn, request_id)
-    if cov.gaps:
-        reason_rank = {"midflight_unavailability": 0, "extension_gap": 1, "headcount_expansion": 2}
-        gap = min(cov.gaps, key=lambda g: (reason_rank.get(g.reason, 3), g.slot_index, g.start_date))
-        alloc_fte = gap.missing_fte if gap.missing_fte > 0.0 else float(req["fte_per_slot"] or 1.0)
-        return {
-            "request_id": request_id,
-            "customer_name": str(req["customer_name"]),
-            "slot_index": gap.slot_index,
-            "cutover_date": gap.start_date,
-            "end_date": gap.end_date,
-            "allocated_fte": alloc_fte,
-            "outgoing_person_id": gap.outgoing_person_id,
-            "outgoing_person_name": gap.outgoing_person_name,
-            "reason": gap.reason,
-            "remaining_gaps_count": len(cov.gaps),
-        }
+    return _partial_windows(conn, req)[0]
+
+
+def _partial_windows(conn: sqlite3.Connection, req: sqlite3.Row) -> list[dict[str, Any]]:
+    request_id = str(req["id"])
+    gaps = evaluate_request_coverage(conn, request_id).gaps
+    if gaps:
+        rank = {"midflight_unavailability": 0, "extension_gap": 1, "headcount_expansion": 2}
+        gaps.sort(key=lambda g: (rank.get(g.reason, 3), g.slot_index, g.start_date))
+        return [
+            {
+                "request_id": request_id,
+                "customer_name": str(req["customer_name"]),
+                "slot_index": gap.slot_index,
+                "cutover_date": gap.start_date,
+                "end_date": gap.end_date,
+                "allocated_fte": gap.missing_fte,
+                "outgoing_person_id": gap.outgoing_person_id,
+                "outgoing_person_name": gap.outgoing_person_name,
+                "reason": gap.reason,
+                "remaining_gaps_count": len(gaps),
+            }
+            for gap in gaps
+        ]
 
     required_slots = required_slot_indices(req)
     req_start_s = str(req["start_date"] or dt.date.today().isoformat())
@@ -86,7 +111,7 @@ def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[
     exp = json.loads(req["search_expansion_json"] or "{}")
     eff_hc_start = str(exp.get("partial_cutover_effective_date") or req_start_s)
     start_s = max(req_start_s, eff_hc_start) if eff_hc_start <= req_end_s else req_start_s
-    return {
+    return [{
         "request_id": request_id,
         "customer_name": str(req["customer_name"]),
         "slot_index": required_slots[-1],
@@ -97,7 +122,7 @@ def describe_partial_cutover(conn: sqlite3.Connection, request_id: str) -> dict[
         "outgoing_person_name": None,
         "reason": "headcount_expansion",
         "remaining_gaps_count": 0,
-    }
+    }]
 
 
 def get_partial_replacement_candidates(conn: sqlite3.Connection, request_id: str) -> dict[str, Any]:
@@ -113,9 +138,15 @@ def get_partial_replacement_candidates(conn: sqlite3.Connection, request_id: str
     if req is None:
         raise NotFoundError(f"Request not found: {request_id}")
 
-    cutover = describe_partial_cutover(conn, request_id)
-    if cutover is None:
+    if req["status"] != "partial":
         raise ConflictError(f"Request {request_id} is not in 'partial' state (current status: {req['status']}).")
+    return _match_partial_window(conn, req, _partial_windows(conn, req)[0])
+
+
+def _match_partial_window(
+    conn: sqlite3.Connection, req: sqlite3.Row, cutover: dict[str, Any]
+) -> dict[str, Any]:
+    request_id = str(req["id"])
 
     excluded_pids = {
         str(r["person_id"])
@@ -178,6 +209,13 @@ def assign_slot_replacement(
     person_row = conn.execute("SELECT id, full_name FROM people WHERE id = ?", (person_id,)).fetchone()
     if person_row is None:
         raise NotFoundError(f"Person not found: {person_id}")
+    declined = conn.execute(
+        """SELECT 1 FROM allocations WHERE request_id = ? AND person_id = ?
+           AND staff_approval_status = 'declined_with_constraint' LIMIT 1""",
+        (request_id, person_id),
+    ).fetchone()
+    if declined:
+        raise ConflictError(f"{person_row['full_name']} already declined this request.")
 
     try:
         s_d, e_d = parse_date(start_date), parse_date(end_date)
@@ -225,16 +263,19 @@ def assign_slot_replacement(
             f"Specialist is already confirmed on Slot {same_req_person['slot_index']} of this request during {start_date} -> {end_date}."
         )
 
-    is_remote_ws = req["kind"] == "workshop" and req["work_mode"] == "remote_ok"
-    if not is_remote_ws and allocated_fte > 0.0:
-        av = compute_person_window_availability(
-            conn, person_id, start_date, end_date, exclude_request_id=request_id
-        )
-        if av.min_free_fte + 1e-6 < allocated_fte:
-            raise ConflictError(
-                f"R5 Overbooking blocked: {person_row['full_name']} only has {int(av.min_free_fte * 100)}% free FTE "
-                f"for {start_date} -> {end_date} (requested {int(allocated_fte * 100)}%)."
-            )
+    is_remote_ws = req["kind"] == "workshop" and req["work_mode"] == "remote_ok" and not req["fte_per_slot"]
+    if is_remote_ws:
+        allocated_fte = 0.0
+    elif allocated_fte <= 0.0:
+        raise DomainValidationError("A delivery or onsite replacement must have a positive FTE.")
+    adhoc_hours = float(req["adhoc_hours"] or 0) if req["kind"] == "workshop" else 0.0
+    validate_plan_allocations_capacity(
+        conn, plan_id="replacement", request_id=request_id, is_remote_ws=is_remote_ws,
+        allocs=[{
+            "person_id": person_id, "allocated_fte": allocated_fte, "adhoc_hours": adhoc_hours,
+            "start_date": start_date, "end_date": end_date,
+        }],
+    )
 
     # Only an actual period worked can be the source of a handover. Released
     # reservations (including cancellations before kickoff) are not attendance.
@@ -254,10 +295,10 @@ def assign_slot_replacement(
         """
         INSERT INTO allocations (
             id, request_id, slot_index, person_id, start_date, end_date,
-            allocated_fte, role_in_slot, cutover_from_allocation_id, status, staff_approval_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'pending')
+            allocated_fte, adhoc_hours, role_in_slot, cutover_from_allocation_id, status, staff_approval_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'pending')
         """,
-        (aid, request_id, slot_index, person_id, start_date, end_date, allocated_fte,
+        (aid, request_id, slot_index, person_id, start_date, end_date, allocated_fte, adhoc_hours,
          role_in_slot, predecessor["id"] if predecessor else None),
     )
 
@@ -380,19 +421,54 @@ def apply_cutover_change(
         "cancel_request": 70,
         "cancel_project": 80,
     }
-    ordered_actions = sorted(evaluated.actions, key=lambda a: _PRIORITY.get(a.action_type, 50))
-    for act in ordered_actions:
-        handler = ACTION_HANDLERS.get(act.action_type)
-        if handler is not None:
-            handler(ctx, act)
+    # Keep results in the caller's order even when execution has to be reordered.
+    action_results = [{"action_type": a.action_type, "status": "applied"} for a in evaluated.actions]
+    ordered_actions = sorted(enumerate(evaluated.actions), key=lambda item: _PRIORITY[item[1].action_type])
+    blocked = 0
+    for index, act in ordered_actions:
+        reason = ACTION_HANDLERS[act.action_type](ctx, act)
+        if reason:
+            blocked += 1
+            action_results[index].update(status="blocked", reason=reason)
+    did_apply = blocked < len(action_results)
+    status = "blocked" if not did_apply else "partial" if blocked else "applied"
+
+    # Resolve replacement candidates only after every action has run. The same
+    # coverage query powers the manager's drawer and this internal summary.
+    for rid, option in ctx.replan_options.items():
+        if option.get("status") != "partial":
+            continue
+        req = conn.execute(
+            """SELECT sr.*, p.customer_name FROM staffing_requests sr JOIN projects p ON p.id=sr.project_id
+               WHERE sr.id=? AND sr.status='partial'""", (rid,),
+        ).fetchone()
+        if req is None:
+            continue
+        replacements = []
+        for window in _partial_windows(conn, req):
+            replacement = _match_partial_window(conn, req, window)
+            replacements.append({
+                "mode": "midflight_slot_replacement",
+                "slot_index": window["slot_index"],
+                "cutover_date": window["cutover_date"],
+                "end_date": window["end_date"],
+                "allocated_fte": window["allocated_fte"],
+                "outgoing_person": window["outgoing_person_name"],
+                "preserved_alloc_ids": evaluated.preserved_alloc_ids,
+                "replacement_candidates": replacement["candidates"],
+            })
+        option.update(replacements[0])
+        if len(replacements) > 1:
+            option["replacements"] = replacements
 
     log_activity(
         conn,
         entity_type="project",
         entity_id=project_id,
-        event_type="CUTOVER_APPLIED",
+        event_type=f"CUTOVER_{status.upper()}",
         actor_role="system",
         payload={
+            "action_results": action_results,
             "cutover_date": cutover_d.isoformat(),
             "timing_regime": evaluated.timing_regime,
             "completed_ids": ctx.completed_ids,
@@ -400,13 +476,16 @@ def apply_cutover_change(
             "upgrade_check": evaluated.upgrade_opportunity_check,
         },
     )
-    event_bus.publish(
-        "change_of_plan_applied",
-        {"project_id": project_id, "cutover_date": cutover_d.isoformat(), "timing_regime": evaluated.timing_regime},
-    )
+    if did_apply:
+        event_bus.publish(
+            "change_of_plan_applied",
+            {"project_id": project_id, "cutover_date": cutover_d.isoformat(),
+             "timing_regime": evaluated.timing_regime, "status": status},
+        )
     return {
-        "applied": True,
-        "status": "applied",
+        "applied": did_apply,
+        "status": status,
+        "action_results": action_results,
         "timing_regime": evaluated.timing_regime,
         "cutover_date": cutover_d.isoformat(),
         "completed_allocation_ids": ctx.completed_ids,

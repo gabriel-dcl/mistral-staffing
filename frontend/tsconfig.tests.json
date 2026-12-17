@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowImportingTsExtensions": false,
+    "rootDir": "src",
+    "outDir": ".test-build"
+  },
+  "include": ["src/state/requestEditor.ts", "src/state/cutoverOutcome.ts"]
+}

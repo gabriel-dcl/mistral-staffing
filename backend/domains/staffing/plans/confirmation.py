@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import sqlite3
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from backend.core.db import log_activity
@@ -31,7 +32,7 @@ def validate_plan_allocations_capacity(
     *,
     plan_id: str,
     request_id: str,
-    allocs: list[sqlite3.Row],
+    allocs: Sequence[sqlite3.Row | dict[str, Any]],
     is_remote_ws: bool,
 ) -> None:
     """Enforce R2/R4/R5/PTO hard limits & intra-plan daily FTE sums before confirming."""

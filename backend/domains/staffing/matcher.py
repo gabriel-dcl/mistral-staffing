@@ -185,6 +185,8 @@ def match_candidates_for_request(
     ).fetchone()
     if req is None:
         raise ValueError(f"Staffing request not found: {request_id}")
+    if req["status"] == "needs_info":
+        return []
 
     kind = str(req["kind"])
     work_mode = str(req["work_mode"] or "remote_ok")

@@ -182,7 +182,7 @@ export const api = {
       body: JSON.stringify({ decision, feedback: feedback || null }),
     }),
   reportUnavailability: (personId: string, projectId: string, effectiveDate: string, reason: UnavailabilityReason) =>
-    apiJson<Record<string, unknown>>(`/api/talent/people/${encodeURIComponent(personId)}/unavailability`, {
+    apiJson<Pick<ApplyChangeResponse, "applied" | "evaluated">>(`/api/talent/people/${encodeURIComponent(personId)}/unavailability`, {
       method: "POST",
       body: JSON.stringify({ project_id: projectId, effective_date: effectiveDate, reason }),
     }),

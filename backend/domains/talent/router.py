@@ -19,7 +19,7 @@ from backend.domains.staffing.cutover.schemas import (
     LLMChangeAction,
     LLMChangeOfPlanExtraction,
 )
-from backend.domains.staffing.cutover.service import apply_cutover_change
+from backend.domains.staffing.cutover.service import apply_cutover_change, public_cutover_summary
 from backend.domains.staffing.read_models import build_active_plan_dict
 from backend.domains.talent.capacity import compute_person_window_availability
 
@@ -232,8 +232,13 @@ def report_specialist_unavailability(person_id: str, payload: ReportUnavailabili
             ],
         )
         evaluated = evaluate_change_of_plan(raw, active_plan=active_plan, reference_date=ref)
-        applied = apply_cutover_change(conn, project_id=payload.project_id, evaluated=evaluated, reference_date=ref)
-        return {"evaluated": evaluated.model_dump(), "applied": applied}
+        for action in evaluated.actions:
+            action.target_person_id = person_id
+        try:
+            applied = apply_cutover_change(conn, project_id=payload.project_id, evaluated=evaluated, reference_date=ref)
+        except DomainError as exc:
+            raise_http_for_domain_error(exc)
+        return {"evaluated": evaluated.model_dump(), "applied": public_cutover_summary(applied)}
 
 
 @taxonomy_router.get("/skills")

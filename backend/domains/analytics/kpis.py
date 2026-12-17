@@ -74,6 +74,7 @@ def get_contract_staffing_kpis(
           AND a.start_date <= ?
           AND a.end_date >= ?
           {where_region}
+        ORDER BY a.start_date, a.id
         """,
         params_alloc,
     ).fetchall()

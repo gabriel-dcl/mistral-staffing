@@ -216,6 +216,17 @@ def generate_staffing_plans(
         raise NotFoundError(f"Staffing request not found: {request_id}")
     if str(req["status"]) == "cancelled":
         raise ConflictError(f"Staffing request {request_id} is cancelled and cannot be matched.")
+    if str(req["status"]) == "partial":
+        # A full proposal would overlap frozen work and is rejected by propose_plan.
+        # The replacement endpoint matches the remaining slot and dates.
+        return {
+            "request_id": request_id,
+            "customer_name": req["customer_name"],
+            "status": "partial",
+            "is_unfilled": False,
+            "plans": [],
+            "candidates": [],
+        }
 
     kind = str(req["kind"])
     slot_ids = required_slot_indices(req)

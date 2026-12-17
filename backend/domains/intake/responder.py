@@ -121,6 +121,15 @@ _CLIENT_MENTION_PATTERN = re.compile(
 )
 
 
+def capacity_block_reply(message: str, *, partial: bool) -> str:
+    """Keep the outcome deterministic when an otherwise valid T2 action failed."""
+    if _FRENCH_MARKERS.search(message) or re.search(r"\b(augmente|passe|charge|temps plein|à partir)\b", message, re.IGNORECASE):
+        prefix = "Changement partiellement appliqué." if partial else "Aucun changement appliqué."
+        return f"{prefix} La hausse de charge est bloquée faute de capacité disponible (R5)."
+    prefix = "Change partially applied." if partial else "No changes made."
+    return f"{prefix} The FTE increase was blocked by the capacity limit (R5)."
+
+
 def enforce_missing_fields_grounding(text: str, verified_state: dict[str, Any], latest_user_message: str) -> str:
     """Deterministic R3 safety net: never let the natural responder silently hide a blocking missing field."""
     all_missing: list[str] = []

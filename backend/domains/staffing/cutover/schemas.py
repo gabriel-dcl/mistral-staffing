@@ -127,6 +127,7 @@ class EvaluatedChangeAction(BaseModel):
     action_type: ChangeActionType
     target_req_id: str | None = None
     target_person_name: str | None = None
+    target_person_id: str | None = None  # Provided by the specialist route, never extracted by the model.
     effective_date: str | None = None
     cutover_date: str | None = None
     new_start_date: str | None = None

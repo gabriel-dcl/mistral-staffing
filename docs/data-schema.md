@@ -237,6 +237,9 @@ CREATE TABLE allocations (
                                 CHECK (staff_approval_status IN ('pending', 'approved', 'declined_with_constraint')),
     staff_feedback              TEXT,
     cutover_from_allocation_id  TEXT REFERENCES allocations(id),-- Lignage immuable sur cutover (1E, 1F-D2)
+    completed_commercial_scope  TEXT CHECK (completed_commercial_scope IN ('customer_contract', 'pre_sales', 'internal')),
+    completed_contract_start    TEXT,                          -- Bornes initiales figées lors d’une conversion de mission
+    completed_contract_end      TEXT,                          -- Les KPI historiques restent calculés sur la période travaillée
     created_at                  TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at                  TEXT NOT NULL DEFAULT (datetime('now')),
     CHECK (end_date >= start_date)

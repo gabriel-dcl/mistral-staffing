@@ -1,14 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Zap } from "lucide-react";
 import { api } from "../../../api/client";
-import type {
-  PatchRequestPayload,
-  ProjectQueueItem,
-  RegionCode,
-  RequestItem,
-  TaxonomySkill,
-  WorkMode,
-} from "../../../types";
+import { buildStaffingPatch, staffingDraft, type StaffingDraft } from "../../../state/requestEditor";
+import type { ProjectQueueItem, RequestItem, TaxonomySkill } from "../../../types";
 
 interface PatchTabProps {
   project: ProjectQueueItem;
@@ -29,63 +23,19 @@ export function PatchTab({
   onRefreshAll,
   onToast,
 }: PatchTabProps) {
-  const [pCustomer, setPCustomer] = useState("");
-  const [pStart, setPStart] = useState("");
-  const [pEnd, setPEnd] = useState("");
-  const [pHc, setPHc] = useState(1);
-  const [pFte, setPFte] = useState(1.0);
-  const [pAdhocHours, setPAdhocHours] = useState(0);
-  const [pRegion, setPRegion] = useState("");
-  const [pMode, setPMode] = useState("");
-  const [pCity, setPCity] = useState("");
-  const [pSkills, setPSkills] = useState<string[]>([]);
-  const [isPatchDirty, setIsPatchDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [edit, setEdit] = useState<{ base: StaffingDraft; draft: StaffingDraft } | null>(null);
+  useEffect(() => setEdit(null), [request.id]);
 
-  useEffect(() => {
-    setIsPatchDirty(false);
-  }, [request.id]);
-
-  const initialSkills = useMemo(() => {
-    const expSkills = [
-      ...(request.search_expansion?.explicit_primary_skills ?? []),
-      ...(request.search_expansion?.emerging_skills ?? []),
-    ];
-    return expSkills.length > 0
-      ? Array.from(new Set(expSkills))
-      : (request.skills_summary || "")
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean);
-  }, [request.search_expansion, request.skills_summary]);
-
-  useEffect(() => {
-    if (isPatchDirty) return;
-    setPCustomer(project.customer_name || "");
-    setPStart(request.start_date || "");
-    setPEnd(request.end_date || "");
-    setPHc(request.headcount_needed || 1);
-    setPFte(request.fte_per_slot ?? 1.0);
-    setPAdhocHours(request.adhoc_hours ?? 0);
-    setPRegion(request.region || "");
-    setPMode(request.work_mode || "");
-    setPCity(request.city || "");
-    setPSkills(initialSkills);
-  }, [
-    isPatchDirty,
-    project.customer_name,
-    request.id,
-    request.updated_at,
-    request.start_date,
-    request.end_date,
-    request.headcount_needed,
-    request.fte_per_slot,
-    request.adhoc_hours,
-    request.region,
-    request.work_mode,
-    request.city,
-    initialSkills,
-  ]);
+  // Keep the original values while editing so an SSE refresh cannot turn an
+  // unrelated change into an implicit overwrite of someone else's fields.
+  const base = edit?.base ?? staffingDraft(project.customer_name, request);
+  const draft = edit?.draft ?? base;
+  const updateDraft = (fields: Partial<StaffingDraft>) => setEdit({ base, draft: { ...draft, ...fields } });
+  const {
+    customer: pCustomer, start: pStart, end: pEnd, hc: pHc, fte: pFte, adhocHours: pAdhocHours,
+    region: pRegion, mode: pMode, city: pCity, skills: pSkills,
+  } = draft;
 
   const availableSkills = useMemo(
     () => skillsCatalog.filter((s) => !pSkills.includes(s.slug)),
@@ -93,48 +43,10 @@ export function PatchTab({
   );
 
   const handleSavePatch = async () => {
-    const payload: PatchRequestPayload = {};
-    const origCustomer = (project.customer_name || "").trim();
-    if (pCustomer.trim() && pCustomer.trim() !== origCustomer) {
-      payload.customer_name = pCustomer.trim();
-    }
-    const origStart = (request.start_date || "").slice(0, 10);
-    if ((pStart || "") !== origStart) {
-      payload.start_date = pStart || null;
-    }
-    const origEnd = (request.end_date || "").slice(0, 10);
-    if ((pEnd || "") !== origEnd) {
-      payload.end_date = pEnd || null;
-    }
-    if (pHc !== (request.headcount_needed || 1)) {
-      payload.headcount_needed = pHc;
-    }
-    if (request.kind === "workshop") {
-      if (Math.abs(pAdhocHours - (request.adhoc_hours || 1)) > 1e-4) {
-        payload.adhoc_hours = pAdhocHours;
-      }
-    } else if (Math.abs(pFte - (request.fte_per_slot ?? 1)) > 1e-4) {
-      payload.fte_per_slot = pFte;
-    }
-    if ((pRegion || "") !== (request.region || "")) {
-      payload.region = (pRegion || null) as RegionCode | null;
-    }
-    if ((pMode || "") !== (request.work_mode || "")) {
-      payload.work_mode = (pMode || null) as WorkMode | null;
-    }
-    const nextCity = pMode === "remote_ok" ? "" : pCity.trim();
-    if (nextCity !== (request.city || "")) {
-      payload.city = nextCity || null;
-    }
-    if (
-      pSkills.length !== initialSkills.length ||
-      pSkills.some((sk, idx) => sk !== initialSkills[idx])
-    ) {
-      payload.primary_skill_slugs = pSkills;
-    }
+    const payload = buildStaffingPatch(base, draft);
 
     if (Object.keys(payload).length === 0) {
-      setIsPatchDirty(false);
+      setEdit(null);
       onToast("Aucune modification à enregistrer.");
       return;
     }
@@ -142,7 +54,7 @@ export function PatchTab({
     setSaving(true);
     try {
       await api.patchRequest(request.id, payload);
-      setIsPatchDirty(false);
+      setEdit(null);
       onToast("Demande mise à jour !");
       onRefreshAll();
     } catch (err) {
@@ -189,8 +101,7 @@ export function PatchTab({
         <input
           value={pCustomer}
           onChange={(e) => {
-            setIsPatchDirty(true);
-            setPCustomer(e.target.value);
+            updateDraft({ customer: e.target.value });
           }}
           className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
         />
@@ -203,8 +114,7 @@ export function PatchTab({
             type="date"
             value={pStart}
             onChange={(e) => {
-              setIsPatchDirty(true);
-              setPStart(e.target.value);
+              updateDraft({ start: e.target.value });
             }}
             className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
           />
@@ -215,8 +125,7 @@ export function PatchTab({
             type="date"
             value={pEnd}
             onChange={(e) => {
-              setIsPatchDirty(true);
-              setPEnd(e.target.value);
+              updateDraft({ end: e.target.value });
             }}
             className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
           />
@@ -233,8 +142,7 @@ export function PatchTab({
             min={1}
             value={pHc}
             onChange={(e) => {
-              setIsPatchDirty(true);
-              setPHc(Math.max(1, Number(e.target.value)));
+              updateDraft({ hc: Math.max(1, Number(e.target.value)) });
             }}
             className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
           />
@@ -251,8 +159,7 @@ export function PatchTab({
               max={8}
               value={pAdhocHours}
               onChange={(e) => {
-                setIsPatchDirty(true);
-                setPAdhocHours(Number(e.target.value));
+                updateDraft({ adhocHours: Number(e.target.value) });
               }}
               className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
             />
@@ -269,8 +176,7 @@ export function PatchTab({
               max={1}
               value={pFte}
               onChange={(e) => {
-                setIsPatchDirty(true);
-                setPFte(Number(e.target.value));
+                updateDraft({ fte: Number(e.target.value) });
               }}
               className="font-mono-num w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
             />
@@ -284,8 +190,7 @@ export function PatchTab({
           <select
             value={pRegion}
             onChange={(e) => {
-              setIsPatchDirty(true);
-              setPRegion(e.target.value);
+              updateDraft({ region: e.target.value });
             }}
             className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
           >
@@ -302,8 +207,7 @@ export function PatchTab({
           <select
             value={pMode}
             onChange={(e) => {
-              setIsPatchDirty(true);
-              setPMode(e.target.value);
+              updateDraft({ mode: e.target.value });
             }}
             className="w-full rounded-lg border border-[#E6E2D8] px-2.5 py-2 text-[13px] outline-none focus:border-[#FA500F]"
           >
@@ -319,8 +223,7 @@ export function PatchTab({
             value={pMode === "remote_ok" ? "" : pCity}
             disabled={pMode === "remote_ok"}
             onChange={(e) => {
-              setIsPatchDirty(true);
-              setPCity(e.target.value);
+              updateDraft({ city: e.target.value });
             }}
             placeholder="Paris, Berlin..."
             className="w-full rounded-lg border border-[#E6E2D8] px-3 py-2 text-[13px] outline-none focus:border-[#FA500F] disabled:opacity-50"
@@ -342,8 +245,7 @@ export function PatchTab({
               <button
                 type="button"
                 onClick={() => {
-                  setIsPatchDirty(true);
-                  setPSkills(pSkills.filter((s) => s !== sk));
+                  updateDraft({ skills: pSkills.filter((s) => s !== sk) });
                 }}
                 className="text-[#6C6962] hover:text-[#E11D48]"
               >
@@ -355,8 +257,7 @@ export function PatchTab({
             value=""
             onChange={(e) => {
               if (e.target.value) {
-                setIsPatchDirty(true);
-                setPSkills([...pSkills, e.target.value]);
+                updateDraft({ skills: [...pSkills, e.target.value] });
               }
             }}
             className="font-mono-num rounded-md border border-dashed border-[#D2CDC0] bg-transparent px-2 py-0.5 text-[11px] font-medium text-[#FA500F] outline-none"

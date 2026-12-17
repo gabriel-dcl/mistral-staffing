@@ -84,6 +84,11 @@ export interface EvaluatedChangeSummary {
 export interface AppliedChangeSummary {
   applied: boolean;
   status: string;
+  action_results?: Array<{
+    action_type: string;
+    status: "applied" | "blocked";
+    reason?: "capacity";
+  }>;
   timing_regime?: string | null;
   cutover_date?: string | null;
   completed_allocation_ids?: string[];
@@ -127,6 +132,8 @@ export interface PatchRequestResponse {
 export interface AssignReplacementResponse {
   allocation_id: string;
   status: string;
+  staff_approval_status: "pending";
+  al_approval_status: "bypassed_by_sm";
   role_in_slot: string;
   request_status: string;
   superseded_collisions: Record<string, unknown>[];

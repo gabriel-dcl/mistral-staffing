@@ -15,10 +15,10 @@ from backend.domains.intake.persistence import (
     persist_intake_result,
     project_has_confirmed_staffing,
 )
-from backend.domains.intake.responder import compose_natural_thread_reply
+from backend.domains.intake.responder import capacity_block_reply, compose_natural_thread_reply
 from backend.domains.staffing.coverage import compute_project_state_version
 from backend.domains.staffing.cutover.agent import ChangeOfPlanAgent
-from backend.domains.staffing.cutover.service import apply_cutover_change
+from backend.domains.staffing.cutover.service import apply_cutover_change, public_cutover_summary
 from backend.domains.staffing.read_models import build_active_plan_dict
 
 
@@ -109,18 +109,15 @@ def process_intake_thread_message(
                 applied = apply_cutover_change(conn, project_id=project_id, evaluated=ev, reference_date=ref)
 
         responder_ms = 0.0
-        if ev.intent == "change_of_plan" and ev.overall_status == "ready_for_replan":
+        if applied and applied["status"] in ("blocked", "partial"):
+            reply_text = capacity_block_reply(message, partial=applied["status"] == "partial")
+        elif applied and applied["applied"]:
             fallback_parts = [f"Change of plan applied ({ev.timing_regime}, cutover {ev.cutover_date})."]
             if ev.upgrade_opportunity_check:
                 fallback_parts.append("Pre-kickoff upgrade scan triggered in Staffing Manager cockpit.")
             if ev.requires_handover_brief:
                 fallback_parts.append("Mid-flight replacement ready in cockpit (past work frozen).")
             replan_opts = (applied or {}).get("replan_options") or {}
-            r5_fte_blocks = [
-                rid for rid, opt in replan_opts.items() if isinstance(opt, dict) and opt.get("fte_raise_blocked_r5")
-            ]
-            if r5_fte_blocks:
-                fallback_parts.append("FTE increase blocked by R5 capacity limit; Staffing Manager alerted.")
             ex_conflict_count = sum(
                 len(opt["exclusive_focus_conflicts"])
                 for opt in replan_opts.values()
@@ -139,7 +136,6 @@ def process_intake_thread_message(
                     "requires_handover_brief": ev.requires_handover_brief,
                     "warnings": ev.warnings,
                     "policy_or_contradiction_flags": ev.policy_or_contradiction_flags,
-                    "fte_raise_blocked_r5": r5_fte_blocks,
                     "exclusive_focus_conflicts_count": ex_conflict_count,
                 },
                 fallback_text=" ".join(fallback_parts),
@@ -160,13 +156,8 @@ def process_intake_thread_message(
         else:
             reply_text = ev.assistant_reply or "No change applied to the active plan."
 
-        # Strict R9 sanitization: NEVER store internal `replan_options` (competing clients /
-        # collision values / declined specialist names) in the Account Lead's thread message payload!
-        safe_applied_for_thread = (
-            {k: v for k, v in applied.items() if k != "replan_options"}
-            if isinstance(applied, dict)
-            else applied
-        )
+        # R9: the HTTP response and the stored conversation share one public projection.
+        safe_applied_for_thread = public_cutover_summary(applied) if applied is not None else None
         total_ms = round(trace.latency_ms + responder_ms, 1)
         with db_session() as conn:
             bot_msg = post_thread_message(
