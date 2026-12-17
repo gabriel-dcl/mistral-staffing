@@ -558,7 +558,7 @@
         what: "Expanse chaque job en skills pondérés purs (1.5 explicite / 0.6×w job), applique R8 (workshop/scoping → pre_sales), normalise les villes i18n, protège contre les no-op, puis Small 4 formule la réponse sous garde-fou R3.",
         rules: [
           "0 sur-inférence région/langue/work_mode depuis la langue du prompt.",
-          "Un garde-fou Python garantit que tous les champs bloquants manquants sont demandés."
+          "Un garde-fou Python vérifie et complète la réponse si des champs bloquants manquants ont été omis."
         ],
         tables: ["staffing_requests", "request_skills (weight)", "request_languages"],
         files: ["backend/domains/intake/rules.py", "backend/domains/intake/patch_engine.py", "backend/domains/intake/persistence.py", "backend/domains/intake/responder.py"]

@@ -97,14 +97,14 @@ Mistral **never** writes raw SQL, never computes availability or working days, a
 
 | Stage | Model & Contract | Deterministic Safeguard |
 |---|---|---|
-| **Step 1 Router** (`intake/thread_router.py`) | `mistral-small-latest` · `chat.parse(RouterDecision)` (`pure_casual_chat` \| `staffing_catalog_search` \| `staffing_pass_through`) | Executes FTS5 `search_jobs` + `search_skills` in Python; eliminates tool-calling bias (`~0.6s` on casual chat). |
+| **Step 1 Router** (`intake/thread_router.py`) | `mistral-small-latest` · `chat.parse(RouterDecision)` (`pure_casual_chat` \| `staffing_catalog_search` \| `staffing_pass_through`) | Executes FTS5 `search_jobs` + `search_skills` in Python; mitigates the tool-calling bias observed with free-form `chat.complete` (`~0.6s` on casual chat). |
 | **T1 Intake** (`intake/agent.py`) | `mistral-large-latest (r=low)` · `chat.parse(LLMIntakeExtraction)` | Rejects non-canonical slugs, expands `jobs → job_skills` into weighted skills, enforces `R1–R3` completeness & `R8` pre-sales scope. |
 | **T1b Corrections & Q&A** (`intake/agent.py`) | `mistral-large-latest (r=low)` · `chat.parse(LLMCorrectionPatch)` | Order-independent `list[PatchOperation]` (avoids constrained-decoding FSM key-ordering drops); read-only Q&A blocked from mutations. |
-| **T3 Matching & Plans B** (`staffing/plan_b.py`) | **0 LLM (100% Python/SQL)** | Exact working-day math, `<= 1.0 FTE` zero-overbooking, sliding handover overlaps, `skill_score >= 40.0` floor (`< 30ms`). |
+| **T3 Matching & Plans B** (`staffing/plan_b.py`) | **0 LLM (deterministic Python/SQL)** | Exact working-day math, `<= 1.0 FTE` overbooking check, sliding handover overlaps, `skill_score >= 40.0` floor (`< 30ms`). |
 | **T2 Change of Plan** (`staffing/cutover/agent.py`) | `mistral-large-latest (r=low)` · `chat.parse(LLMChangeOfPlanExtraction)` | FSM-proof `ActionParam` `[{key, value}]`; strict `intent == "change_of_plan"` write guard; R7 `max(today, effective_date)` clamping. |
 | **T4 Cloisonned Briefs** (`briefs/agent.py`) | `mistral-large-latest (r=low)` · `chat.parse(LLMBriefOutput)` | **3-layer R9 defense**: Layer-1 field whitelist (`sanitizer.py`), Layer-2 case-insensitive XML spotlighting, Layer-3 post-LLM DLP scanner (`scan_brief_for_leaks`), mandatory `is_draft_only=True`. |
 | **T5 Leadership Q&A** (`analytics/qa_agent.py`) | `mistral-large-latest (r=low)` · 2-step `chat.parse(LeadershipToolPlan)` → `LeadershipQAResult` | Short-lived read-only SQLite connection opened **only** during SQL tool execution (never held across LLM calls); strict R9 anti-surveillance refusals. |
-| **UX Responder** (`intake/responder.py`) | `mistral-small-latest` · Chat Completion (`~0.45s`) | Deterministic Python guard guaranteeing every missing blocking field is explicitly requested. |
+| **UX Responder** (`intake/responder.py`) | `mistral-small-latest` · Chat Completion (`~0.45s`) | Deterministic Python guard appending any missing blocking fields omitted by the LLM reply. |
 
 ---
 
@@ -116,7 +116,7 @@ Mistral **never** writes raw SQL, never computes availability or working days, a
   - All state-changing staffing mutations acquire `BEGIN IMMEDIATE` via `db_session(immediate=True)` (`staffing/orchestrator.py`).
   - Long-running LLM flows (`intake/service.py`, `cutover/service.py`) release the DB connection during Mistral inference and check optimistic row version stamps (`updated_at`) before committing, rejecting stale concurrent writes with HTTP `409 Conflict`.
 - **Post-Commit Transactional `EventBus` (`core/events.py`)**:
-  - Events published inside `db_session()` are buffered in a `ContextVar` and flushed **only after SQLite commits** (never leaking rolled-back events to SSE or Slack).
+  - Events published inside `db_session()` are buffered in a `ContextVar` and flushed **only after SQLite commits** (preventing rolled-back transactions from publishing events to SSE or Slack).
   - `/api/events/stream?role={al|sm|staff|lead}` sanitizes every SSE payload per role (`_sanitize_sse_payload_for_role`): Account Leads never receive `staff_feedback`, `collisions`, `winner_customer`, or `replan_options`.
 
 ---
@@ -127,9 +127,9 @@ Mistral **never** writes raw SQL, never computes availability or working days, a
 |---|---|
 | **R1** | Composite deals split cleanly into linked `staffing_requests` (`scoping` → `delivery` via `preceded_by_request_id`) under one `project`. |
 | **R2** | Remote 1h workshops use `adhoc_hours` (`0.0 FTE`); `hard_onsite` workshops enforce a `0.5 FTE` half-day presence block and respect `exclusive_focus`. |
-| **R3** | Requests stay `needs_info` until all blocking fields (dates/window, region, work mode, city if onsite, skills) are satisfied — zero silent bypass. |
+| **R3** | Requests stay `needs_info` until all blocking fields (dates/window, region, work mode, city if onsite, skills) are satisfied — preventing silent bypass of missing criteria. |
 | **R4** | Capacity respects `time_off`, `open_to_adhoc`, `max_adhoc_hours_per_week`, and `exclusive_focus` war-room locks. |
-| **R5** | **Zero overbooking (`<= 1.0 FTE`)**: confirming a plan atomically validates capacity, supersedes conflicting `proposed` soft-holds on other projects, and logs `COLLISION_SUPERSEDED`. |
+| **R5** | **Overbooking guard (`<= 1.0 FTE`)**: confirming a plan atomically validates capacity, supersedes conflicting `proposed` soft-holds on other projects, and logs `COLLISION_SUPERSEDED`. |
 | **R6** | Plan B generator enumerates direct (`nominal`), `relay` (max 2 people, ≥ 2 wks, overlap ≥ 2 working days), `senior_advisor` (`0.25 FTE`), `date_shift`, and `cross_region` (≥ 3h TZ overlap). |
 | **R7** | Mid-flight cutovers never delete confirmed history: past work freezes as `completed`, future capacity releases as `released`, and pre-kickoff shifts trigger `upgrade_rescan`. |
 | **R8** | Leadership contract KPIs (`staffed_headcount_on_contracts`, `staffed_fte`, `contract_value_per_fte`) strictly isolate `customer_contract` from `pre_sales` and freeze historical terms on mid-flight conversions. |

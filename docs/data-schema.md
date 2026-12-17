@@ -2,7 +2,7 @@
 
 > **Principe directeur :** Chaque table et chaque champ est directement dérivé des **9 variantes golden traces (`1A–1F`, `2A–2C`)** de [fake-cases.md](./fake-cases.md) et des **9 règles métier (`R1–R9`)**.
 > **Règle d'hygiène relationnelle :** **19 tables 3NF distinctes**, dont **3 référentiels partagés (`skills`, `jobs` + `job_skills` pondérés, et `languages`)** dans lesquels puisent l'intake, `people` et `staffing_requests` via leurs tables de liaison N:M. `jobs` agit exclusivement comme couche de traduction métier (un job = un vecteur pondéré de skills canoniques) afin que tout le matching parle **100% en skills pondérés** (`request_skills.weight`) sans enfermer les profils hybrides dans un titre RH rigide. JSON réservé **exclusivement** aux payloads semi-structurés d'audit ou d'UI (`activity_log`, `thread_messages`, `assumed_defaults`, `missing_blocking_fields`).
-> **Moteur :** SQLite embarqué + **`FTS5`** pour exécution 1-commande sans Docker en évaluation, 100% ANSI SQL prêt pour migration directe vers **PostgreSQL** (et `pgvector` uniquement au-delà de 5 000+ CVs non structurés).
+> **Moteur :** SQLite embarqué + **`FTS5`** pour exécution 1-commande sans Docker en évaluation, schéma ANSI SQL conçu pour migrer proprement vers **PostgreSQL** (avec `pgvector` uniquement au-delà de 5 000+ CVs non structurés).
 
 ---
 
@@ -10,7 +10,7 @@
 
 1. **SQLite local + `FTS5` (zéro BLOB vectoriel sur 420 profils) → Postgres-ready** :
    - Zéro dépendance Docker / Postgres pour les évaluateurs Mistral qui lancent le repo localement, démarrage instantané, zéro pré-calcul d'embeddings au seed.
-   - Recherche hybride **100% explicable** : **Structured Agentic Search** (Mistral expand la demande sur le référentiel 3NF `skills` + génère des `bio_keywords` exécutés en SQL déterministe sur `person_skills` + **`SQLite FTS5`** sur `people.bio_experience`).
+   - Recherche hybride **transparente et traçable** : **Structured Agentic Search** (Mistral expand la demande sur le référentiel 3NF `skills` + génère des `bio_keywords` exécutés en SQL déterministe sur `person_skills` + **`SQLite FTS5`** sur `people.bio_experience`).
    - Passage à l'échelle : même SQL ANSI porté sur PostgreSQL ; introduction de `mistral-embed` + `pgvector` (HNSW) uniquement au-delà de **5 000+ profils** avec CVs non structurés.
 2. **Référentiels partagés `skills` & `languages` + résilience IA (`is_canonical`)** :
    - `languages (code PK, display_name)` : référentiel ISO-639-1 fermé, partagé par `person_languages` (`level`) et `request_languages` (`min_level`, ex. `ja native` sur `1F-D1`).

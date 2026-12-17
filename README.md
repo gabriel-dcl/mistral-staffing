@@ -2,7 +2,7 @@
 
 AI-native staffing workflow platform for **Account Leads**, **Staffing Managers**, **Specialists**, and **VP Leadership** — built across **420 specialists**, **4 regions** (`EMEA`, `NA`, `APAC`, `LATAM`), **Web**, and **Slack Socket Mode**.
 
-> **Design thesis:** Mistral AI removes natural-language friction (multilingual intake, job-to-skill translation, mid-flight changes of plan, cloisonned briefs, and executive Q&A), while deterministic Python and SQLite/FTS5 guarantee 100% of capacity math, zero-overbooking, cutover history immutability, and financial KPIs.
+> **Design thesis:** Mistral AI handles natural-language friction (multilingual intake, job-to-skill translation, mid-flight changes of plan, cloisonned briefs, and executive Q&A), while capacity math, overbooking checks, cutover history handling, and financial KPIs are executed exclusively in deterministic Python and SQLite/FTS5 rather than delegated to an LLM.
 
 ---
 
