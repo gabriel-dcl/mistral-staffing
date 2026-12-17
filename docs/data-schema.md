@@ -15,7 +15,7 @@
 2. **Référentiels partagés `skills` & `languages` + résilience IA (`is_canonical`)** :
    - `languages (code PK, display_name)` : référentiel ISO-639-1 fermé, partagé par `person_languages` (`level`) et `request_languages` (`min_level`, ex. `ja native` sur `1F-D1`).
    - `skills (id, slug UNIQUE, display_name, category, is_canonical)` : taxonomie partagée (~60 skills canoniques tenant dans ~400 tokens de prompt) entre `person_skills` (`proficiency 1..5` → Advisor vs Delivery) et `request_skills` (`must_have | nice_to_have`), permettant d'agréger `Unfilled Demand` par **région, catégorie et skill** en SQL pur.
-   - **Résilience en démo live (anti-crash FK)** : à l'intake, `mistral-small` mappe vers les skills canoniques existants (`primary_skills` + `adjacent_skills` pour les synonymes *"Econometrics"* ↔ *"Time Series"*). Si une techno inédite apparaît (ex. `"GRPO"`), elle est `UPSERT`ée automatiquement avec `is_canonical = 0` + `adjacent_skills` (`rlhf`, `post_training`) + recherche `FTS5` sur `bio_experience`.
+   - **Résilience en démo live (anti-crash FK)** : à l'intake, le routeur Step 1 (`mistral-small-latest`) interroge l'index FTS5 (`search_jobs` + `search_skills`) puis `mistral-large-latest (r=low)` mappe vers les skills canoniques retournés (`primary_skills` + `adjacent_skills` pour les synonymes *"Econometrics"* ↔ *"Time Series"*). Si une techno inédite apparaît (ex. `"GRPO"`), elle est `UPSERT`ée automatiquement avec `is_canonical = 0` + `adjacent_skills` (`rlhf`, `post_training`) + recherche `FTS5` sur `bio_experience`.
 3. **Hiérarchie `Project → StaffingRequest → Allocation` (sans table `Phase` ni `RequestSlot`)** :
    - `R1` : les demandes hétérogènes ou séquentielles (ex. `REQ-1` Scoping + `REQ-2` Delivery) sont des `staffing_requests` liées via `preceded_by_request_id` sous le même `Project`.
    - `slot_index (1..headcount_needed)` sur `allocations` gère nativement les relais (`1B` : Bruno + Alice sur `slot_index = 1` avec 5j d'overlap), les remplacements ciblés sur un seul slot (`1E`), et les upgrades avant kickoff (`1D`).
@@ -157,7 +157,7 @@ CREATE TABLE staffing_requests (
     start_date                   TEXT,                          -- Nullable tant que needs_info
     end_date                     TEXT,
     workshop_datetime_utc        TEXT,                          -- Créneau précis pour workshop 1h
-    region                       TEXT CHECK (region IN ('EMEA', 'NA', 'APAC', 'LATAM')),
+    region                       TEXT CHECK (region IN ('EMEA', 'NA', 'APAC', 'LATAM', 'GLOBAL')),
     city                         TEXT,                          -- Requis si work_mode = hard_onsite
     work_mode                    TEXT CHECK (work_mode IN ('remote_ok', 'hybrid', 'hard_onsite')),
     min_seniority                TEXT CHECK (min_seniority IN ('mid', 'senior', 'staff', 'principal')),
@@ -183,6 +183,7 @@ CREATE TABLE request_skills (
     request_id          TEXT NOT NULL REFERENCES staffing_requests(id) ON DELETE CASCADE,
     skill_id            TEXT NOT NULL REFERENCES skills(id),
     requirement_type    TEXT NOT NULL DEFAULT 'must_have' CHECK (requirement_type IN ('must_have', 'nice_to_have')),
+    weight              REAL NOT NULL DEFAULT 1.0 CHECK (weight > 0), -- Pondération pure-skill (explicit 1.5 vs job bundle)
     PRIMARY KEY (request_id, skill_id)
 );
 CREATE INDEX idx_request_skills_skill ON request_skills(skill_id, requirement_type);
@@ -206,13 +207,15 @@ CREATE TABLE staffing_plans (
                                 'date_shift', 'cross_region', 'upgrade_rescan'
                             )),
     title                   TEXT NOT NULL,
-    rationale_md            TEXT NOT NULL,                      -- Synthèse trade-offs générée par Mistral
+    rationale_md            TEXT NOT NULL,                      -- Synthèse déterministe des trade-offs (`plan_b.py`)
+    requested_start_date    TEXT,                               -- Fenêtre demandée initiale (préservée pour Plan B3)
+    requested_end_date      TEXT,
     proposed_start_date     TEXT,                               -- Renseigné si strategy = date_shift
     proposed_end_date       TEXT,
     fit_score               REAL NOT NULL DEFAULT 0.0,
     client_brief_draft      TEXT,                               -- Brief Client préliminaire envoyé à l'AL avec Plan B (R6/R9)
     al_approval_status      TEXT NOT NULL DEFAULT 'draft'
-                            CHECK (al_approval_status IN ('draft', 'sent_to_al', 'approved', 'rejected', 'superseded')),
+                            CHECK (al_approval_status IN ('draft', 'sent_to_al', 'approved', 'bypassed_by_sm', 'rejected', 'superseded')),
     al_rejection_reason     TEXT,
     created_at              TEXT NOT NULL DEFAULT (datetime('now')),
     decided_at              TEXT

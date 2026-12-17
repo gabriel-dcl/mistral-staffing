@@ -40,7 +40,7 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/intake/prompts.py & thread_router.py",
         "model": "mistral-small-latest (~0.45–0.7s across T1, T1b, and T2)",
         "mode": "chat.parse -> RouterDecision (staffing_pass_through | staffing_catalog_search | pure_casual_chat)",
-        "eval_score": "54/54 T1 · 38/38 T1b · 38/38 T2",
+        "eval_score": "125/125 pre-decontam. · 20/20 Blind",
         "text": INTAKE_CATALOG_ROUTER_PROMPT,
     },
     {
@@ -51,7 +51,7 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/intake/prompts.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LLMIntakeExtraction",
-        "eval_score": "54/54 (100%)",
+        "eval_score": "49–51/54 post-decontam. (91–94%)",
         "text": INTAKE_V2_EXTRACT_PROMPT,
     },
     {
@@ -62,7 +62,7 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/intake/prompts.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "chat.parse -> LLMCorrectionPatch (order-independent ops)",
-        "eval_score": "38/38 (100%)",
+        "eval_score": "37/38 post-decontam. (97.4%)",
         "text": INTAKE_V2_PATCH_PROMPT,
     },
     {
@@ -95,7 +95,7 @@ PROMPTS: list[dict[str, str]] = [
         "source": "backend/domains/briefs/agent.py",
         "model": "mistral-large-latest (r=low)",
         "mode": "Layer-1 Python whitelist + Layer-2 spotlighting + Layer-3 DLP scanner -> LLMBriefOutput",
-        "eval_score": "24/24 (100% · 0% leak)",
+        "eval_score": "24/24 (100% · 0 observed leaks)",
         "text": BRIEF_PROMPT_V1,
     },
     {
@@ -450,7 +450,7 @@ def build_html() -> str:
   <aside>
     <div class="brand"><span class="brand-dot"></span>Mistral Staffing · Prompt Review</div>
     <div class="summary-box">
-      <strong>8 production prompts</strong> + <strong>6 tool schemas</strong><br/>
+      <strong>8 production prompts</strong> + <strong>2 structured router schemas</strong><br/>
       Total active prompts: <strong>~{total_prod_tokens:,} tokens</strong><br/>
       Generated live: <strong>{now_str}</strong>
     </div>

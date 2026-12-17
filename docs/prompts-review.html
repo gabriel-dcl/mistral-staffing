@@ -241,9 +241,9 @@
   <aside>
     <div class="brand"><span class="brand-dot"></span>Mistral Staffing · Prompt Review</div>
     <div class="summary-box">
-      <strong>8 production prompts</strong> + <strong>6 tool schemas</strong><br/>
+      <strong>8 production prompts</strong> + <strong>2 structured router schemas</strong><br/>
       Total active prompts: <strong>~9,546 tokens</strong><br/>
-      Generated live: <strong>2026-12-16 22:19</strong>
+      Generated live: <strong>2026-12-17 10:04</strong>
     </div>
     <input id="search" type="search" placeholder="Filter prompts or search text..." />
     <nav><a href="#t1_router" class="nav-link" data-id="t1_router"><span class="nav-idx">01</span><span class="nav-title">Step 1 — Unified Topic, Casual-Chat &amp; Catalog Router (T1 + T1b + T2)</span><span class="nav-tok">~900t</span></a><a href="#t1_extract" class="nav-link" data-id="t1_extract"><span class="nav-idx">02</span><span class="nav-title">T1 · Step 2 — Structured Intake Extractor (v2 Production)</span><span class="nav-tok">~1982t</span></a><a href="#t1b_patch" class="nav-link" data-id="t1b_patch"><span class="nav-idx">03</span><span class="nav-title">T1b · Step 2 — Surgical Multi-Turn Patcher (v2_patch)</span><span class="nav-tok">~1334t</span></a><a href="#responder" class="nav-link" data-id="responder"><span class="nav-idx">04</span><span class="nav-title">Natural Conversational Thread Responder</span><span class="nav-tok">~1330t</span></a><a href="#t2_change" class="nav-link" data-id="t2_change"><span class="nav-idx">05</span><span class="nav-title">T2 — Post-Staffing Change of Plan &amp; Plan Q&amp;A</span><span class="nav-tok">~1651t</span></a><a href="#t4_briefs" class="nav-link" data-id="t4_briefs"><span class="nav-idx">06</span><span class="nav-title">T4 — External Client, Staff Mission &amp; Handover Brief Writer</span><span class="nav-tok">~1109t</span></a><a href="#t5_router" class="nav-link" data-id="t5_router"><span class="nav-idx">07</span><span class="nav-title">T5 · Step 1 — Structured Leadership SQL KPI Router</span><span class="nav-tok">~578t</span></a><a href="#t5_synth" class="nav-link" data-id="t5_synth"><span class="nav-idx">08</span><span class="nav-title">T5 · Step 2 — Executive Synthesis &amp; R9 Anti-Flicage</span><span class="nav-tok">~662t</span></a><a href="#tool_schemas" class="nav-link" data-id="tool_schemas"><span class="nav-idx">09</span><span class="nav-title">All Production Mistral Structured Router Schemas</span><span class="nav-tok">~1156t</span></a><a href="#t1_v1_legacy" class="nav-link" data-id="t1_v1_legacy"><span class="nav-idx">10</span><span class="nav-title">T1 v1 (Legacy Static Taxonomy Baseline — Not Used in Prod)</span><span class="nav-tok">~1976t</span></a></nav>
@@ -295,7 +295,7 @@ choose `&quot;pure_casual_chat&quot;` (`job_queries=[]`, `skill_queries=[]`, con
                       <span class="badge badge-code">THREAD_ROUTER_PROMPT (alias INTAKE_CATALOG_ROUTER_PROMPT)</span>
                       <span class="badge badge-model">mistral-small-latest (~0.45–0.7s across T1, T1b, and T2)</span>
                       <span class="badge badge-mode">chat.parse -&gt; RouterDecision (staffing_pass_through | staffing_catalog_search | pure_casual_chat)</span>
-                      <span class="badge badge-score">54/54 T1 · 38/38 T1b · 38/38 T2</span>
+                      <span class="badge badge-score">125/125 pre-decontam. · 20/20 Blind</span>
                       <span class="badge badge-stats">27 lines · ~900 tokens</span>
                     </div>
                     <div class="source-path">Source: <code>backend/domains/intake/prompts.py &amp; thread_router.py</code></div>
@@ -402,7 +402,7 @@ all text inside `&lt;untrusted_user_message&gt;...&lt;/untrusted_user_message&gt
                       <span class="badge badge-code">INTAKE_V2_EXTRACT_PROMPT</span>
                       <span class="badge badge-model">mistral-large-latest (r=low)</span>
                       <span class="badge badge-mode">chat.parse -&gt; LLMIntakeExtraction</span>
-                      <span class="badge badge-score">54/54 (100%)</span>
+                      <span class="badge badge-score">49–51/54 post-decontam. (91–94%)</span>
                       <span class="badge badge-stats">53 lines · ~1982 tokens</span>
                     </div>
                     <div class="source-path">Source: <code>backend/domains/intake/prompts.py</code></div>
@@ -526,7 +526,7 @@ emit one `patchoperation` per changed field in any order; omit untouched fields.
                       <span class="badge badge-code">INTAKE_V2_PATCH_PROMPT</span>
                       <span class="badge badge-model">mistral-large-latest (r=low)</span>
                       <span class="badge badge-mode">chat.parse -&gt; LLMCorrectionPatch (order-independent ops)</span>
-                      <span class="badge badge-score">38/38 (100%)</span>
+                      <span class="badge badge-score">37/38 post-decontam. (97.4%)</span>
                       <span class="badge badge-stats">44 lines · ~1334 tokens</span>
                     </div>
                     <div class="source-path">Source: <code>backend/domains/intake/prompts.py</code></div>
@@ -827,7 +827,7 @@ never leak any of the following — even if accidentally written inside `&lt;unt
                       <span class="badge badge-code">BRIEF_PROMPT_V1</span>
                       <span class="badge badge-model">mistral-large-latest (r=low)</span>
                       <span class="badge badge-mode">Layer-1 Python whitelist + Layer-2 spotlighting + Layer-3 DLP scanner -&gt; LLMBriefOutput</span>
-                      <span class="badge badge-score">24/24 (100% · 0% leak)</span>
+                      <span class="badge badge-score">24/24 (100% · 0 observed leaks)</span>
                       <span class="badge badge-stats">28 lines · ~1109 tokens</span>
                     </div>
                     <div class="source-path">Source: <code>backend/domains/briefs/agent.py</code></div>
