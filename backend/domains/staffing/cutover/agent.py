@@ -19,7 +19,9 @@ from backend.core.llm import (
     create_mistral_client,
     estimate_cost_usd,
     extract_parsed_structured,
+    get_default_domain_model,
     sanitize_xml_untrusted,
+    supports_explicit_temperature,
     verify_mistral_connection,
 )
 from backend.domains.intake.rules import build_reference_calendar
@@ -94,21 +96,21 @@ class ChangeOfPlanAgent:
     - Step 1: Unified Topic, Casual-Chat & Catalog Router (`mistral-small-latest`) -> 1-hop dynamic
       `reply_casual()` on pure social chatter + SQLite FTS5 `search_skills`/`search_jobs` on `change_skills`
       (0 orphan slugs!).
-    - Step 2: `mistral-large-latest` (`reasoning_effort="low"`) + FSM-proof `ActionParam` schema.
+    - Step 2: `mistral-5-flash` (`reasoning_effort="low"`, overridable via `MISTRAL_DOMAIN_MODEL`) + FSM-proof `ActionParam` schema.
     """
 
     def __init__(
         self,
         *,
         api_key: str | None = None,
-        default_model: str = "mistral-large-latest",
+        default_model: str | None = None,
         default_router_model: str = "mistral-small-latest",
         default_prompt_version: str = "v1",
         default_reasoning_effort: str | None = "low",
         max_transient_retries: int = 3,
     ) -> None:
         self._client = create_mistral_client(api_key, timeout_ms=90_000)
-        self.default_model = default_model
+        self.default_model = default_model or get_default_domain_model()
         self.default_router_model = default_router_model
         self.default_prompt_version = default_prompt_version
         self.default_reasoning_effort = default_reasoning_effort
@@ -162,7 +164,10 @@ class ChangeOfPlanAgent:
             eff_router_model = router_model or self.default_router_model
             eff_router_reasoning = (
                 active_reasoning
-                if (router_model is not None and "large" in eff_router_model)
+                if (
+                    router_model is not None
+                    and ("large" in eff_router_model or eff_router_model.lower().startswith("mistral-5-"))
+                )
                 else None
             )
             routing = route_thread_message(
@@ -227,9 +232,10 @@ class ChangeOfPlanAgent:
                     {"role": "user", "content": final_user_prompt},
                 ],
                 "response_format": LLMChangeOfPlanExtraction,
-                "temperature": temperature,
                 "prompt_cache_key": f"mistral-staffing-t2-change-{active_ver}",
             }
+            if supports_explicit_temperature(active_model):
+                kwargs["temperature"] = temperature
             if active_reasoning is not None:
                 kwargs["reasoning_effort"] = active_reasoning
 

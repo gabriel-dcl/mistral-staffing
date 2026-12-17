@@ -19,6 +19,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from backend.core.llm import supports_explicit_temperature
 from backend.domains.intake.prompts import THREAD_ROUTER_PROMPT
 from backend.domains.intake.skill_search import (
     execute_search_jobs,
@@ -89,9 +90,10 @@ def route_thread_message(
             {"role": "user", "content": user_prompt},
         ],
         "response_format": RouterDecision,
-        "temperature": 0.0,
         "prompt_cache_key": cache_key,
     }
+    if supports_explicit_temperature(model):
+        kwargs["temperature"] = 0.0
     if reasoning_effort is not None:
         kwargs["reasoning_effort"] = reasoning_effort
 

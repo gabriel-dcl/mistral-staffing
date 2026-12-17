@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     mistral_api_key: str = ""
+    mistral_domain_model: str = "mistral-5-flash"
     eval_judge_model: str = "mistral-large-latest"
     slack_bot_token: str = ""
     slack_app_token: str = ""

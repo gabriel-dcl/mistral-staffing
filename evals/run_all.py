@@ -49,6 +49,8 @@ DEFAULT_MODELS = [
     "mistral-small-latest",
     "mistral-medium-latest",
     "mistral-large-latest",
+    "mistral-5-nano",
+    "mistral-5-flash",
 ]
 
 
@@ -83,7 +85,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--reasoning-effort",
-        choices=["none", "minimal", "low", "medium", "high"],
+        choices=["none", "minimal", "low", "medium", "high", "max"],
         default=None,
         help="Optional Mistral v3 reasoning_effort override for hybrid reasoning models.",
     )

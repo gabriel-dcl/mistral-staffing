@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.domains.briefs.agent import BriefAgent, BriefRunTrace, build_brief_user_prompt
@@ -170,9 +171,30 @@ def test_t4_evaluator_accepts_uk_and_us_date_formats() -> None:
 
 def test_brief_agent_production_defaults() -> None:
     agent = BriefAgent(api_key="test_dummy_key")
-    assert agent.default_model == "mistral-large-latest"
+    assert agent.default_model == "mistral-5-flash"
     assert agent.default_prompt_version == "v1"
     assert agent.default_reasoning_effort == "low"
+
+
+def test_mistral_5_temperature_guard_and_domain_model_env_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from backend.core.config import get_settings
+    from backend.core.llm import get_default_domain_model, supports_explicit_temperature
+
+    assert supports_explicit_temperature("mistral-5-flash") is False
+    assert supports_explicit_temperature("mistral-5-0-flash") is False
+    assert supports_explicit_temperature("mistral-5-nano") is False
+    assert supports_explicit_temperature("mistral-large-latest") is True
+    assert supports_explicit_temperature("mistral-small-latest") is True
+
+    monkeypatch.setenv("MISTRAL_DOMAIN_MODEL", "mistral-large-latest")
+    get_settings.cache_clear()
+    try:
+        assert get_default_domain_model() == "mistral-large-latest"
+        assert BriefAgent(api_key="test_dummy_key").default_model == "mistral-large-latest"
+    finally:
+        get_settings.cache_clear()
 
 
 def test_t4_binary_judge_verdict_fields_match_evaluator() -> None:

@@ -30,6 +30,7 @@ from fastapi.testclient import TestClient
 
 from backend.core.config import get_settings
 from backend.core.db import connect
+from backend.core.llm import get_default_domain_model
 from backend.core.seed import seed_database
 from backend.main import app
 
@@ -2404,11 +2405,12 @@ def main() -> None:
         json.dumps([r.__dict__ for r in results], indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+    active_domain_model = get_default_domain_model()
     lines = [
         f"# Mistral Staffing Live Full-Stack E2E Report — `{stamp}`",
         "",
         f"- **Score:** **{passed}/{len(results)} ({round(passed / max(1, len(results)) * 100)}%)**",
-        "- **Stack:** Real Mistral AI API (`Large 4 r=low` + `Small 4` Responder) × Real FastAPI HTTP × Real 420-profile SQLite/FTS5",
+        f"- **Stack:** Real Mistral AI API (`{active_domain_model} r=low` + `Small 4` Router & Responder) × Real FastAPI HTTP × Real 420-profile SQLite/FTS5",
         "",
         "| Journey | Title | Turns | Latency | Result | Checks |",
         "|---|---|---:|---:|---|---|",

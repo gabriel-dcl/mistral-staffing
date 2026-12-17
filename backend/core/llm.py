@@ -23,7 +23,21 @@ APPROX_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "mistral-small-latest": (0.15, 0.45),
     "mistral-medium-latest": (0.40, 2.00),
     "mistral-large-latest": (2.00, 6.00),
+    "mistral-5-flash": (0.21, 0.60),
+    "mistral-5-0-flash": (0.21, 0.60),
+    "mistral-5-nano": (0.105, 0.30),
+    "mistral-5-0-nano": (0.105, 0.30),
 }
+
+
+def supports_explicit_temperature(model: str) -> bool:
+    """Mistral 5 reasoning models control temperature via `reasoning_effort` and reject explicit `temperature != 1.0`."""
+    return not model.lower().startswith("mistral-5-")
+
+
+def get_default_domain_model() -> str:
+    """Return the configured default domain model (`MISTRAL_DOMAIN_MODEL`, default `mistral-5-flash`)."""
+    return (get_settings().mistral_domain_model or "mistral-5-flash").strip() or "mistral-5-flash"
 
 TRANSIENT_MARKERS: tuple[str, ...] = (
     "Status 429",

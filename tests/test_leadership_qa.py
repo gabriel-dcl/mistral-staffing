@@ -39,7 +39,7 @@ def test_deterministic_leadership_sql_tools_return_real_grounded_kpis() -> None:
 
 def test_leadership_qa_endpoint_and_production_defaults() -> None:
     agent = LeadershipQAAgent(api_key="test_dummy_key")
-    assert agent.default_model == "mistral-large-latest"
+    assert agent.default_model == "mistral-5-flash"
     assert agent.default_reasoning_effort == "low"
 
     fake_trace = LeadershipQATrace(

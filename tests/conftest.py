@@ -21,6 +21,7 @@ def _isolate_offline_test_env(
 ) -> Iterator[None]:
     """Provide safe offline defaults before any test or fixture runs."""
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "pytest_default.db"))
+    monkeypatch.setenv("MISTRAL_DOMAIN_MODEL", "mistral-5-flash")
     monkeypatch.setenv("SLACK_BOT_TOKEN", "")
     monkeypatch.setenv("SLACK_APP_TOKEN", "")
 

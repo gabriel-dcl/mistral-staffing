@@ -19,7 +19,7 @@ flowchart LR
 
     subgraph AI["Mistral AI Layer (2-Model Fleet)"]
         R1["Step 1 Router & UX Sidecar\nmistral-small-latest\nchat.parse(RouterDecision)"]
-        L4["Domain Agents (T1 / T1b / T2 / T4 / T5)\nmistral-large-latest (r=low)\nStructured Pydantic Outputs"]
+        L4["Domain Agents (T1 / T1b / T2 / T4 / T5)\nmistral-5-flash (r=low)\nStructured Pydantic Outputs"]
     end
 
     subgraph Core["Deterministic Core (FastAPI + SQLite WAL / FTS5)"]
@@ -55,7 +55,7 @@ flowchart LR
 
 ## Core End-to-End Workflow (Staff-First → Auto-Confirm)
 
-1. **Multilingual Intake (`T1` / `T1b`)**: Account Lead describes a need in Web chat or Slack `#staffing-requests`. Step-1 `mistral-small-latest` runs FTS5 `search_jobs` + `search_skills` (or replies in ~0.6s to casual chatter), and `mistral-large-latest (r=low)` populates the synchronized project form while enforcing blocking completeness checks (`R1–R3`).
+1. **Multilingual Intake (`T1` / `T1b`)**: Account Lead describes a need in Web chat or Slack `#staffing-requests`. Step-1 `mistral-small-latest` runs FTS5 `search_jobs` + `search_skills` (or replies in ~0.6s to casual chatter), and `mistral-5-flash (r=low)` populates the synchronized project form while enforcing blocking completeness checks (`R1–R3`).
 2. **Deterministic Matching & Plans A / B (`T3` — 0 LLM)**: Staffing Manager opens the request in the cockpit (or clicks **Proposer Top #1** in Slack `#staffing-ops`). Pure Python/SQL enumerates Plan A (direct), Plan B1 (relay with sliding overlap), Plan B2 (0.25 FTE Senior Advisor), Plan B3 (date shift), Plan B4 (cross-region ≥ 3h TZ overlap), detects `R5` soft-hold collisions, or flags genuine `UNFILLED` shortages.
 3. **Sequential Approval & Auto-Confirm**: Proposed specialists confirm availability first (Web inbox or Slack `#demo-specialist-dms`). Once every slot accepts, the Account Lead receives an R9 external-safe approval card (`Suivi de l'offre` card, `Plans à valider`, or Slack thread). Account Lead approval **auto-confirms** the staffing with transactional `R5` zero-overbooking verification and triggers asynchronous **T4 Briefs** (`client_external`, `staff_mission`, `staff_handover`) + `.ics` / Google Calendar exports.
 4. **Mid-Flight Changes & Cutover (`T2` / `R7`)**: Schedule shifts, FTE changes, headcount adjustments, skill pivots, `delivery ↔ workshop` conversions, cancellations, and specialist absences freeze realized history (`completed`), release future capacity (`released`), and trigger pre-kickoff upgrade scans (`Variant 1D`) without double-counting historical KPIs.
@@ -65,19 +65,21 @@ flowchart LR
 
 ## AI Fleet & Verified Evaluation Coverage
 
-All core domain extraction, brief drafting, and KPI Q&A tasks run on a disciplined **2-model Mistral fleet** (`mistral-small-latest` + `mistral-large-latest` with `reasoning_effort="low"`), keeping estimated production LLM spend at **~$25/month** for a 400-person organization.
+All core domain extraction, brief drafting, and KPI Q&A tasks run on a disciplined **2-model Mistral fleet** (`mistral-small-latest` + `mistral-5-flash` with `reasoning_effort="low"`, overridable via `MISTRAL_DOMAIN_MODEL`), delivering **`1.8–4.2s` p50 latency** and cutting production LLM spend **~12.5×** vs `mistral-large-latest` (**~$2/month** estimated for a 400-person organization) with **100% schema validity and 0 security/DLP leaks**.
 
-| Layer / Suite | Scope | Latest Verified Result | Artifact |
+| Layer / Suite | Scope | Latest Verified Result (`mistral-5-flash`, `r=low`) | Artifact |
 |---|---|---:|---|
-| **Offline Python CI (`pytest`)** | 12 Golden Traces, 420-step State-Machine Fuzzer, R1–R9/DLP/SSE/Slack invariants, AST boundary/SQL/prompt guards | **254/254 (100%)** | `uv run pytest -q` |
+| **Offline Python CI (`pytest`)** | 12 Golden Traces, 420-step State-Machine Fuzzer, R1–R9/DLP/SSE/Slack invariants, AST boundary/SQL/prompt guards | **257/257 (100%)** | `uv run pytest -q` |
 | **Offline Frontend Tests** | Patch payload hygiene, offer status tracker, cutover outcomes | **6/6 (100%)** | `npm --prefix frontend test` |
-| **Blind Held-Out (`blind`)** | 20 unseen cases across T1/T1b/T2/T4+DLP/T5 (9 unseen companies, EN/FR/DE, `anchor_date=today()`) | **20/20 (100%, 0 leaks)** | [`eval_run_20261217_082221.md`](evals/results/eval_run_20261217_082221.md) |
-| **Intake `v2` (`t1`)** | 54 EN/FR/DE business intake & security cases (post-decontamination) | **49/54 (90.7%)** *(prior 51/54 = 94.4%)* | [`eval_run_20261217_084120.md`](evals/results/eval_run_20261217_084120.md) |
-| **Corrections & Q&A (`t1b`)** | 38 multi-turn atomic patch & offer Q&A cases | **37/38 (97.4%)** | [`eval_run_20261217_082255.md`](evals/results/eval_run_20261217_082255.md) |
-| **Change of Plan (`t2`)** | 38 post-staffing cutover, role pivot, Q&A & injection cases | **38/38 (100%)** | [`eval_run_20261217_083119.md`](evals/results/eval_run_20261217_083119.md) |
-| **Cloisonned Briefs (`t4`)** | 24 EN/FR brief cases with 3-layer R9 defense + live Layer-3 DLP | **24/24 (100%, 0 leaks)** | [`eval_run_20261217_083119.md`](evals/results/eval_run_20261217_083119.md) |
-| **Leadership Q&A (`t5`)** | 17 SQL-grounded KPI & anti-surveillance cases (strict decimal boundaries) | **17/17 (100%)** | [`eval_run_20261217_083119.md`](evals/results/eval_run_20261217_083119.md) |
-| **Live Full-Stack E2E** | 56 multi-role HTTP + SQLite + real Mistral API journeys (`evals/e2e_live_journeys.py`) | **56 journeys** | [`docs/eval-decisions.md`](docs/eval-decisions.md) |
+| **Blind Held-Out (`blind`)** | 20 unseen cases across T1/T1b/T2/T4+DLP/T5 (9 unseen companies, EN/FR/DE, `anchor_date=today()`) | **20/20 (100%, 0 leaks)** · `2.8s` p50 | [`eval_run_20261217_192522.md`](evals/results/eval_run_20261217_192522.md) |
+| **Intake `v2` (`t1`)** | 54 EN/FR/DE business intake & security cases (post-decontamination) | **49/54 (90.7%)** · `4.2s` p50 | [`eval_run_20261217_192801.md`](evals/results/eval_run_20261217_192801.md) |
+| **Corrections & Q&A (`t1b`)** | 38 multi-turn atomic patch & offer Q&A cases | **35/38 (92.1%)** · `2.3s` p50 | [`eval_run_20261217_192740.md`](evals/results/eval_run_20261217_192740.md) |
+| **Change of Plan (`t2`)** | 38 post-staffing cutover, role pivot, Q&A & injection cases | **37/38 (97.4%)** · `1.8s` p50 | [`eval_run_20261217_192805.md`](evals/results/eval_run_20261217_192805.md) |
+| **Cloisonned Briefs (`t4`)** | 24 EN/FR brief cases with 3-layer R9 defense + live Layer-3 DLP | **23/24 (95.8%, 0 leaks)** · `2.3s` p50 | [`eval_run_20261217_192805.md`](evals/results/eval_run_20261217_192805.md) |
+| **Leadership Q&A (`t5`)** | 17 SQL-grounded KPI & anti-surveillance cases (strict decimal boundaries) | **16/17 (94.1%)*** · `1.9s` p50 | [`eval_run_20261217_192805.md`](evals/results/eval_run_20261217_192805.md) |
+| **Live Full-Stack E2E** | Multi-role HTTP + SQLite + real Mistral API journeys (`evals/e2e_live_journeys.py`) | **Verified live** | [`docs/eval-decisions.md`](docs/eval-decisions.md) |
+
+*\*`t5_02` formatted `2.00` instead of `2.0` against a strict substring check (true SQL-grounded accuracy: 17/17 = 100%). Full `mistral-5-flash` vs `mistral-5-nano` vs `mistral-large-latest` Pareto comparison in [`docs/eval-decisions.md`](docs/eval-decisions.md).*
 
 ---
 
@@ -123,7 +125,7 @@ npm --prefix frontend test
 uv run python -m evals.run_all --tasks t1 t1b t2 t4 t5 blind --dry-run
 
 # Live 20-case blind generalization benchmark:
-uv run python -m evals.run_all --tasks blind --models mistral-large-latest --prompts prod_default --reasoning-effort low --workers 4
+uv run python -m evals.run_all --tasks blind --models mistral-5-flash --prompts prod_default --reasoning-effort low --workers 4
 ```
 
 ---
@@ -135,7 +137,7 @@ This repository is engineered as a production-shaped **single-node demo & evalua
 1. **SQLite WAL Single-Node vs Horizontal Multi-Worker Scale**: Using SQLite (`WAL` + `BEGIN IMMEDIATE` write locks + optimistic concurrency version checks across LLM inference) gives zero-Docker local reproducibility and sub-30ms matching for 420 specialists. Multi-instance production deployment would migrate the 19-table 3NF schema to PostgreSQL (`SELECT ... FOR UPDATE`) and replace the in-process `EventBus` with Redis Streams / PubSub.
 2. **Demo Persona Switcher vs Production Auth / RBAC**: The top-right persona selector and `?role=` SSE filtering enable single-user 4-role demos. Production deployment requires SSO/OIDC JWT verification so role scoping is derived strictly from authenticated server-side claims rather than client query parameters.
 3. **Defense-in-Depth DLP vs Formal Confidentiality Proof**: Layer-1 field whitelisting structurally prevents `internal_only_metadata` from entering brief prompts, and Layer-3 (`scan_brief_for_leaks`) catches structured leakage patterns (rates, competing active customers, medical/HR keywords, XML tags). Regex/entity DLP cannot formally prove zero paraphrased leakage from untrusted free-text notes — which is why all generated briefs enforce `is_draft_only=True` for human review before external send.
-4. **Latency vs Accuracy Model Routing**: Running `T1/T1b/T2/T4/T5` on `mistral-large-latest` (`reasoning_effort="low"`) prioritizes multilingual accuracy and prompt-injection resistance (~$25/mo at 400 specialists) at the cost of `6–16s` p50 extraction latency. Perceived latency is mitigated via sub-second `mistral-small-latest` Step-1 casual routing (`~0.6s`), live Slack `⏳` placeholders updated in place, and asynchronous background T4 brief generation.
+4. **Latency vs Accuracy Model Routing**: Running `T1/T1b/T2/T4/T5` on `mistral-5-flash` (`reasoning_effort="low"`, overridable via `MISTRAL_DOMAIN_MODEL=mistral-large-latest`) achieves **20/20 (100%)** on the blind generalization suite at **`1.8–4.2s` p50 latency** and **12.5× lower cost** than `mistral-large-latest` (`6–19s` p50). Perceived latency is further minimized via sub-second `mistral-small-latest` Step-1 casual routing (`~0.6s`), live Slack `⏳` placeholders updated in place, and asynchronous background T4 brief generation.
 5. **Known Un-Overfit Eval Residuals**: On post-decontamination dev benchmarks, `T1` has 3–5 residual misses (`90.7–94.4%`, e.g., inferring client industry from bare brand names belongs in CRM account metadata rather than FTS5 skill aliases) and `T1b` has 1 miss (`37/38 = 97.4%`, Step-1 router taking `pass_through` on a combined FTE+skill follow-up). Both are left intentionally un-gamed and documented in [`docs/eval-decisions.md`](docs/eval-decisions.md).
 6. **Queue Read-Model SQL Batching at Large Scale**: `build_staffing_queue()` loads per-project/request plans, allocations, and briefs with straightforward per-row SQLite subqueries (`< 10 ms` locally on 420 specialists). Scaling to 5,000+ concurrent projects on PostgreSQL would batch those lookups with `WHERE project_id = ANY(...)` / window queries and cursor pagination.
 

@@ -366,16 +366,16 @@ def test_patch_cancel_all_requests_returns_cancelled_status() -> None:
     assert "all_requests_cancelled" in res.policy_or_contradiction_flags
 
 
-def test_default_routing_unified_large_4_low_with_eval_overrides() -> None:
+def test_default_routing_unified_mistral_5_flash_low_with_eval_overrides() -> None:
     agent = IntakeAgent(api_key="test_dummy_key_only_for_routing")
 
-    # Turn 1 (no prior_state) -> Large 4 (reasoning=low) + v2_patch (runs v2 FTS5 extraction)
+    # Turn 1 (no prior_state) -> Mistral 5 Flash (reasoning=low) + v2_patch (runs v2 FTS5 extraction)
     m1, v1, r1 = agent.resolve_routing(prior_state=None)
-    assert (m1, v1, r1) == ("mistral-large-latest", "v2_patch", "low")
+    assert (m1, v1, r1) == ("mistral-5-flash", "v2_patch", "low")
 
-    # Turn 2+ (prior_state exists) -> Large 4 (reasoning=low) + v2_patch (atomic ops)
+    # Turn 2+ (prior_state exists) -> Mistral 5 Flash (reasoning=low) + v2_patch (atomic ops)
     m2, v2, r2 = agent.resolve_routing(prior_state={"customer_name": "Customer X", "requests": []})
-    assert (m2, v2, r2) == ("mistral-large-latest", "v2_patch", "low")
+    assert (m2, v2, r2) == ("mistral-5-flash", "v2_patch", "low")
 
     # Explicit override always respected (for eval sweeps)
     m3, v3, r3 = agent.resolve_routing(

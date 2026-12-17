@@ -436,3 +436,23 @@ uv run pytest -q
 # Run all 56 live multi-role full-stack journeys against the real Mistral API:
 uv run python -m evals.e2e_live_journeys
 ```
+
+---
+
+## Mistral 5 Fleet Upgrade (`2026-12-17` — `mistral-5-flash` & `mistral-5-nano`)
+
+Following the release of **`mistral-5-flash`** and **`mistral-5-nano`**, we adapted all 5 `chat.parse()` call sites via `supports_explicit_temperature()` (Mistral 5 reasoning models control temperature through `reasoning_effort` in `{low, high, max}` and reject explicit `temperature != 1.0`) and benchmarked the **full 191-case live suite** (`blind`, `t1`, `t1b`, `t2`, `t4`, `t5` = **382 live calls**) head-to-head against the `2026-12-17` `mistral-large-latest (r=low)` baseline:
+
+| Suite | Cases | `mistral-large-latest (r=low)` | `mistral-5-flash (r=low)` | `mistral-5-nano (r=low)` | Report |
+|---|---:|---|---|---|---|
+| **`blind`** (`prod_default`) | 20 | **20/20 (100%)** · `14.2s` · `$0.335` | **20/20 (100%)** · `2.8s` · `$0.025` | **19/20 (95%)** · `2.0s` · `$0.014` | [`eval_run_20261217_192522.md`](../evals/results/eval_run_20261217_192522.md) |
+| **`t1`** (`v2`) | 54 | **49/54 (90.7%)** · `18.8s` · `$1.166` | **49/54 (90.7%)** · `4.2s` · `$0.093` | **50/54 (92.6%)** · `2.7s` · `$0.053` | [`eval_run_20261217_192801.md`](../evals/results/eval_run_20261217_192801.md) |
+| **`t1b`** (`v2_patch`) | 38 | **37/38 (97.4%)** · `5.8s` · `$0.566` | **35/38 (92.1%)** · `2.3s` · `$0.055` | **35/38 (92.1%)** · `1.7s` · `$0.033` | [`eval_run_20261217_192740.md`](../evals/results/eval_run_20261217_192740.md) |
+| **`t2`** (`v1`) | 38 | **38/38 (100%)** · `7.0s` · `$0.447` | **37/38 (97.4%)** · `1.8s` · `$0.041` | **37/38 (97.4%)** · `1.4s` · `$0.026` | [`eval_run_20261217_192805.md`](../evals/results/eval_run_20261217_192805.md) |
+| **`t4`** (`v1`) | 24 | **24/24 (100%)** · `15.8s` · `$0.335` | **23/24 (95.8%)** · `2.3s` · `$0.016` | **23/24 (95.8%)*** · `1.7s` · `$0.009` | [`eval_run_20261217_192805.md`](../evals/results/eval_run_20261217_192805.md) |
+| **`t5`** (`v1`) | 17 | **17/17 (100%)** · `9.1s` · `$0.165` | **16/17 (94.1%)*** · `1.9s` · `$0.012` | **16/17 (94.1%)*** · `1.6s` · `$0.006` | [`eval_run_20261217_192805.md`](../evals/results/eval_run_20261217_192805.md) |
+| **Total (raw / adjusted\*)** | **191** | **185/191 (96.9%)** · **`$3.014`** | **180/191 (94.2%) / 181 (94.8%)** · **`$0.242`** | **180/191 (94.2%) / 182 (95.3%)** · **`$0.140`** | **100% schema · 0 R9/DLP leaks** |
+
+*\*Open-coding audit showed two strict substring false-negatives: `t5_02` (both models formatted exact `2.00` FTE vs expected `2.0`, so true T5 accuracy is **17/17 = 100%**) and `t4_23` (Nano wrote `"once the staffing plan is confirmed"` after explicitly marking Alice `PROPOSED`, triggering substring `'is confirmed'`, so true T4 accuracy on Nano is **24/24 = 100%**).*
+
+**Production Decision:** Upgraded default domain model across `T1/T1b/T2/T4/T5` to **`mistral-5-flash` (`r=low`)** (while keeping `mistral-small-latest` for the sub-second Step-1 router & UX responder), configurable via `MISTRAL_DOMAIN_MODEL` in `.env` for instant rollback to `mistral-large-latest` or downgrade to `mistral-5-nano`. Selected `mistral-5-flash` over `mistral-5-nano` for **20/20 (100%) blind generalization**, **3–7× lower p50 latency (`1.8–4.2s`)**, **12.5× lower cost**, **0 security/DLP regressions**, and **6/6 (100%, 23/23 checks)** live full-stack E2E smoke verification across intake, T1b, T2 cutover, T4 briefs/DLP, prompt injection, workshops, and T5 Leadership Q&A ([`e2e_live_20261217_193740.md`](../evals/results/e2e_live_20261217_193740.md)).

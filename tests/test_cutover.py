@@ -259,7 +259,7 @@ def test_change_of_plan_fastapi_endpoint_and_spotlighting() -> None:
 
 def test_change_of_plan_agent_production_defaults() -> None:
     agent = ChangeOfPlanAgent(api_key="test_dummy_key_only_for_defaults")
-    assert agent.default_model == "mistral-large-latest"
+    assert agent.default_model == "mistral-5-flash"
     assert agent.default_reasoning_effort == "low"
     assert agent.default_prompt_version == "v1"
 

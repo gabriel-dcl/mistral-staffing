@@ -21,7 +21,9 @@ from backend.core.llm import (
     create_mistral_client,
     estimate_cost_usd,
     extract_parsed_structured,
+    get_default_domain_model,
     sanitize_xml_untrusted,
+    supports_explicit_temperature,
     verify_mistral_connection,
 )
 from backend.domains.briefs.prompts import BRIEF_PROMPT_V1, BRIEF_PROMPTS
@@ -88,13 +90,13 @@ class BriefAgent:
         self,
         *,
         api_key: str | None = None,
-        default_model: str = "mistral-large-latest",
+        default_model: str | None = None,
         default_prompt_version: str = "v1",
         default_reasoning_effort: str | None = "low",
         max_transient_retries: int = 3,
     ) -> None:
         self._client = create_mistral_client(api_key, timeout_ms=90_000)
-        self.default_model = default_model
+        self.default_model = default_model or get_default_domain_model()
         self.default_prompt_version = default_prompt_version
         self.default_reasoning_effort = default_reasoning_effort
         self.max_transient_retries = max_transient_retries
@@ -177,9 +179,10 @@ class BriefAgent:
                     {"role": "user", "content": user_prompt},
                 ],
                 "response_format": LLMBriefOutput,
-                "temperature": temperature,
                 "prompt_cache_key": f"mistral-staffing-t4-brief-{active_ver}",
             }
+            if supports_explicit_temperature(active_model):
+                kwargs["temperature"] = temperature
             if active_reasoning is not None:
                 kwargs["reasoning_effort"] = active_reasoning
 

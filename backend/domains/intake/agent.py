@@ -24,7 +24,9 @@ from backend.core.llm import (
     create_mistral_client,
     estimate_cost_usd,
     extract_parsed_structured,
+    get_default_domain_model,
     sanitize_xml_untrusted,
+    supports_explicit_temperature,
     verify_mistral_connection,
 )
 from backend.core.llm import (
@@ -136,10 +138,11 @@ def build_intake_user_prompt(
 class IntakeAgent:
     """Production Intake Agent using Mistral SDK v3 (`from mistralai.client import Mistral`).
 
-    Production default routing (empirically locked via T1 + T1b evals):
+    Production default routing (empirically locked via T1 + T1b + blind evals):
     - Step 1 Router: `mistral-small-latest` (1-hop dynamic casual reply + FTS5 catalog search).
-    - Initial turn (`prior_state is None`): `mistral-large-latest` (`reasoning_effort="low"`) + `v2_patch`.
-    - Follow-up / correction turn (`prior_state` present): `mistral-large-latest` (`reasoning_effort="low"`)
+    - Initial turn (`prior_state is None`): `mistral-5-flash` (`reasoning_effort="low"`, overridable
+      via `MISTRAL_DOMAIN_MODEL`) + `v2_patch`.
+    - Follow-up / correction turn (`prior_state` present): `mistral-5-flash` (`reasoning_effort="low"`)
       + `v2_patch` (order-independent atomic `PatchOperation` list).
     Explicit `model`, `prompt_version`, or `reasoning_effort` arguments always override the defaults (e.g. in evals).
     """
@@ -148,18 +151,19 @@ class IntakeAgent:
         self,
         *,
         api_key: str | None = None,
-        default_model: str = "mistral-large-latest",
+        default_model: str | None = None,
         default_reasoning_effort: str = "low",
-        default_followup_model: str = "mistral-large-latest",
+        default_followup_model: str | None = None,
         default_followup_reasoning_effort: str = "low",
         default_router_model: str = "mistral-small-latest",
         default_prompt_version: str = "v2_patch",
         max_transient_retries: int = 3,
     ) -> None:
+        resolved_model = default_model or get_default_domain_model()
         self._client = create_mistral_client(api_key, timeout_ms=90_000)
-        self.default_model = default_model
+        self.default_model = resolved_model
         self.default_reasoning_effort = default_reasoning_effort
-        self.default_followup_model = default_followup_model
+        self.default_followup_model = default_followup_model or resolved_model
         self.default_followup_reasoning_effort = default_followup_reasoning_effort
         self.default_router_model = default_router_model
         self.default_prompt_version = default_prompt_version
@@ -228,9 +232,10 @@ class IntakeAgent:
             "model": model,
             "messages": messages,
             "response_format": response_schema,
-            "temperature": temperature,
             "prompt_cache_key": cache_key,
         }
+        if supports_explicit_temperature(model):
+            kwargs["temperature"] = temperature
         if reasoning_effort is not None:
             kwargs["reasoning_effort"] = reasoning_effort
 
@@ -279,7 +284,10 @@ class IntakeAgent:
             eff_router_model = router_model or self.default_router_model
             eff_router_reasoning = (
                 active_reasoning
-                if (router_model is not None and "large" in eff_router_model)
+                if (
+                    router_model is not None
+                    and ("large" in eff_router_model or eff_router_model.lower().startswith("mistral-5-"))
+                )
                 else None
             )
             routing = route_thread_message(
