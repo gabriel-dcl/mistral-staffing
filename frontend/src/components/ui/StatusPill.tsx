@@ -4,13 +4,13 @@ interface StatusPillProps {
 }
 
 const STYLES: Record<string, { cls: string; text: string }> = {
-  ready: { cls: "bg-[#FFF1EB] text-[#C23B07]", text: "PRÊT · READY" },
-  needs_info: { cls: "bg-[#FEF3C7] text-[#B45309]", text: "NEEDS INFO" },
+  ready: { cls: "bg-[#FFF1EB] text-[#C23B07]", text: "PRÊT" },
+  needs_info: { cls: "bg-[#FEF3C7] text-[#B45309]", text: "INCOMPLET" },
   proposed: { cls: "bg-[#EFF6FF] text-[#1D4ED8]", text: "PROPOSÉ" },
   confirmed: { cls: "bg-[#ECFDF5] text-[#047857]", text: "CONFIRMÉ" },
   completed: { cls: "bg-[#ECFDF5] text-[#047857]", text: "TERMINÉ" },
-  partial: { cls: "bg-[#FEF3C7] text-[#B45309]", text: "PARTIEL · RELAI" },
-  unfilled: { cls: "bg-[#FFF1F2] text-[#BE123C]", text: "NON POURVU · ALERTE" },
+  partial: { cls: "bg-[#FEF3C7] text-[#B45309]", text: "PARTIEL" },
+  unfilled: { cls: "bg-[#FFF1F2] text-[#BE123C]", text: "NON POURVU" },
   cancelled: { cls: "bg-[#F3F1EA] text-[#6C6962]", text: "ANNULÉ" },
   approved: { cls: "bg-[#ECFDF5] text-[#047857]", text: "APPROUVÉ" },
   bypassed_by_sm: { cls: "bg-[#FEF3C7] text-[#B45309]", text: "CONFIRMÉ SM" },

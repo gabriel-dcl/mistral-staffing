@@ -1,7 +1,13 @@
 import { useState } from "react";
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { api } from "../../../api/client";
 import type { ProjectQueueItem } from "../../../types";
+
+const BRIEF_ROLE_LABELS: Record<string, string> = {
+  client_external: "Brief client",
+  staff_mission: "Brief mission",
+  staff_handover: "Brief passation",
+};
 
 interface BriefsTabProps {
   project: ProjectQueueItem;
@@ -17,7 +23,7 @@ export function BriefsTab({ project, onRefreshAll, onToast }: BriefsTabProps) {
     setGenerating(true);
     try {
       await api.generateProjectBriefs(project.id, briefLang);
-      onToast("Briefs cloisonnés (Client + Mission + Passation) générés !");
+      onToast("Briefs générés.");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur génération briefs", "error");
@@ -49,12 +55,8 @@ export function BriefsTab({ project, onRefreshAll, onToast }: BriefsTabProps) {
           onClick={handleGenerateBriefs}
           className="inline-flex items-center gap-1.5 rounded-xl bg-[#141413] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#FA500F] disabled:opacity-50"
         >
-          {generating ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          ) : (
-            <Sparkles className="h-3.5 w-3.5" />
-          )}
-          Générer / Rafraîchir les briefs
+          {generating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          Générer / Mettre à jour
         </button>
       </div>
 
@@ -67,7 +69,7 @@ export function BriefsTab({ project, onRefreshAll, onToast }: BriefsTabProps) {
           <div key={b.id} className="rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-3.5">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-[12.5px] font-bold text-[#141413]">
-                {b.recipient_role}
+                {BRIEF_ROLE_LABELS[b.recipient_role] ?? b.recipient_role}
                 {b.recipient_name ? ` — ${b.recipient_name}` : ""}
               </span>
               <span
@@ -77,7 +79,7 @@ export function BriefsTab({ project, onRefreshAll, onToast }: BriefsTabProps) {
                     : "bg-[#EFF6FF] text-[#1D4ED8]"
                 }`}
               >
-                {b.audience_visibility}
+                {b.audience_visibility === "external_safe" ? "Externe" : "Interne"}
               </span>
             </div>
             <div className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-[#383733]">

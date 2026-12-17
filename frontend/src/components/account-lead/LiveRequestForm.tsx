@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Check, Loader2, Sparkles, X } from "lucide-react";
+import { ArrowRight, Check, Loader2, X } from "lucide-react";
 import { api } from "../../api/client";
 import { extractRequestSkills } from "../../state/requestEditor";
 import type {
@@ -12,6 +12,7 @@ import type {
   WorkMode,
 } from "../../types";
 import { StatusPill } from "../ui/StatusPill";
+import { OfferStatusBanner } from "./OfferStatusBanner";
 
 interface LiveRequestFormProps {
   project: ProjectQueueItem | null;
@@ -197,6 +198,9 @@ export function LiveRequestForm({
     ["ready", "proposed", "confirmed", "partial", "completed"].includes(activeReq.status);
 
   const pendingAlPlan = activeReq?.plans?.find((p) => p.al_approval_status === "sent_to_al");
+  const hasExternalBrief = (project?.briefs || []).some(
+    (b) => b.audience_visibility === "external_safe"
+  );
 
   const updateField = <K extends keyof FormDraft>(key: K, val: FormDraft[K]) => {
     if (isCancelled) return;
@@ -264,7 +268,7 @@ export function LiveRequestForm({
 
       await api.patchRequest(activeReq.id, payload);
       setManualFields([]);
-      onToast("Fiche mise à jour et synchronisée avec le cockpit Staffing !");
+      onToast("Fiche mise à jour.");
       onPatched();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur lors de la mise à jour", "error");
@@ -278,8 +282,8 @@ export function LiveRequestForm({
       const res = await api.decidePlanByAL(planId, "approved");
       onToast(
         res.auto_confirmed
-          ? "🎉 Staffing confirmé ! Équipe verrouillée et briefs cloisonnés en cours de génération."
-          : "Plan approuvé — confirmera dès l'accord des spécialistes !"
+          ? "Staffing confirmé. Les briefs sont en cours de génération."
+          : "Plan approuvé — confirmera dès l'accord des spécialistes."
       );
       onPatched();
     } catch (err) {
@@ -300,14 +304,14 @@ export function LiveRequestForm({
     if (aiFlashedFields.includes(fieldKey)) {
       return (
         <span className="font-mono-num rounded-full bg-[#FFF1EB] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#C23B07]">
-          ✦ IA
+          Mis à jour
         </span>
       );
     }
     if (manualFields.includes(fieldKey)) {
       return (
         <span className="font-mono-num rounded-full bg-[#EFF6FF] px-1.5 py-0.5 text-[9.5px] font-semibold text-[#1D4ED8]">
-          ✎ Manuel
+          Modifié
         </span>
       );
     }
@@ -327,103 +331,85 @@ export function LiveRequestForm({
   );
 
   return (
-    <section className="flex h-full flex-col overflow-hidden rounded-[15px] border border-[#E6E2D8] bg-white">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-[#E6E2D8] bg-[#FAF9F5] px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h2 className="font-display truncate text-[14px] font-bold text-[#141413]">
-              Formulaire Besoin Live
-            </h2>
-            {isAiThinking && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EB] px-2 py-0.5 text-[10.5px] font-semibold text-[#FA500F]">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Remplissage IA...
-              </span>
+    <div className="flex h-full min-h-0 flex-col gap-3">
+      {/* Standalone Status Card above Fiche besoin */}
+      <OfferStatusBanner
+        request={activeReq}
+        roleLabel={
+          requests.length > 1 && activeReq ? labelForRequestTab(activeReq, activeReqIdx) : null
+        }
+        missingFields={Array.from(missingSet)}
+        filledChecks={filledChecks}
+        totalChecks={totalChecks}
+        completenessPct={completenessPct}
+        hasExternalBrief={hasExternalBrief}
+        onQuickApprove={handleQuickApprove}
+        onJumpToApprovals={onJumpToApprovals}
+      />
+
+      <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[15px] border border-[#E6E2D8] bg-white">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-[#E6E2D8] bg-[#FAF9F5] px-4 py-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display truncate text-[14px] font-bold text-[#141413]">
+                Fiche besoin
+              </h2>
+              {isAiThinking && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EB] px-2 py-0.5 text-[10.5px] font-semibold text-[#FA500F]">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Mise à jour...
+                </span>
+              )}
+            </div>
+            {isConfirmed && (
+              <p className="text-[11px] text-[#6C6962]">
+                Mission confirmée — utilise la discussion pour tout ajustement
+              </p>
             )}
           </div>
-          <p className="text-[11px] text-[#6C6962]">
-            {isConfirmed
-              ? "Mission confirmée — utilise le chat à gauche pour tout changement de plan"
-              : "Se remplit au fil du chat · modifiable directement au clavier"}
-          </p>
+          {activeReq ? (
+            <StatusPill status={activeReq.status} />
+          ) : (
+            <span className="font-mono-num rounded-full bg-[#F3F1EA] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#6C6962]">
+              BROUILLON
+            </span>
+          )}
         </div>
-        {activeReq ? (
-          <StatusPill status={activeReq.status} />
-        ) : (
-          <span className="font-mono-num rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#B45309]">
-            EN ATTENTE
-          </span>
+
+        {/* Multi-role tabs if > 0 requests */}
+        {requests.length > 0 && (
+          <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#E6E2D8] bg-white px-4 py-2">
+            {requests.map((req, idx) => {
+              const isAct = idx === activeReqIdx;
+              const isNew = req.id === justAddedReqId;
+              return (
+                <button
+                  key={req.id}
+                  type="button"
+                  onClick={() => onSelectReqIdx(idx)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-semibold transition ${
+                    isNew ? "tab-flash" : ""
+                  } ${
+                    isAct
+                      ? "border-[#141413] bg-[#141413] text-white"
+                      : "border-[#E6E2D8] bg-[#FAF9F5] text-[#383733] hover:border-[#D2CDC0]"
+                  }`}
+                >
+                  <span className="capitalize">{labelForRequestTab(req, idx)}</span>
+                  <span className="font-mono-num text-[10.5px] opacity-75">
+                    {req.kind === "workshop"
+                      ? `${req.adhoc_hours || 1}h`
+                      : `${req.headcount_needed}x·${Math.round(req.fte_per_slot * 100)}%`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         )}
-      </div>
-
-      {/* Completeness Bar */}
-      <div className="border-b border-[#E6E2D8] bg-[#FAF9F5]/60 px-4 py-2.5">
-        <div className="flex items-center justify-between text-[11px] text-[#6C6962]">
-          <span>Complétude avant matching Staffing</span>
-          <span
-            className={`font-mono-num font-semibold ${
-              isReadyOrBeyond ? "text-[#059669]" : "text-[#D97706]"
-            }`}
-          >
-            {filledChecks}/{totalChecks} · {completenessPct}%
-          </span>
-        </div>
-        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[#EAE6DC]">
-          <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{
-              width: `${completenessPct}%`,
-              backgroundColor: isReadyOrBeyond ? "#059669" : "#FA500F",
-            }}
-          />
-        </div>
-      </div>
-
-      {/* Multi-role tabs if >= 1 request */}
-      {requests.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#E6E2D8] bg-white px-4 py-2">
-          {requests.map((req, idx) => {
-            const isAct = idx === activeReqIdx;
-            const isNew = req.id === justAddedReqId;
-            return (
-              <button
-                key={req.id}
-                type="button"
-                onClick={() => onSelectReqIdx(idx)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] font-semibold transition ${
-                  isNew ? "tab-flash" : ""
-                } ${
-                  isAct
-                    ? "border-[#141413] bg-[#141413] text-white"
-                    : "border-[#E6E2D8] bg-[#FAF9F5] text-[#383733] hover:border-[#D2CDC0]"
-                }`}
-              >
-                <span className="capitalize">{labelForRequestTab(req, idx)}</span>
-                <span className="font-mono-num text-[10.5px] opacity-75">
-                  {req.kind === "workshop"
-                    ? `${req.adhoc_hours || 1}h`
-                    : `${req.headcount_needed}x·${Math.round(req.fte_per_slot * 100)}%`}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
 
       {/* Editable Form Body */}
       <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4">
-        {!activeReq && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-dashed border-[#F3D4C5] bg-[#FFF9F6] px-3.5 py-3 text-[12px] text-[#9A3412]">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-[#FA500F]" />
-            <span>
-              Décris ton besoin dans le chat à gauche (client, profil, dates, lieu, % FTE) — chaque
-              champ ci-dessous va se remplir et s&apos;illuminer en direct pour te permettre de
-              double-checker.
-            </span>
-          </div>
-        )}
-
         {activeReq?.status === "proposed" && isDirty && (
           <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-[11.5px] text-[#92400E]">
             Attention : ce besoin a déjà un plan proposé. Modifier les critères ci-dessous
@@ -693,7 +679,7 @@ export function LiveRequestForm({
         {/* Row 6: Canonical Skills */}
         <div>
           <label className="mb-1 flex items-center justify-between text-[11px] font-semibold text-[#6C6962]">
-            <span>Skills requis ({draft.skills.length})</span>
+            <span>Compétences ({draft.skills.length})</span>
             {renderFieldTag("skills", missingSet.has("skills"))}
           </label>
           <div
@@ -847,10 +833,10 @@ export function LiveRequestForm({
               }`}
             >
               {isReadyOrBeyond
-                ? "● Synchronisé avec le cockpit Staffing Manager"
+                ? "● Prêt pour le staffing"
                 : activeReq
-                  ? "○ Complète dans le chat ou directement ici"
-                  : "○ En attente de ton premier message"}
+                  ? "○ Champs requis manquants"
+                  : "○ Brouillon vide"}
             </span>
             {activeReq && project && isReadyOrBeyond && (
               <button
@@ -865,6 +851,7 @@ export function LiveRequestForm({
           </>
         )}
       </div>
-    </section>
+      </section>
+    </div>
   );
 }

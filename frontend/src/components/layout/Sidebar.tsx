@@ -134,7 +134,7 @@ export function Sidebar({
                 : "bg-[#D97706]"
             }`}
           />
-          {sseConnected ? "SSE Live" : "Reconnexion..."}
+          {sseConnected ? "En ligne" : "Reconnexion..."}
         </span>
         <span className="font-mono-num">
           {health?.database?.people ? `${health.database.people} profils` : "API"}

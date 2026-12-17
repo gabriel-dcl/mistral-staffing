@@ -12,8 +12,8 @@ interface CutoverTabProps {
 }
 
 const PRESETS = [
-  "Le client décale le démarrage de 2 semaines — vérifie si un upgrade zéro-relais est dispo",
-  "Réduis la charge à 50% FTE à partir de lundi prochain",
+  "Décaler le démarrage de 2 semaines",
+  "Réduire la charge à 50% FTE à partir de lundi prochain",
   "Le client annule la mission",
 ];
 
@@ -88,8 +88,6 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
       : [];
     const clarification = ev.clarification_question || null;
     const assistantReply = ev.assistant_reply || null;
-    const intent = ev.intent || "change_of_plan";
-    const regime = ev.timing_regime || "—";
     const cutover = ev.cutover_date || "immédiat";
     const outcome = cutoverOutcome(t2Result);
 
@@ -104,7 +102,7 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
             {outcome.label}
           </span>
           <span className="font-mono-num text-[11px] text-[#6C6962]">
-            {intent} · {regime} · cutover {cutover}
+            Effet : {cutover}
           </span>
         </div>
 
@@ -145,39 +143,25 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
         {warnings.length > 0 && (
           <div className="space-y-1 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-2.5 text-[11.5px] text-[#92400E]">
             {warnings.map((w, idx) => (
-              <div key={idx}>⚠️ {w}</div>
+              <div key={idx}>{w}</div>
             ))}
           </div>
         )}
-
-        <details className="text-[11px] text-[#6C6962]">
-          <summary className="cursor-pointer select-none font-medium hover:text-[#141413]">
-            Voir la trace JSON brute
-          </summary>
-          <pre className="font-mono-num mt-2 max-h-56 overflow-auto rounded-lg border border-[#E6E2D8] bg-white p-2.5 text-[10.5px] text-[#383733]">
-            {JSON.stringify(t2Result, null, 2)}
-          </pre>
-        </details>
       </div>
     );
   };
 
   return (
     <div className="space-y-4">
-      <p className="text-[12.5px] text-[#6C6962]">
-        Instruction en langage naturel pour ajuster le staffing en cours tout en préservant
-        l&apos;historique déjà réalisé.
-      </p>
-
       <div className="flex flex-wrap gap-1.5">
         {PRESETS.map((preset, i) => (
           <button
             key={i}
             type="button"
             onClick={() => setT2Input(preset)}
-            className="rounded-full border border-[#F3D4C5] bg-[#FFF9F6] px-2.5 py-1 text-[11px] text-[#9A3412] hover:bg-[#FFF1EB]"
+            className="rounded-full border border-[#E6E2D8] bg-[#FAF9F5] px-2.5 py-1 text-[11px] text-[#383733] hover:border-[#D2CDC0] hover:bg-[#F3F1EA]"
           >
-            ✦ {preset}
+            {preset}
           </button>
         ))}
       </div>
@@ -186,7 +170,7 @@ export function CutoverTab({ projectId, requestId, onRefreshAll, onToast }: Cuto
         rows={4}
         value={t2Input}
         onChange={(e) => setT2Input(e.target.value)}
-        placeholder="Ex: Claire n'est plus disponible à partir du 6 avril, lance un remplacement sur son slot sans toucher au slot 1..."
+        placeholder="Décrire l'ajustement : dates, charge FTE, remplacement, annulation..."
         className="w-full rounded-xl border border-[#E6E2D8] p-3 text-[13px] outline-none focus:border-[#FA500F]"
       />
 

@@ -30,32 +30,32 @@ export function CommandPalette({
   const items = useMemo(() => {
     const base: { label: string; tag: string; action: () => void }[] = [
       {
-        label: "Compte Gabriel Moreau — Account Lead (Threads Intake + Formulaire Live)",
+        label: "Gabriel Moreau — Account Lead (Demandes)",
         tag: "AL",
         action: () => onSwitchAccount("al", "threads"),
       },
       {
-        label: "Compte Sarah Vance — Staffing Manager (Demandes & Triage)",
+        label: "Sarah Vance — Staffing Manager (Demandes & Triage)",
         tag: "SM",
         action: () => onSwitchAccount("sm", "triage"),
       },
       {
-        label: "Sarah Vance — Planning & Capacité Équipe (Gantt)",
+        label: "Sarah Vance — Planning",
         tag: "GANTT",
         action: () => onSwitchAccount("sm", "gantt"),
       },
       {
-        label: "Sarah Vance — Actions Urgentes (Déclins / Remplacements / Collisions)",
+        label: "Sarah Vance — Actions urgentes",
         tag: "URGENT",
         action: () => onSwitchAccount("sm", "actions"),
       },
       {
-        label: "Compte Specialist — Boîte de réception & Indisponibilité imprévue",
+        label: "Specialist — Boîte de réception",
         tag: "STAFF",
         action: () => onSwitchAccount("staff", "inbox"),
       },
       {
-        label: "Compte Claire Delacroix — Leadership KPIs & Copilote Exécutif",
+        label: "Claire Delacroix — Leadership",
         tag: "VP",
         action: () => onSwitchAccount("lead", "kpis"),
       },

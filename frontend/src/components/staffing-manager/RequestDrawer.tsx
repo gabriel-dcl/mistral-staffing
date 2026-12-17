@@ -153,7 +153,7 @@ export function RequestDrawer({
     setBusyAction("confirm");
     try {
       await api.confirmPlan(planId, forceStaff);
-      onToast("Plan confirmé en production (R5 OK) — équipe et AL notifiés !");
+      onToast("Plan confirmé.");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Confirmation bloquée", "error");
@@ -166,7 +166,7 @@ export function RequestDrawer({
     setBusyAction("withdraw");
     try {
       await api.withdrawPlan(planId, "Retiré par le Staffing Manager");
-      onToast("Proposition retirée — soft-holds libérés !");
+      onToast("Proposition retirée.");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur retrait", "error");
@@ -182,7 +182,7 @@ export function RequestDrawer({
         request.id,
         plansData?.unfilled_reason || "0% viable internal coverage"
       );
-      onToast("Demande escaladée au tableau Leadership (Alerte créée) !");
+      onToast("Demande escaladée en alerte.");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur escalade", "error");
@@ -252,8 +252,8 @@ export function RequestDrawer({
         <div className="flex gap-1 border-b border-[#E6E2D8] bg-[#FAF9F5] px-5 pt-1">
           {(
             [
-              ["plans", "Plans & Mini-Gantt"],
-              ["patch", "Modifier la demande"],
+              ["plans", "Plans"],
+              ["patch", "Critères"],
               ["t2", "Changement de plan"],
               ["briefs", `Briefs (${project.briefs?.length || 0})`],
             ] as [DrawerTab, string][]

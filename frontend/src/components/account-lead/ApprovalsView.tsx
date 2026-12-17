@@ -39,11 +39,11 @@ export function ApprovalsView({ projects, onRefreshAll, onToast }: ApprovalsView
       setOpenRejectId(null);
       if (decision === "approved") {
         if (res.auto_confirmed) {
-          onToast("🎉 Staffing confirmé ! Équipe verrouillée et briefs en cours de génération.");
+          onToast("Staffing confirmé. Les briefs sont en cours de génération.");
         } else if (res.auto_confirm_error) {
           onToast(`Approuvé par AL, mais confirmation bloquée : ${res.auto_confirm_error}`, "error");
         } else {
-          onToast("Plan approuvé — confirmera automatiquement dès l'accord du dernier specialist !");
+          onToast("Plan approuvé — confirmera dès l'accord des spécialistes.");
         }
       } else {
         onToast("Plan refusé — motif renvoyé au Staffing Manager.");
@@ -63,8 +63,7 @@ export function ApprovalsView({ projects, onRefreshAll, onToast }: ApprovalsView
           Aucun plan en attente de validation
         </div>
         <p className="mt-1.5 text-[13px] text-[#6C6962]">
-          Dès que Sarah Vance (Staffing Manager) propose un Plan A ou Plan B sur l&apos;un de tes
-          dossiers, il apparaîtra ici en temps réel via SSE.
+          Les propositions en attente d&apos;approbation apparaîtront ici.
         </p>
       </div>
     );
@@ -82,7 +81,7 @@ export function ApprovalsView({ projects, onRefreshAll, onToast }: ApprovalsView
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <StatusPill status="sent_to_al" label={`VALIDATION AL · ${plan.strategy.toUpperCase()}`} />
+                <StatusPill status="sent_to_al" label={plan.strategy.replace(/_/g, " ").toUpperCase()} />
                 <span className="font-mono-num text-[11.5px] text-[#6C6962]">
                   {plan.proposed_start_date || request.start_date} →{" "}
                   {plan.proposed_end_date || request.end_date}

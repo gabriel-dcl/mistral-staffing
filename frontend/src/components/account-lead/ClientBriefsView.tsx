@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Copy, Loader2, Sparkles } from "lucide-react";
+import { Copy, Loader2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { ProjectQueueItem } from "../../types";
 
@@ -19,7 +19,7 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
     setGenProjectId(projectId);
     try {
       await api.generateProjectBriefs(projectId, lang, "", false);
-      onToast("Brouillon client prêt à relire (cloisonné externe) !");
+      onToast("Brouillon client généré.");
       onRefreshAll();
     } catch (err) {
       onToast(err instanceof Error ? err.message : "Erreur génération du brief", "error");
@@ -37,8 +37,7 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
     <div className="max-w-4xl space-y-4">
       <div className="flex items-center justify-between gap-3">
         <p className="text-[13px] text-[#6C6962]">
-          Cloisonnement confidentiel actif : seuls les brouillons prêts à partager au client sont
-          visibles ici (zéro donnée financière interne, client concurrent ou note RH).
+          Brouillons prêts à relire avant envoi au client.
         </p>
         <div className="inline-flex rounded-lg border border-[#E6E2D8] bg-[#F3F1EA] p-0.5">
           {(["fr", "en"] as const).map((l) => (
@@ -81,12 +80,8 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
                 onClick={() => handleGenerate(project.id)}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#141413] px-3.5 py-1.5 text-[12px] font-semibold text-white transition hover:bg-[#FA500F] disabled:opacity-50"
               >
-                {isGen ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5" />
-                )}
-                Générer brouillon client ({lang.toUpperCase()})
+                {isGen && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Générer ({lang.toUpperCase()})
               </button>
             </div>
 
@@ -99,7 +94,7 @@ export function ClientBriefsView({ projects, onRefreshAll, onToast }: ClientBrie
                   >
                     <div className="mb-2 flex items-center justify-between">
                       <span className="font-mono-num rounded-full bg-[#ECFDF5] px-2 py-0.5 text-[10px] font-semibold text-[#047857]">
-                        Brouillon client vérifié
+                        Brouillon client
                       </span>
                       <button
                         type="button"

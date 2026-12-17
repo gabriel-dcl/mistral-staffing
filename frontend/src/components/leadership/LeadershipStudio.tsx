@@ -1,8 +1,15 @@
 import { useEffect, useState } from "react";
-import { Loader2, Send, ShieldCheck } from "lucide-react";
+import { Loader2, Send } from "lucide-react";
 import { api } from "../../api/client";
 import type { LeadershipDashboardData, LeadershipQAResponse } from "../../types";
 import { StatusPill } from "../ui/StatusPill";
+
+const TOOL_LABELS: Record<string, string> = {
+  get_contract_staffing_kpis: "Contrats clients",
+  get_unfilled_demand: "Demande non pourvue",
+  get_systemic_latency_and_closing_stats: "Latence & closing",
+  get_open_leadership_alerts: "Alertes ouvertes",
+};
 
 interface LeadershipStudioProps {
   activePage: string;
@@ -94,53 +101,18 @@ export function LeadershipStudio({
     return (
       <div className="max-w-4xl space-y-4">
         <div className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="font-display text-[15.5px] font-bold text-[#141413]">
-                Copilote Analytique Leadership
-              </h3>
-              <p className="text-[12px] text-[#6C6962]">
-                Interrogation sécurisée de nos indicateurs SQL déterministes · refus automatique du
-                suivi individuel.
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-2.5 py-1 text-[11px] font-semibold text-[#047857]">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Anti-flicage actif
-            </span>
-          </div>
-
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {QA_PRESETS.map((p, idx) => (
-              <button
-                key={idx}
-                type="button"
-                disabled={asking}
-                onClick={() => handleAsk(p)}
-                className={`rounded-full border px-3 py-1 text-[11.5px] font-medium transition ${
-                  idx === 2
-                    ? "border-rose-200 bg-[#FFF1F2] text-[#BE123C] hover:bg-[#FFE4E6]"
-                    : "border-[#E6E2D8] bg-[#FAF9F5] text-[#383733] hover:border-[#FA500F]"
-                }`}
-              >
-                {idx === 2 ? "🛡 Garde-fou : " : "✦ "}
-                {p}
-              </button>
-            ))}
-          </div>
-
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleAsk();
             }}
-            className="mt-4 flex gap-2"
+            className="flex gap-2"
           >
             <input
               value={question}
               disabled={asking}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="Poser une question exécutive sur les KPIs, pénuries ou latence systémique..."
+              placeholder="Poser une question sur les effectifs, contrats ou pénuries..."
               className="flex-1 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] px-3.5 py-2 text-[13px] outline-none focus:border-[#FA500F] focus:bg-white"
             />
             <button
@@ -149,9 +121,23 @@ export function LeadershipStudio({
               className="inline-flex items-center gap-1.5 rounded-xl bg-[#141413] px-4 py-2 text-[12.5px] font-semibold text-white transition hover:bg-[#FA500F] disabled:opacity-50"
             >
               {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              Interroger le Copilote
+              Envoyer
             </button>
           </form>
+
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {QA_PRESETS.map((p, idx) => (
+              <button
+                key={idx}
+                type="button"
+                disabled={asking}
+                onClick={() => handleAsk(p)}
+                className="rounded-full border border-[#E6E2D8] bg-[#FAF9F5] px-3 py-1 text-[11.5px] font-medium text-[#383733] transition hover:border-[#D2CDC0] hover:bg-[#F3F1EA]"
+              >
+                {p}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="space-y-3">
@@ -163,36 +149,26 @@ export function LeadershipStudio({
               <article
                 key={idx}
                 className={`rounded-2xl border p-5 ${
-                  isRefusal ? "border-rose-300 bg-[#FFF5F6]" : "border-[#E6E2D8] bg-white"
+                  isRefusal ? "border-rose-200 bg-[#FFF8F8]" : "border-[#E6E2D8] bg-white"
                 }`}
               >
-                <div className="text-[12.5px] font-bold text-[#141413]">Q : {item.q}</div>
-                <div className="font-mono-num mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px] text-[#6C6962]">
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-semibold ${
-                      isRefusal ? "bg-[#FFF1F2] text-[#BE123C]" : "bg-[#F3F1EA] text-[#383733]"
-                    }`}
-                  >
-                    {item.res.result.intent}
-                  </span>
-                  {item.res.result.policy_flags.map((f) => (
-                    <span
-                      key={f}
-                      className="rounded-full bg-[#FFE4E6] px-2 py-0.5 font-semibold text-[#9F1239]"
-                    >
-                      policy:{f}
-                    </span>
-                  ))}
-                  {item.res.result.cited_tools.map((t) => (
-                    <span key={t} className="rounded bg-[#FAF9F5] px-1.5 py-0.5 border border-[#E6E2D8]">
-                      {t}()
-                    </span>
-                  ))}
-                  <span>{Math.round(item.res.latency_ms)} ms</span>
-                </div>
-                <div className="mt-3 whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#383733]">
+                <div className="text-[13px] font-semibold text-[#141413]">{item.q}</div>
+                <div className="mt-2.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-[#383733]">
                   {item.res.result.answer_md}
                 </div>
+                {item.res.result.cited_tools.length > 0 && (
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px] text-[#6C6962]">
+                    <span>Sources :</span>
+                    {item.res.result.cited_tools.map((t) => (
+                      <span
+                        key={t}
+                        className="rounded-md border border-[#E6E2D8] bg-[#FAF9F5] px-2 py-0.5"
+                      >
+                        {TOOL_LABELS[t] ?? t}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -352,7 +328,6 @@ export function LeadershipStudio({
             ))}
           </div>
         </div>
-        <span className="text-[11.5px] text-[#6C6962]">{lat.governance_note}</span>
       </div>
 
       {/* 4 KPI Cards */}
@@ -369,7 +344,7 @@ export function LeadershipStudio({
             </span>
           </div>
           <div className="mt-1 text-[11.5px] font-medium text-[#059669]">
-            {kpi.utilization_pct}% utilisation ({kpi.active_headcount} actifs · hors pré-sales)
+            {kpi.utilization_pct}% utilisation · {kpi.active_headcount} actifs
           </div>
         </div>
 
@@ -389,7 +364,7 @@ export function LeadershipStudio({
             {unf.total_unfilled_fte} FTE
           </div>
           <div className="mt-0.5 text-[11.5px] font-medium text-[#BE123C]">
-            {fmtUsd(unf.total_revenue_at_risk_usd)} à risque ({unf.open_requests_count} demandes · proratisé)
+            {fmtUsd(unf.total_revenue_at_risk_usd)} à risque · {unf.open_requests_count} demandes
           </div>
         </div>
 
@@ -497,7 +472,7 @@ export function LeadershipStudio({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
           <h3 className="font-display text-[14.5px] font-bold text-[#141413]">
-            Pénuries par Compétence (Top Unfilled)
+            Pénuries par compétence
           </h3>
           {unf.by_skill.length === 0 ? (
             <p className="mt-3 text-[13px] text-[#6C6962]">Aucune pénurie ouverte sur ce filtre.</p>

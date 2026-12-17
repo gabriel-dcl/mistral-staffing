@@ -38,7 +38,7 @@ Flotte disciplinée à **2 modèles Mistral** (`mistral-small-latest` pour le ro
    - `T5 LeadershipQAAgent` n'ouvre une connexion SQLite lecture seule que pendant les millisecondes d'exécution des outils SQL, jamais pendant les appels API Mistral.
 5. **Traçabilité & Testabilité** :
    - Chaque action métier et appel IA est journalisé dans `activity_log`.
-   - **252 tests Python CI hors-ligne** (`uv run pytest -q`) + **5 tests unitaires frontend** (`npm --prefix frontend test`) + **191 cas d'éval IA** (`171` dev + `20` blind held-out) + **56 parcours E2E multi-rôles live** garantissent la non-régression sans clé API requise en CI.
+   - **252 tests Python CI hors-ligne** (`uv run pytest -q`) + **6 tests unitaires frontend** (`npm --prefix frontend test`) + **191 cas d'éval IA** (`171` dev + `20` blind held-out) + **56 parcours E2E multi-rôles live** garantissent la non-régression sans clé API requise en CI.
 
 ---
 

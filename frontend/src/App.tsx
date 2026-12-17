@@ -159,12 +159,12 @@ export default function App() {
         if (parsed.type && parsed.type !== "connected") {
           const d = parsed.payload || parsed.data || {};
           if (parsed.type === "plan_ready_for_al" && d.customer_name) {
-            showToast(`✅ Équipe OK sur ${d.customer_name} — prêt dans Plans à valider !`);
+            showToast(`Équipe confirmée sur ${d.customer_name} — en attente de validation.`);
           } else if (parsed.type === "plan_confirmed" && d.customer_name) {
             const team = Array.isArray(d.person_names) ? ` (${d.person_names.join(", ")})` : "";
-            showToast(`🎉 Staffing confirmé : ${d.customer_name}${team} !`);
+            showToast(`Staffing confirmé : ${d.customer_name}${team}.`);
           } else if (parsed.type === "briefs_generated") {
-            showToast("✨ Briefs cloisonnés (Client + Mission) prêts !");
+            showToast("Briefs générés.");
           }
           if (sseDebounceRef.current !== null) {
             window.clearTimeout(sseDebounceRef.current);
@@ -217,7 +217,7 @@ export default function App() {
       setActiveThreadId(created.thread_id);
       setAccount("al");
       setActivePage("threads");
-      showToast("Nouveau thread intake créé !");
+      showToast("Nouvelle demande créée.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Erreur création thread", "error");
     }
@@ -231,7 +231,7 @@ export default function App() {
         setSmDrawerTarget(null);
         setActiveThreadId(null);
         await refreshAll();
-        showToast(`Scénario démo « ${scenario} » réinitialisé (420 profils) !`);
+        showToast(`Jeu de données « ${scenario} » réinitialisé.`);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Erreur reset démo", "error");
       } finally {

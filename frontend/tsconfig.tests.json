@@ -6,5 +6,5 @@
     "rootDir": "src",
     "outDir": ".test-build"
   },
-  "include": ["src/state/requestEditor.ts", "src/state/cutoverOutcome.ts"]
+  "include": ["src/state/requestEditor.ts", "src/state/cutoverOutcome.ts", "src/state/offerStatus.ts"]
 }

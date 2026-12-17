@@ -130,8 +130,7 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
           Aucune allocation active dans la file
         </div>
         <p className="mt-1.5 text-[13px] text-[#6C6962]">
-          Propose ou confirme un plan depuis Demandes &amp; Triage pour visualiser le Gantt équipe en
-          direct.
+          Les affectations confirmées et proposées apparaîtront ici.
         </p>
       </div>
     );
@@ -163,7 +162,7 @@ export function CapacityGanttView({ projects, onOpenRequest }: CapacityGanttView
             <span className="h-2.5 w-2.5 rounded-sm bg-[#059669]" /> Relais entrant
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-[#2563EB]" /> Proposé (Soft-Hold)
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#2563EB]" /> Proposé
           </span>
         </div>
       </div>

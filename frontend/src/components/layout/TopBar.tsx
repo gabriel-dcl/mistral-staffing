@@ -70,7 +70,9 @@ export function TopBar({
     <header className="z-20 flex h-[60px] shrink-0 items-center justify-between gap-4 border-b border-[#E6E2D8] bg-[#FAF9F5]/90 px-6 backdrop-blur-md">
       <div className="flex min-w-0 items-baseline gap-2.5">
         <h1 className="font-display shrink-0 text-[18px] font-bold text-[#141413]">{title}</h1>
-        <span className="hidden truncate text-[12.5px] text-[#6C6962] lg:inline">{subtitle}</span>
+        {subtitle && (
+          <span className="hidden truncate text-[12.5px] text-[#6C6962] lg:inline">{subtitle}</span>
+        )}
       </div>
 
       <div className="relative flex items-center gap-2.5" ref={wrapRef}>
@@ -119,7 +121,7 @@ export function TopBar({
         {menuOpen && (
           <div className="absolute right-0 top-[calc(100%+8px)] z-40 w-[336px] rounded-2xl border border-[#D2CDC0] bg-white p-2 shadow-[0_20px_50px_rgba(20,20,19,0.16)]">
             <div className="font-mono-num flex items-center justify-between px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[#6C6962]">
-              <span>Changer de compte (Démo)</span>
+              <span>Changer de compte</span>
               <span>4 rôles</span>
             </div>
 
@@ -161,7 +163,7 @@ export function TopBar({
                       {pendingSpecialists.length > 0 && (
                         <div>
                           <div className="font-mono-num mb-1 text-[9.5px] font-semibold uppercase tracking-wider text-[#C23B07]">
-                            Notifs en attente (1 clic)
+                            En attente
                           </div>
                           <div className="flex flex-wrap gap-1">
                             {pendingSpecialists.map((sp) => {
@@ -266,7 +268,7 @@ export function TopBar({
               <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[#6C6962]">
                 <span className="inline-flex items-center gap-1">
                   <RotateCcw className={`h-3 w-3 ${resetting ? "animate-spin text-[#FA500F]" : ""}`} />
-                  Reset scénario démo
+                  Réinitialiser le jeu de données
                 </span>
                 <span className="font-mono-num text-[10px] opacity-75">420 profils</span>
               </div>

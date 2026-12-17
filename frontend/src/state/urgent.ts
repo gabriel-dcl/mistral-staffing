@@ -26,8 +26,8 @@ export function extractUrgentItems(projects: ProjectQueueItem[]): UrgentItem[] {
           badge: "DÉCLIN SPÉCIALISTE",
           title: `${p.customer_name} — ${d.person_name} a décliné`,
           detail: d.staff_feedback
-            ? `Contrainte interne (confidentielle) : « ${d.staff_feedback} ». Remplaçants recalculés.`
-            : "Soft-hold libéré · remplaçants prêts dans le tiroir Matching (profil exclu automatiquement).",
+            ? `Contrainte : « ${d.staff_feedback} ». D'autres profils sont disponibles.`
+            : "Créneau libéré. D'autres profils sont disponibles.",
           cta: "Remplacer maintenant →",
           projectId: p.id,
           requestId: r.id,
@@ -42,8 +42,8 @@ export function extractUrgentItems(projects: ProjectQueueItem[]): UrgentItem[] {
           badge: `REMPLACEMENT EN COURS · SLOT #${pc?.slot_index ?? "?"}`,
           title: `${p.customer_name} — Remplacement requis dès le ${pc?.cutover_date ?? "?"}`,
           detail: pc?.outgoing_person_name
-            ? `Passé de ${pc.outgoing_person_name} figé en completed. Assignation 1-clic disponible.`
-            : "Slot ouvert suite à un changement en cours de mission / extension d'équipe.",
+            ? `${pc.outgoing_person_name} indisponible sur la suite de la mission.`
+            : "Poste ouvert suite à un changement en cours de mission.",
           cta: "Voir remplaçants →",
           projectId: p.id,
           requestId: r.id,
@@ -70,9 +70,9 @@ export function extractUrgentItems(projects: ProjectQueueItem[]): UrgentItem[] {
         out.push({
           key: `col-${r.id}`,
           severity: "fire",
-          badge: "COLLISION R5 · SOFT-HOLD",
-          title: `${p.customer_name} — ${c.person_name || "Un consultant"} pris sur ${c.winner_customer || "un autre projet"}`,
-          detail: "Soft-hold libéré automatiquement sans plan fantôme côté AL. Nouveau plan prêt.",
+          badge: "CONFLIT DE DISPONIBILITÉ",
+          title: `${p.customer_name} — ${c.person_name || "Un consultant"} confirmé sur ${c.winner_customer || "un autre projet"}`,
+          detail: "Proposition précédente annulée. D'autres profils sont disponibles.",
           cta: "Relancer matching →",
           projectId: p.id,
           requestId: r.id,

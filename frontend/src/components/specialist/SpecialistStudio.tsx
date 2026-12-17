@@ -62,14 +62,14 @@ export function SpecialistStudio({
       setDeclineNote("");
       if (decision === "approved") {
         if (res.auto_confirmed) {
-          onToast("🎉 Mission confirmée automatiquement dans ton planning !");
+          onToast("Mission confirmée dans ton planning.");
         } else if (res.promoted_to_al) {
-          onToast("✓ Équipe 100 % OK — plan envoyé automatiquement à l'Account Lead !");
+          onToast("Accord enregistré — envoyé à l'Account Lead.");
         } else {
-          onToast("✓ Accord enregistré — en attente des autres spécialistes du plan.");
+          onToast("Accord enregistré.");
         }
       } else {
-        onToast("Option déclinée — soft-hold libéré et remplaçant recalculé côté SM !");
+        onToast("Option déclinée.");
       }
       onRefreshAll();
     } catch (err) {
@@ -229,10 +229,10 @@ export function SpecialistStudio({
                   onChange={(e) => setUnavailReason(e.target.value as UnavailabilityReason)}
                   className="w-full rounded-lg border border-[#E6E2D8] bg-white px-3 py-2 text-[13px] outline-none focus:border-[#FA500F]"
                 >
-                  <option value="pto">pto (Congés)</option>
-                  <option value="sick">sick (Arrêt)</option>
-                  <option value="training">training (Formation)</option>
-                  <option value="unavailable">unavailable (Autre)</option>
+                  <option value="pto">Congés</option>
+                  <option value="sick">Arrêt</option>
+                  <option value="training">Formation</option>
+                  <option value="unavailable">Autre indisponibilité</option>
                 </select>
               </div>
             </div>
@@ -263,10 +263,10 @@ export function SpecialistStudio({
             <article key={b.id} className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <h3 className="font-display text-[15px] font-bold text-[#141413]">
-                  {b.customer_name || b.project_id} — {b.recipient_role}
+                  {b.customer_name || b.project_id}
                 </h3>
-                <span className="font-mono-num rounded-full bg-[#ECFDF5] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#047857]">
-                  {b.recipient_role} · Cloisonné
+                <span className="font-mono-num rounded-full bg-[#F3F1EA] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#383733]">
+                  {b.recipient_role === "staff_handover" ? "Passation" : "Mission"}
                 </span>
               </div>
               <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-[#383733]">
@@ -295,7 +295,7 @@ export function SpecialistStudio({
               </p>
             </div>
             <span className="font-mono-num rounded-full bg-[#ECFDF5] px-3 py-1 text-[11px] font-semibold text-[#047857]">
-              {data.person.open_to_adhoc ? "Open Workshops Ad-Hoc (R4)" : "Delivery Focus"}
+              {data.person.open_to_adhoc ? "Disponible workshops" : "Delivery uniquement"}
             </span>
           </div>
 
@@ -375,7 +375,7 @@ export function SpecialistStudio({
               className="rounded-2xl border border-[#FA500F]/50 bg-white p-5 shadow-sm"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <StatusPill status={a.staff_approval_status} label={`CHECK-IN · ${a.staff_approval_status.toUpperCase()}`} />
+                <StatusPill status={a.staff_approval_status} />
                 <span className="font-mono-num text-[11.5px] text-[#6C6962]">
                   {a.start_date} → {a.end_date} ·{" "}
                   {a.kind === "workshop" && a.allocated_fte <= 0

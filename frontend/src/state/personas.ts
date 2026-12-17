@@ -43,9 +43,9 @@ export const PERSONAS: Record<AccountRole, PersonaConfig> = {
     sectionLabel: "Mes Comptes",
     defaultPage: "threads",
     nav: [
-      { id: "threads", label: "Nouvelles demandes", icon: "threads" },
+      { id: "threads", label: "Demandes", icon: "threads" },
       { id: "approvals", label: "Plans à valider", icon: "approvals" },
-      { id: "briefs", label: "Projets & Briefs Client", icon: "briefs" },
+      { id: "briefs", label: "Briefs client", icon: "briefs" },
     ],
   },
   sm: {
@@ -59,9 +59,9 @@ export const PERSONAS: Record<AccountRole, PersonaConfig> = {
     defaultPage: "triage",
     nav: [
       { id: "triage", label: "Demandes & Triage", icon: "triage" },
-      { id: "actions", label: "Actions Urgentes", icon: "actions" },
-      { id: "gantt", label: "Planning & Capacité", icon: "gantt" },
-      { id: "talent", label: "Vivier 420+ Talents", icon: "talent" },
+      { id: "actions", label: "Actions urgentes", icon: "actions" },
+      { id: "gantt", label: "Planning", icon: "gantt" },
+      { id: "talent", label: "Vivier", icon: "talent" },
     ],
   },
   staff: {
@@ -90,9 +90,9 @@ export const PERSONAS: Record<AccountRole, PersonaConfig> = {
     sectionLabel: "Pilotage Exécutif",
     defaultPage: "kpis",
     nav: [
-      { id: "kpis", label: "Vue Exécutive (KPIs)", icon: "kpis" },
+      { id: "kpis", label: "Vue exécutive", icon: "kpis" },
       { id: "alerts", label: "Pénuries & Alertes", icon: "alerts" },
-      { id: "qa", label: "Copilote Q&A", icon: "qa" },
+      { id: "qa", label: "Questions KPI", icon: "qa" },
     ],
   },
 };
@@ -106,20 +106,20 @@ export const QUICK_SPECIALISTS = [
 ];
 
 export const PAGE_TITLES: Record<string, [string, string]> = {
-  threads: ["Nouvelles demandes", "Décris ton besoin en langage naturel — la fiche projet se remplit en direct à droite"],
-  approvals: ["Plans à valider", "Propositions du Staffing Manager en attente de ton accord"],
-  briefs: ["Projets & Briefs Client", "Brouillons externes cloisonnés prêts à relire et partager au client"],
-  triage: ["Demandes & Triage", "Clique une demande pour ouvrir le matching, les plans alternatifs ou les briefs"],
-  actions: ["Actions Urgentes", "Déclins spécialistes, remplacements en cours de mission, rejets AL et collisions"],
-  gantt: ["Planning & Capacité Équipe", "Vue calendrier des engagements confirmés, relais et propositions actives"],
-  talent: ["Vivier 420+ Talents", "Annuaire filtrable par région et mots-clés · clique un profil pour l'incarner"],
-  inbox: ["Boîte de réception", "Options proposées en attente de ton accord et exports calendrier"],
-  schedule: ["Mon Planning & Imprévus", "Tes missions confirmées et déclaration d'indisponibilité sans altérer le passé"],
-  mybriefs: ["Mes Briefs Mission & Passation", "Briefs opérationnels dédiés à tes missions actives"],
-  profile: ["Mon Profil & Compétences", "Compétences vérifiées, disponibilité du mois et préférence workshops ad-hoc"],
-  kpis: ["Vue Exécutive — Contrats Clients", "Indicateurs agrégés déterministes · gouvernance sans suivi individuel"],
-  alerts: ["Pénuries & Alertes Leadership", "Demande non pourvue par région et compétence avec directives actionnables"],
-  qa: ["Copilote Leadership Q&A", "Réponses exécutives ancrées sur nos indicateurs SQL avec garde-fou anti-flicage"],
+  threads: ["Demandes", ""],
+  approvals: ["Plans à valider", ""],
+  briefs: ["Briefs client", ""],
+  triage: ["Demandes & Triage", ""],
+  actions: ["Actions urgentes", ""],
+  gantt: ["Planning", ""],
+  talent: ["Vivier", ""],
+  inbox: ["Boîte de réception", ""],
+  schedule: ["Mon planning", ""],
+  mybriefs: ["Mes briefs mission", ""],
+  profile: ["Mon profil", ""],
+  kpis: ["Vue exécutive", ""],
+  alerts: ["Pénuries & Alertes", ""],
+  qa: ["Questions KPI", ""],
 };
 
 export function initialsFromName(fullName: string): string {

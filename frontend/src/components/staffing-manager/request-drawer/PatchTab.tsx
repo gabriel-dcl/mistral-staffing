@@ -91,11 +91,6 @@ export function PatchTab({
 
   return (
     <div className="space-y-3.5">
-      <p className="text-[12.5px] text-[#6C6962]">
-        Édition directe de la fiche — recalcule automatiquement la complétude et retire les plans
-        devenus obsolètes si nécessaire.
-      </p>
-
       <div>
         <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">Client</label>
         <input
@@ -233,7 +228,7 @@ export function PatchTab({
 
       <div>
         <label className="mb-1 block text-[11.5px] font-semibold text-[#6C6962]">
-          Skills canoniques
+          Compétences
         </label>
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[#E6E2D8] bg-[#FAF9F5] p-2.5">
           {pSkills.map((sk) => (

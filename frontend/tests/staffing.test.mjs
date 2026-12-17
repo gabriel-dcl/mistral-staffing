@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildStaffingPatch, staffingDraft } from "../.test-build/state/requestEditor.js";
 import { cutoverOutcome } from "../.test-build/state/cutoverOutcome.js";
+import { deriveOfferStatus } from "../.test-build/state/offerStatus.js";
 
 const request = {
   kind: "delivery",
@@ -50,4 +51,53 @@ test("a mixed outcome takes precedence over the generic applied flag", () => {
   assert.equal(result.success, false);
   assert.match(result.label, /partiellement/);
   assert.equal(cutoverOutcome({ evaluated: {}, applied: { applied: true, status: "applied" } }).success, true);
+});
+
+test("AL offer status banner tracks every lifecycle stage cleanly without leaking draft candidates", () => {
+  const baseReq = { ...request, id: "REQ-1", plans: [], allocations: [], missing_blocking_fields: [] };
+
+  const needsInfo = deriveOfferStatus({ ...baseReq, status: "needs_info" }, ["start_date", "region"]);
+  assert.equal(needsInfo.activeStepIndex, 0);
+  assert.equal(needsInfo.showCompleteness, true);
+  assert.match(needsInfo.detail, /date de début/);
+
+  const ready = deriveOfferStatus({ ...baseReq, status: "ready" });
+  assert.equal(ready.activeStepIndex, 1);
+  assert.equal(ready.showCompleteness, false);
+  assert.match(ready.headline, /Staffing Manager/);
+
+  // Proposed with R9-stripped draft plan -> stage 2 (team acceptance) with zero candidate names leaked
+  const staffPending = deriveOfferStatus({ ...baseReq, status: "proposed", plans: [], allocations: [] });
+  assert.equal(staffPending.activeStepIndex, 2);
+  assert.equal(staffPending.pendingPlanId, null);
+  assert.match(staffPending.headline, /équipe/i);
+
+  // Proposed & sent_to_al -> stage 3 (AL validation) with direct plan id
+  const sentToAl = deriveOfferStatus({
+    ...baseReq,
+    status: "proposed",
+    plans: [{ id: "PLN-1", title: "Plan A — Alice Martin", al_approval_status: "sent_to_al" }],
+  });
+  assert.equal(sentToAl.activeStepIndex, 3);
+  assert.equal(sentToAl.pendingPlanId, "PLN-1");
+
+  // Confirmed -> stage 4 done with confirmed specialist names + brief flag
+  const confirmed = deriveOfferStatus(
+    {
+      ...baseReq,
+      status: "confirmed",
+      allocations: [
+        { id: "A1", status: "confirmed", person_name: "Alice Martin" },
+        { id: "A2", status: "confirmed", person_name: "Claire Chen" },
+        { id: "A3", status: "proposed", person_name: "Hidden Candidate" },
+      ],
+    },
+    [],
+    true
+  );
+  assert.equal(confirmed.activeStepIndex, 4);
+  assert.equal(confirmed.allDone, true);
+  assert.deepEqual(confirmed.teamNames, ["Alice Martin", "Claire Chen"]);
+  assert.match(confirmed.detail, /Alice Martin, Claire Chen/);
+  assert.match(confirmed.detail, /Brief client prêt/);
 });
