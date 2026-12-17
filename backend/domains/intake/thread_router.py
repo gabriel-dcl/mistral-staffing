@@ -58,7 +58,7 @@ class RouterDecision(BaseModel):
 
 
 @dataclass
-class Step1RouterOutcome:
+class ThreadRouteOutcome:
     """Observable result of Step 1 unified routing."""
 
     router_model: str
@@ -71,7 +71,7 @@ class Step1RouterOutcome:
     completion_tokens: int = 0
 
 
-def run_step1_thread_router(
+def route_thread_message(
     *,
     call_fn: Callable[..., Any],
     client_parse_fn: Callable[..., Any],
@@ -79,7 +79,7 @@ def run_step1_thread_router(
     user_prompt: str,
     stage: str,  # "t1" | "t1b" | "t2"
     reasoning_effort: str | None = None,
-) -> Step1RouterOutcome:
+) -> ThreadRouteOutcome:
     """Run the unified Step 1 LLM router via `chat.parse(RouterDecision)`."""
     cache_key = f"mistral-staffing-step1-router-parse-{stage}"
     kwargs: dict[str, Any] = {
@@ -107,7 +107,7 @@ def run_step1_thread_router(
             parsed = RouterDecision.model_validate_json(raw_content)
 
     if not isinstance(parsed, RouterDecision):
-        return Step1RouterOutcome(
+        return ThreadRouteOutcome(
             router_model=model,
             route="staffing_pass_through",
             prompt_tokens=p_tok,
@@ -119,7 +119,7 @@ def run_step1_thread_router(
     casual_reply = (parsed.casual_reply or "").strip() or None
 
     if parsed.route == "pure_casual_chat" and casual_reply and not skill_queries and not job_queries:
-        return Step1RouterOutcome(
+        return ThreadRouteOutcome(
             router_model=model,
             route="pure_casual_chat",
             casual_reply=casual_reply,
@@ -153,7 +153,7 @@ def run_step1_thread_router(
                     "job_slugs": [j["slug"] for j in job_out["unique_job_profiles"]],
                 }
             )
-        return Step1RouterOutcome(
+        return ThreadRouteOutcome(
             router_model=model,
             route="staffing_catalog_search",
             skill_out=skill_out,
@@ -163,7 +163,7 @@ def run_step1_thread_router(
             completion_tokens=c_tok,
         )
 
-    return Step1RouterOutcome(
+    return ThreadRouteOutcome(
         router_model=model,
         route="staffing_pass_through",
         tool_records=[{"route": "staffing_pass_through"}],

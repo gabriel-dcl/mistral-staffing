@@ -44,7 +44,7 @@ from backend.domains.intake.schemas import (
     LLMCorrectionPatch,
     LLMIntakeExtraction,
 )
-from backend.domains.intake.thread_router import run_step1_thread_router
+from backend.domains.intake.thread_router import route_thread_message
 
 __all__ = [
     "APPROX_PRICING_PER_1M",
@@ -282,7 +282,7 @@ class IntakeAgent:
                 if (router_model is not None and "large" in eff_router_model)
                 else None
             )
-            step1 = run_step1_thread_router(
+            routing = route_thread_message(
                 call_fn=self._call_with_retry,
                 client_parse_fn=self._client.chat.parse,
                 model=eff_router_model,
@@ -290,21 +290,21 @@ class IntakeAgent:
                 stage="t1b" if prior_state else "t1",
                 reasoning_effort=eff_router_reasoning,
             )
-            prompt_tokens += step1.prompt_tokens
-            completion_tokens += step1.completion_tokens
+            prompt_tokens += routing.prompt_tokens
+            completion_tokens += routing.completion_tokens
             cost_usd += estimate_cost_usd(
-                eff_router_model, step1.prompt_tokens, step1.completion_tokens
+                eff_router_model, routing.prompt_tokens, routing.completion_tokens
             )
-            tool_records = step1.tool_records
+            tool_records = routing.tool_records
 
-            # 1-hop dynamic conversational reply (zero regex, zero Step 2 Large 4 call!)
-            if step1.casual_reply:
+            # 1-hop dynamic conversational reply (zero regex, zero Large 4 call!)
+            if routing.casual_reply:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 evaluated_casual = EvaluatedIntakeResult(
                     intent="off_topic",
                     requests=[],
                     overall_status="no_action",
-                    assistant_reply=step1.casual_reply,
+                    assistant_reply=routing.casual_reply,
                 )
                 return IntakeRunTrace(
                     model=eff_router_model,
@@ -314,7 +314,7 @@ class IntakeAgent:
                     raw_extraction=None,
                     input_prompt=base_prompt,
                     raw_llm_json=json.dumps(
-                        {"tool": "reply_casual", "reply": step1.casual_reply},
+                        {"tool": "reply_casual", "reply": routing.casual_reply},
                         ensure_ascii=False,
                     ),
                     latency_ms=latency_ms,
@@ -330,8 +330,8 @@ class IntakeAgent:
                 reference_date=reference_date,
                 prior_state=prior_state,
                 recent_thread_messages=recent_thread_messages,
-                skill_search_results=step1.skill_out,
-                job_search_results=step1.job_out,
+                skill_search_results=routing.skill_out,
+                job_search_results=routing.job_out,
             )
 
             if use_patch_mode and prior_state is not None:

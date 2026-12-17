@@ -11,7 +11,7 @@ from backend.core.seed import seed_database
 from backend.domains.intake.persistence import persist_intake_result
 from backend.domains.intake.schemas import EvaluatedIntakeResult, EvaluatedRequest
 from backend.domains.intake.skill_search import execute_search_skills
-from backend.domains.intake.thread_router import RouterDecision, run_step1_thread_router
+from backend.domains.intake.thread_router import RouterDecision, route_thread_message
 from backend.domains.staffing.cutover.rules import evaluate_change_of_plan
 from backend.domains.staffing.cutover.schemas import (
     ActionParam,
@@ -30,7 +30,7 @@ def _fake_parse_response(decision: RouterDecision) -> SimpleNamespace:
 
 def test_router_pure_casual_short_circuits() -> None:
     dec = RouterDecision(route="pure_casual_chat", casual_reply="Au top ! On staffe qui aujourd'hui ?")
-    out = run_step1_thread_router(
+    out = route_thread_message(
         call_fn=lambda fn, **kw: fn(**kw),
         client_parse_fn=lambda **kw: _fake_parse_response(dec),
         model="mistral-small-latest",
@@ -48,7 +48,7 @@ def test_router_catalog_search_runs_fts5_multilingual() -> None:
         job_queries=["Principal AI Safety Lead"],
         skill_queries=["OCR factures", "RAG juridique conformité"],
     )
-    out = run_step1_thread_router(
+    out = route_thread_message(
         call_fn=lambda fn, **kw: fn(**kw),
         client_parse_fn=lambda **kw: _fake_parse_response(dec),
         model="mistral-small-latest",
@@ -68,7 +68,7 @@ def test_router_catalog_search_runs_fts5_multilingual() -> None:
 
 def test_router_pass_through_never_returns_casual_reply() -> None:
     dec = RouterDecision(route="staffing_pass_through", casual_reply="Should be ignored")
-    out = run_step1_thread_router(
+    out = route_thread_message(
         call_fn=lambda fn, **kw: fn(**kw),
         client_parse_fn=lambda **kw: _fake_parse_response(dec),
         model="mistral-small-latest",
@@ -85,7 +85,7 @@ def test_router_safety_guard_ignores_casual_when_queries_present() -> None:
         casual_reply="Salut !",
         skill_queries=["RAG"],
     )
-    out = run_step1_thread_router(
+    out = route_thread_message(
         call_fn=lambda fn, **kw: fn(**kw),
         client_parse_fn=lambda **kw: _fake_parse_response(dec),
         model="mistral-small-latest",

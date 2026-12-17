@@ -23,7 +23,7 @@ from backend.core.llm import (
     verify_mistral_connection,
 )
 from backend.domains.intake.rules import build_reference_calendar
-from backend.domains.intake.thread_router import run_step1_thread_router
+from backend.domains.intake.thread_router import route_thread_message
 from backend.domains.staffing.cutover.prompts import (
     CHANGE_OF_PLAN_PROMPT_V1,
     CHANGE_OF_PLAN_PROMPTS,
@@ -165,7 +165,7 @@ class ChangeOfPlanAgent:
                 if (router_model is not None and "large" in eff_router_model)
                 else None
             )
-            step1 = run_step1_thread_router(
+            routing = route_thread_message(
                 call_fn=self._call_with_retry,
                 client_parse_fn=self._client.chat.parse,
                 model=eff_router_model,
@@ -173,14 +173,14 @@ class ChangeOfPlanAgent:
                 stage="t2",
                 reasoning_effort=eff_router_reasoning,
             )
-            prompt_tokens += step1.prompt_tokens
-            completion_tokens += step1.completion_tokens
+            prompt_tokens += routing.prompt_tokens
+            completion_tokens += routing.completion_tokens
             cost_usd += estimate_cost_usd(
-                eff_router_model, step1.prompt_tokens, step1.completion_tokens
+                eff_router_model, routing.prompt_tokens, routing.completion_tokens
             )
-            tool_records = step1.tool_records
+            tool_records = routing.tool_records
 
-            if step1.casual_reply:
+            if routing.casual_reply:
                 latency_ms = (time.perf_counter() - t0) * 1000.0
                 evaluated_casual = EvaluatedChangeOfPlanResult(
                     intent="off_topic",
@@ -189,7 +189,7 @@ class ChangeOfPlanAgent:
                     actions=[],
                     timing_regime="no_action",
                     overall_status="no_action",
-                    assistant_reply=step1.casual_reply,
+                    assistant_reply=routing.casual_reply,
                 )
                 return ChangeOfPlanRunTrace(
                     model=eff_router_model,
@@ -199,7 +199,7 @@ class ChangeOfPlanAgent:
                     raw_extraction=None,
                     input_prompt=base_prompt,
                     raw_llm_json=json.dumps(
-                        {"tool": "reply_casual", "reply": step1.casual_reply},
+                        {"tool": "reply_casual", "reply": routing.casual_reply},
                         ensure_ascii=False,
                     ),
                     latency_ms=latency_ms,
@@ -210,14 +210,14 @@ class ChangeOfPlanAgent:
                     error=None,
                 )
 
-            if step1.skill_out is not None or step1.job_out is not None:
+            if routing.skill_out is not None or routing.job_out is not None:
                 final_user_prompt = build_change_of_plan_user_prompt(
                     user_message,
                     active_plan=active_plan,
                     reference_date=ref,
                     recent_thread_messages=recent_thread_messages,
-                    skill_search_results=step1.skill_out,
-                    job_search_results=step1.job_out,
+                    skill_search_results=routing.skill_out,
+                    job_search_results=routing.job_out,
                 )
 
             kwargs: dict[str, Any] = {
