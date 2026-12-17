@@ -88,7 +88,9 @@ _FIELD_LABELS: dict[str, str] = {
 
 
 def build_reference_calendar(reference_date: dt.date, weeks: int = 8) -> str:
-    """Compact ~60-token calendar anchor so small LLMs resolve relative dates reliably."""
+    """Build a compact (~60-token) calendar anchor injected into LLM prompts so relative dates
+    (e.g. 'next Monday', 'first Monday of next month') resolve unambiguously without math errors.
+    """
     day_name = reference_date.strftime("%A")
     monday_this_week = reference_date - dt.timedelta(days=reference_date.weekday())
     this_week_days = ", ".join(
@@ -125,7 +127,11 @@ def _merge_prior_request(
     *,
     project_exclusive_override: bool | None = None,
 ) -> LLMExtractedRequest:
-    """Protect already-known fields from being accidentally dropped during multi-turn rewrite."""
+    """Fill `None` fields on a full-rewrite extraction from its matching `prior` DB request.
+
+    Used when an extraction runs in full-object mode (instead of atomic T1b patches) so already-known
+    fields are never silently dropped, while still clearing stale `city` on region/remote switches.
+    """
     if not prior:
         return extracted
 
@@ -182,6 +188,7 @@ def _match_prior_requests(
     *,
     project_exclusive_override: bool | None = None,
 ) -> list[LLMExtractedRequest]:
+    """Align extracted requests with `prior_state["requests"]` (by index or `kind`) and merge each pair."""
     if not prior_state or not prior_state.get("requests"):
         return extracted_reqs
 
@@ -211,7 +218,11 @@ def _match_prior_requests(
 
 
 def _build_grouped_clarification(evaluated_reqs: list[EvaluatedRequest], flags: list[str]) -> str | None:
-    """Render one concise, scoped clarification question asking ONLY for real missing/contradictory fields."""
+    """Build a deterministic fallback clarification prompt listing ONLY missing/contradictory blocking fields.
+
+    Groups questions per request in multi-phase projects and appends a transparent summary of any
+    `assumed_defaults` (e.g. `headcount_needed=1`, `fte_per_slot=1.0`). Returns None when all requests are ready.
+    """
     incomplete = [(i + 1, r) for i, r in enumerate(evaluated_reqs) if r.missing_blocking_fields]
     if not incomplete:
         return None
@@ -252,6 +263,12 @@ def _resolve_fte_and_hours(
     missing: list[str],
     assumed_defaults: dict[str, Any],
 ) -> tuple[float, float]:
+    """Validate and default `fte_per_slot` & `adhoc_hours` according to R2/R3 rules.
+
+    - `workshop`: requires `adhoc_hours > 0`; defaults to `0.0 FTE` remote or `0.5 FTE` for `hard_onsite` (R2).
+    - `scoping`: defaults to `0.25 FTE`; `delivery`: defaults to `1.0 FTE`.
+    - Flags `invalid_fte_over_100` and blocks readiness if FTE is outside valid bounds.
+    """
     adhoc_hours = float(req.adhoc_hours or 0.0)
     raw_fte = req.fte_per_slot
     if req.kind == "workshop":
@@ -292,6 +309,10 @@ def _resolve_dates(
     flags: list[str],
     missing: list[str],
 ) -> tuple[str | None, str | None, str | None]:
+    """Parse and validate ISO dates (R3) for both workshops (exact slot or flexible window) and engagements.
+
+    Flags `contradictory_dates` and marks date fields missing whenever `end_date < start_date`.
+    """
     start_str = req.start_date
     end_str = req.end_date
     workshop_dt = req.workshop_datetime_iso
@@ -343,6 +364,11 @@ def _resolve_location_and_work_mode(
     missing: list[str],
     assumed_defaults: dict[str, Any],
 ) -> tuple[RegionCode | None, str | None, WorkMode | None]:
+    """Normalize `city`, infer `region` from known cities, and enforce R3 location/work_mode completeness.
+
+    - Clears `city` if it conflicts with an explicit `region` or when `work_mode == "remote_ok"`.
+    - Workshops default to `remote_ok` when unspecified; `hard_onsite`/`hybrid` require a `city`.
+    """
     city = normalize_city_name(req.city)
     region = req.region
     if (region is None or region == "GLOBAL") and city:
@@ -377,7 +403,13 @@ def _resolve_skills_and_jobs(
     missing: list[str],
     all_hallucinated_slugs: list[str],
 ) -> tuple[list[str], list[str], dict[str, float], list[str], list[str], list[str]]:
-    """Sanitize canonical skills and expand job profiles into a unified weighted skill vector."""
+    """Sanitize canonical skills, quarantine hallucinated slugs into `emerging_skills`, and expand jobs into weighted skills.
+
+    Weighting scheme:
+    - Both explicit primary skills AND job profiles -> explicit skills get `1.5`, job skills get `0.6 * job_weight`.
+    - Job profiles only -> pure `job_weight`; explicit skills only -> `1.0`.
+    Blocks readiness (`missing.append("skills")`) if neither canonical nor emerging skills remain.
+    """
     valid_explicit_primary: list[str] = []
     valid_adjacent: list[str] = []
     emerging: list[str] = [_normalize_slug(s) for s in req.emerging_skills if s.strip()]
@@ -434,6 +466,7 @@ def _resolve_skills_and_jobs(
 
 
 def _normalize_languages(raw_languages: list[LanguageRequirement] | None) -> list[LanguageRequirement]:
+    """Filter and deduplicate extracted language requirements against the closed ISO-639-1 catalog."""
     valid_langs: list[LanguageRequirement] = []
     seen_codes: set[str] = set()
     for lang in raw_languages or []:
@@ -452,6 +485,11 @@ def _evaluate_single_request(
     flags: list[str],
     all_hallucinated_slugs: list[str],
 ) -> EvaluatedRequest:
+    """Validate one `LLMExtractedRequest` end-to-end (R2/R3/R8) and produce an `EvaluatedRequest`.
+
+    Enforces `pre_sales` scope on `workshop`/`scoping` (R8), resolves headcount/FTE/dates/location/skills/languages,
+    attaches non-blocking warnings (e.g. missing contract value), and sets `status` to `ready` or `needs_info`.
+    """
     missing: list[str] = []
     assumed_defaults: dict[str, Any] = {}
     warnings: list[str] = []
@@ -530,7 +568,9 @@ def _normalize_composite_phase_ordering(
     *,
     is_initial_turn: bool,
 ) -> list[EvaluatedRequest]:
-    """Enforce chronological workshop -> scoping -> delivery ordering, auto-link precedence & R1 inheritance."""
+    """Enforce chronological `workshop -> scoping -> delivery` ordering, auto-link `preceded_by_index`,
+    and on initial turns let an incomplete `scoping` inherit shared region/work_mode/skills from its `delivery` (R1).
+    """
     if len(evaluated_reqs) <= 1:
         return evaluated_reqs
     has_scoping_or_ws = any(r.kind in ("workshop", "scoping") for r in evaluated_reqs)
@@ -611,7 +651,15 @@ def evaluate_intake(
     *,
     prior_state: dict[str, Any] | None = None,
 ) -> EvaluatedIntakeResult:
-    """Apply all deterministic R1-R3 business rules to a raw Mistral extraction."""
+    """Main deterministic gate (R1–R3, R8) converting a raw LLM extraction into an `EvaluatedIntakeResult`.
+
+    1. Short-circuits read-only/rejected intents (`question_about_request`, `off_topic`, `analytics_redirect`,
+       `unsafe_or_rejected`) as `overall_status="no_action"`.
+    2. Merges project/request fields with `prior_state` (when present) and evaluates each request individually.
+    3. Normalizes composite phase ordering & R1 inheritance (`workshop -> scoping -> delivery`).
+    4. Computes aggregate `overall_status` (`ready` | `partial_ready` | `needs_info` | `cancelled` | `no_action`)
+       and generates the grouped clarification question for any missing blocking fields.
+    """
     flags = _dedupe_preserve([f.strip() for f in raw.policy_flags if f.strip()])
 
     if raw.intent in ("question_about_request", "off_topic", "analytics_redirect", "unsafe_or_rejected"):

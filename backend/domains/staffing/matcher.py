@@ -54,6 +54,7 @@ class CandidateMatch:
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize a ranked `CandidateMatch` (scores, free segments, collisions, explanations) for API/UI payloads."""
         return {
             "person_id": self.person_id,
             "full_name": self.full_name,
@@ -134,6 +135,12 @@ _SHORT_TECH_ACRONYMS = frozenset({"ux", "ui", "qa", "ml", "cv", "rl", "go", "bi"
 
 
 def _fts_bio_hits(conn: sqlite3.Connection, keywords: list[str]) -> set[str]:
+    """Query SQLite FTS5 (`people_fts`) for specialists whose role title or bio matches extracted keywords.
+
+    Keeps multi-word phrases quoted (preventing generic words like 'design' from false-matching),
+    uses exact token matches for short tech acronyms (`ux`, `ml`, `cv`), and prefix matching (`tok*`)
+    for specific 3+ char terms outside `_GENERIC_BIO_STOPWORDS`. Returns matching `person_id`s.
+    """
     clauses: list[str] = []
     for kw in keywords:
         words = re.findall(r"[a-zA-Z0-9]+", str(kw).lower())
@@ -173,7 +180,21 @@ def match_candidates_for_request(
     include_unavailable: bool = False,
     limit: int = 25,
 ) -> list[CandidateMatch]:
-    """Run deterministic 3NF SQL + FTS5 matching for a staffing request."""
+    """Deterministically rank the 420-specialist pool for a staffing request (0 LLM, < 30ms).
+
+    Pipeline executed per active specialist:
+    1. Exclude specialists who previously declined this exact request (`declined_with_constraint`).
+    2. Hard filters: city (for `hard_onsite`), region / `GLOBAL` / cross-region TZ overlap (`>= 3h`),
+       minimum seniority (`SENIORITY_RANK`), and required language proficiency (`LANG_LEVEL_RANK`).
+    3. Relevance scoring (`skill_score` 0..100): weighted dot-product over canonical `must_have` skills
+       (explicit `1.5` vs job-expanded `0.6*w`) + adjacent skills + SQLite FTS5 bio keyword bonus (`+13`).
+       Pure out-of-catalog/emerging asks require a real `people_fts` bio hit (zero fabricated matches).
+    4. Exact capacity & R2/R4/R5 availability check via `compute_person_window_availability()`
+       (`1.0 - time_off - SUM(confirmed)`, plus `exclusive_focus` & weekly ad-hoc caps on remote workshops).
+    5. Composite `fit_score` (0..100): `skill_score` + continuity bonus from preceding phase (`+10`)
+       + local hub/region bonuses (`+5`/`+4`) - penalties for partial/unavailable or `open_to_adhoc=false`.
+    6. Sort: `full`/`adhoc_eligible` before `partial` before `unavailable`, then `fit_score` desc, then name.
+    """
     req = conn.execute(
         """
         SELECT sr.*, p.customer_name, p.contract_value_usd
