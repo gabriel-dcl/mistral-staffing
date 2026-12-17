@@ -221,11 +221,3 @@ CANONICAL_LANGUAGES: dict[str, str] = {
 }
 
 CANONICAL_REGIONS: tuple[str, ...] = ("EMEA", "NA", "APAC", "LATAM")
-
-
-def format_taxonomy_for_prompt() -> str:
-    """Compact grouped listing of canonical skill slugs (~380 tokens)."""
-    by_cat: dict[str, list[str]] = {}
-    for skill in CANONICAL_SKILLS:
-        by_cat.setdefault(skill.category, []).append(skill.slug)
-    return "\n".join(f"- {cat}: {', '.join(slugs)}" for cat, slugs in by_cat.items())

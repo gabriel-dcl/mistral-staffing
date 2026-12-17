@@ -23,7 +23,6 @@ from backend.domains.analytics.qa_agent import LeadershipToolPlan
 from backend.domains.briefs.prompts import BRIEF_PROMPT_V1
 from backend.domains.intake.prompts import (
     INTAKE_CATALOG_ROUTER_PROMPT,
-    INTAKE_PROMPT_V1,
     INTAKE_V2_EXTRACT_PROMPT,
     INTAKE_V2_PATCH_PROMPT,
     RESPONDER_SYSTEM_PROMPT,
@@ -138,17 +137,6 @@ PROMPTS: list[dict[str, str]] = [
             ensure_ascii=False,
         ),
     },
-    {
-        "id": "t1_v1_legacy",
-        "group": "Archive — Controlled A/B Baseline",
-        "title": "T1 v1 (Legacy Static Taxonomy Baseline — Not Used in Prod)",
-        "const_name": "INTAKE_PROMPT_V1",
-        "source": "backend/domains/intake/prompts.py",
-        "model": "A/B eval baseline only",
-        "mode": "Static 56-skill taxonomy pasted in prompt",
-        "eval_score": "Controlled A/B ref",
-        "text": INTAKE_PROMPT_V1,
-    },
 ]
 
 
@@ -158,14 +146,14 @@ def _est_tokens(text: str) -> int:
 
 def build_html() -> str:
     now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-    total_prod_tokens = sum(_est_tokens(p["text"]) for p in PROMPTS if p["id"] not in ("t1_v1_legacy", "tool_schemas"))
+    total_prod_tokens = sum(_est_tokens(p["text"]) for p in PROMPTS if p["id"] != "tool_schemas")
 
     nav_items = []
     cards = []
     for idx, p in enumerate(PROMPTS, start=1):
         toks = _est_tokens(p["text"])
         lines = len(p["text"].splitlines())
-        collapsed_attr = " open" if p["id"] != "t1_v1_legacy" else ""
+        collapsed_attr = " open"
         nav_items.append(
             f'<a href="#{p["id"]}" class="nav-link" data-id="{p["id"]}">'
             f'<span class="nav-idx">{idx:02d}</span>'

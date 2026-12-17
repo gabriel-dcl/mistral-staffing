@@ -63,8 +63,8 @@ uv run python -m evals.run_all --tasks t1 --models mistral-large-latest --prompt
 uv run python -m evals.run_all --tasks t1b --models mistral-large-latest --prompts v2_patch --reasoning-effort low --workers 4
 uv run python -m evals.run_all --tasks t2 t4 t5 --models mistral-large-latest --prompts v1 --reasoning-effort low --workers 4
 
-# Multi-model A/B comparison (example: T1 v1 static taxonomy vs v2 FTS5 tool calling):
-uv run python -m evals.run_all --tasks t1 --models mistral-small-latest mistral-large-latest --prompts v1 v2 --workers 4
+# Multi-model A/B comparison on T1:
+uv run python -m evals.run_all --tasks t1 --models mistral-small-latest mistral-large-latest --prompts v2 --workers 4
 ```
 
 ### 3. Live Full-Stack Multi-Role E2E Journeys

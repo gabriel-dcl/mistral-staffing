@@ -1,11 +1,11 @@
 """Production Hybrid Intake Agent — Mistral SDK v3 (Unified Step 1 Router + `chat.parse`).
 
-Supports head-to-head benchmarking of:
-- `v1`: Single-shot `chat.parse()` with static taxonomy in prompt (baseline).
-- `v2` / `v2_patch` (default production): Unified Step 1 Topic, Casual-Chat & Catalog Router
-  (`mistral-small-latest` + SQLite FTS5 `search_skills` / `search_jobs`) + strict Pydantic
-  `chat.parse()` + transient 503/429 retry + empty-requests safety guard + deterministic
-  `rules.py` (R1-R3).
+Production architecture:
+- Step 1: Unified Topic, Casual-Chat & Catalog Router (`mistral-small-latest` + SQLite FTS5
+  `search_skills` / `search_jobs`).
+- Step 2: Strict Pydantic `chat.parse()` (`mistral-large-latest r=low`) using initial extraction
+  (`v2` -> `LLMIntakeExtraction`) on turn 1 and surgical atomic patches (`v2_patch` ->
+  `LLMCorrectionPatch`) on follow-up turns, validated deterministically by `rules.py` (`R1–R3`).
 """
 
 from __future__ import annotations
@@ -31,7 +31,6 @@ from backend.core.llm import (
     TRANSIENT_MARKERS as _TRANSIENT_MARKERS,
 )
 from backend.domains.intake.prompts import (
-    INTAKE_PROMPT_V1,
     INTAKE_V2_EXTRACT_PROMPT,
     INTAKE_V2_PATCH_PROMPT,
 )
@@ -273,69 +272,67 @@ class IntakeAgent:
         final_user_prompt = base_prompt
 
         try:
-            use_tool_router = active_ver in ("v2", "v2_patch")
             use_patch_mode = active_ver == "v2_patch" and bool(prior_state)
 
-            if use_tool_router:
-                # Unified Step 1 Topic, Casual-Chat & Catalog Router (`mistral-small-latest` by default
-                # across BOTH production and evals, overridable via `router_model` for A/B sweeps).
-                eff_router_model = router_model or self.default_router_model
-                eff_router_reasoning = (
-                    active_reasoning
-                    if (router_model is not None and "large" in eff_router_model)
-                    else None
+            # Unified Step 1 Topic, Casual-Chat & Catalog Router (`mistral-small-latest` by default
+            # across BOTH production and evals, overridable via `router_model` for A/B sweeps).
+            eff_router_model = router_model or self.default_router_model
+            eff_router_reasoning = (
+                active_reasoning
+                if (router_model is not None and "large" in eff_router_model)
+                else None
+            )
+            step1 = run_step1_thread_router(
+                call_fn=self._call_with_retry,
+                client_parse_fn=self._client.chat.parse,
+                model=eff_router_model,
+                user_prompt=base_prompt,
+                stage="t1b" if prior_state else "t1",
+                reasoning_effort=eff_router_reasoning,
+            )
+            prompt_tokens += step1.prompt_tokens
+            completion_tokens += step1.completion_tokens
+            cost_usd += estimate_cost_usd(
+                eff_router_model, step1.prompt_tokens, step1.completion_tokens
+            )
+            tool_records = step1.tool_records
+
+            # 1-hop dynamic conversational reply (zero regex, zero Step 2 Large 4 call!)
+            if step1.casual_reply:
+                latency_ms = (time.perf_counter() - t0) * 1000.0
+                evaluated_casual = EvaluatedIntakeResult(
+                    intent="off_topic",
+                    requests=[],
+                    overall_status="no_action",
+                    assistant_reply=step1.casual_reply,
                 )
-                step1 = run_step1_thread_router(
-                    call_fn=self._call_with_retry,
-                    client_parse_fn=self._client.chat.parse,
+                return IntakeRunTrace(
                     model=eff_router_model,
-                    user_prompt=base_prompt,
-                    stage="t1b" if prior_state else "t1",
-                    reasoning_effort=eff_router_reasoning,
+                    prompt_version=active_ver,
+                    schema_valid=True,
+                    evaluated=evaluated_casual,
+                    raw_extraction=None,
+                    input_prompt=base_prompt,
+                    raw_llm_json=json.dumps(
+                        {"tool": "reply_casual", "reply": step1.casual_reply},
+                        ensure_ascii=False,
+                    ),
+                    latency_ms=latency_ms,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    cost_usd=cost_usd,
+                    tool_calls=tool_records,
+                    error=None,
                 )
-                prompt_tokens += step1.prompt_tokens
-                completion_tokens += step1.completion_tokens
-                cost_usd += estimate_cost_usd(
-                    eff_router_model, step1.prompt_tokens, step1.completion_tokens
-                )
-                tool_records = step1.tool_records
 
-                # 1-hop dynamic conversational reply (zero regex, zero Step 2 Large 4 call!)
-                if step1.casual_reply:
-                    latency_ms = (time.perf_counter() - t0) * 1000.0
-                    evaluated_casual = EvaluatedIntakeResult(
-                        intent="off_topic",
-                        requests=[],
-                        overall_status="no_action",
-                        assistant_reply=step1.casual_reply,
-                    )
-                    return IntakeRunTrace(
-                        model=eff_router_model,
-                        prompt_version=active_ver,
-                        schema_valid=True,
-                        evaluated=evaluated_casual,
-                        raw_extraction=None,
-                        input_prompt=base_prompt,
-                        raw_llm_json=json.dumps(
-                            {"tool": "reply_casual", "reply": step1.casual_reply},
-                            ensure_ascii=False,
-                        ),
-                        latency_ms=latency_ms,
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        cost_usd=cost_usd,
-                        tool_calls=tool_records,
-                        error=None,
-                    )
-
-                final_user_prompt = build_intake_user_prompt(
-                    user_message,
-                    reference_date=reference_date,
-                    prior_state=prior_state,
-                    recent_thread_messages=recent_thread_messages,
-                    skill_search_results=step1.skill_out,
-                    job_search_results=step1.job_out,
-                )
+            final_user_prompt = build_intake_user_prompt(
+                user_message,
+                reference_date=reference_date,
+                prior_state=prior_state,
+                recent_thread_messages=recent_thread_messages,
+                skill_search_results=step1.skill_out,
+                job_search_results=step1.job_out,
+            )
 
             if use_patch_mode and prior_state is not None:
                 patch_obj, raw_content, p2, c2 = self._parse_structured(
@@ -385,12 +382,8 @@ class IntakeAgent:
                     error=None,
                 )
 
-            if use_tool_router:
-                system_prompt = INTAKE_V2_EXTRACT_PROMPT
-                cache_key = "mistral-staffing-intake-v2-extract-hybrid"
-            else:
-                system_prompt = INTAKE_PROMPT_V1
-                cache_key = "mistral-staffing-intake-v1-hybrid"
+            system_prompt = INTAKE_V2_EXTRACT_PROMPT
+            cache_key = "mistral-staffing-intake-v2-extract-hybrid"
 
             parsed, raw_content, p2, c2 = self._parse_structured(
                 model=active_model,
