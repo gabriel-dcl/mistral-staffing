@@ -2,7 +2,7 @@
 
 **19 tables relationnelles 3NF** regroupées en 5 clusters + **1 table virtuelle SQLite `FTS5`** (`people_fts`).
 
-- **Vue visuelle interactive (navigateur) :** [`docs/data-schema.html`](data-schema.html) *(filtrage par cluster/parcours, recherche par colonne, inspection des FK)*
+- **Vue visuelle interactive (navigateur) :** [`docs/data-schema.html`](data-schema.html) *(ERD zoom/pan/drag style dbdiagram.io, colonnes PK/FK, recherche et contraintes `CHECK`)*
 - **Source de vérité DDL exécutable :** [`backend/core/schema.sql`](../backend/core/schema.sql)
 - **Moteur :** SQLite WAL + `FTS5` (zéro Docker en local) · schéma ANSI SQL conçu pour migrer proprement vers PostgreSQL (`SELECT ... FOR UPDATE`).
 
