@@ -160,6 +160,10 @@ class PatchStaffingRequestPayload(BaseModel):
 
 @router.post("/api/change-of-plan/parse", response_model=ChangeOfPlanResponse)
 def parse_change_of_plan(payload: ChangeOfPlanRequest) -> ChangeOfPlanResponse:
+    """Stateless dry-run T2 extraction (0 DB writes) for Swagger inspection, model/prompt testing, and HTTP unit tests.
+
+    Production Web and Slack flows apply cutovers via `POST /api/staffing/projects/{project_id}/apply-change`.
+    """
     try:
         agent = ChangeOfPlanAgent()
     except RuntimeError as exc:

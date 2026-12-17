@@ -55,6 +55,10 @@ class ThreadMessageInput(BaseModel):
 
 @router.post("/parse", response_model=IntakeParseResponse)
 def parse_intake(payload: IntakeParseRequest) -> IntakeParseResponse:
+    """Stateless dry-run extraction (0 DB writes) for Swagger inspection, model/prompt testing, and HTTP unit tests.
+
+    Production Web and Slack flows persist conversations via `POST /api/intake/threads/{thread_id}/message`.
+    """
     try:
         agent = IntakeAgent()
     except RuntimeError as exc:
