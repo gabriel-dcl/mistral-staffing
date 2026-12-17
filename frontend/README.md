@@ -19,55 +19,18 @@ The UI is split cleanly into a thin app shell (`App.tsx`), 4 persona studios, re
 
 ```text
 frontend/
-├── vite.config.ts                     # Dev server (port 5173) + /api proxy to FastAPI (port 8000)
-├── tsconfig.tests.json                # Compiles pure src/state/* modules for Node unit tests
-├── tests/
-│   └── staffing.test.mjs              # 6 offline unit tests (patch diffing, offer status, cutover outcomes)
+├── tests/                             # Offline Node unit tests for pure TypeScript state logic
 └── src/
-    ├── main.tsx                       # React entrypoint
-    ├── App.tsx                        # Persona routing, URL deep-links, SSE listener, global ⌘K & Toast
-    ├── types.ts                       # Shared TypeScript API contracts matching FastAPI responses
-    ├── api/
-    │   └── client.ts                  # Typed fetch wrapper for all /api/* endpoints
-    ├── state/                         # Pure, framework-agnostic business/UI logic
-    │   ├── personas.ts                # 4 role definitions, navigation trees, quick specialists, page titles
-    │   ├── offerStatus.ts             # 5-step AL offer pipeline derivation (R9-safe, unit-tested)
-    │   ├── requestEditor.ts           # Minimal-diff PATCH payload builder preserving skill weights (unit-tested)
-    │   ├── cutoverOutcome.ts          # T2 cutover outcome classifier: applied / partial / blocked (unit-tested)
-    │   └── urgent.ts                  # Staffing Manager urgent alert aggregator (declines, cutovers, R5 collisions)
+    ├── api/                           # Typed fetch client for FastAPI endpoints
+    ├── state/                         # Pure, framework-agnostic UI/business logic (unit-tested outside React)
     └── components/
-        ├── layout/
-        │   ├── Sidebar.tsx            # Role-contextual navigation, live badge counts, connection indicator
-        │   └── TopBar.tsx             # Page header, ⌘K trigger, account switcher (with pending specialist hints) & Demo Reset
-        ├── account-lead/
-        │   ├── AccountLeadStudio.tsx  # Router across Demands, Approvals, and Client Briefs
-        │   ├── IntakeThreadWorkspace.tsx # 3-column workspace: Discussions | Chat | Offer Status + Form
-        │   ├── OfferStatusBanner.tsx  # Standalone 5-step status recap card above the request form
-        │   ├── LiveRequestForm.tsx    # Live-filling & keyboard-editable request form (dirty-safe)
-        │   ├── ApprovalsView.tsx      # Pending AL plan approvals with inline rejection feedback
-        │   └── ClientBriefsView.tsx   # R9 external-safe client brief generator (FR/EN) & clipboard copy
-        ├── staffing-manager/
-        │   ├── StaffingManagerStudio.tsx # Triage queue with status/urgent filters & search
-        │   ├── RequestDrawer.tsx      # Slide-over 4-tab drawer container (332 LOC)
-        │   ├── request-drawer/        # Modular drawer tabs
-        │   │   ├── PlansTab.tsx       # Plans A/B + Mini-Gantt, sequential vs parallel propose, 1E replacement
-        │   │   ├── PatchTab.tsx       # Direct criteria editing (locked cleanly on confirmed/partial)
-        │   │   ├── CutoverTab.tsx     # Natural-language T2 change-of-plan input & structured outcome summary
-        │   │   ├── BriefsTab.tsx      # Full project briefs viewer & FR/EN generator
-        │   │   ├── MissingFields.tsx  # Blocking missing-field banner for needs_info requests
-        │   │   └── ganttUtils.ts      # Slot timeline geometry & role color mapping
-        │   ├── UrgentActionsView.tsx  # Dedicated action queue (declines, rejections, collisions, date sync)
-        │   ├── CapacityGanttView.tsx  # Multi-lane team timeline across active & proposed allocations
-        │   └── TalentDirectoryView.tsx # Searchable 420-specialist directory with 1-click specialist switch
-        ├── specialist/
-        │   └── SpecialistStudio.tsx   # Check-in Inbox (accept/decline + .ics), Schedule + 1E absence form, Mission Briefs, Profile
-        ├── leadership/
-        │   └── LeadershipStudio.tsx   # Executive KPIs (contracts, ACV/FTE, ranked regional unfilled), Shortage Alerts, KPI Q&A
-        └── ui/
-            ├── CommandPalette.tsx     # Global ⌘K / Ctrl+K switcher across roles, views, and active requests
-            ├── StatusPill.tsx         # Consistent status badges
-            ├── Toast.tsx              # Non-blocking notification toast
-            └── MistralLogo.tsx        # Brand mark
+        ├── layout/                    # App shell navigation, persona switcher & live status header
+        ├── account-lead/              # Intake chat, offer status recap, live form, approvals & client briefs
+        ├── staffing-manager/          # Triage queue, urgent actions, capacity Gantt & talent directory
+        │   └── request-drawer/        # Modular slide-over tabs (Plans A/B, PATCH editor, Cutover, Briefs)
+        ├── specialist/                # Check-in inbox, personal schedule + 1E absence form & mission briefs
+        ├── leadership/                # Executive KPIs, shortage alerts & grounded SQL Q&A
+        └── ui/                        # Shared primitives (⌘K command palette, status badges, toasts)
 ```
 
 ---

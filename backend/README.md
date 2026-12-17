@@ -13,81 +13,20 @@ The codebase is organized by business domain rather than horizontal layers, with
 
 ```text
 backend/
-├── main.py                      # FastAPI entrypoint, lifespan (DB seed + Slack worker), router wiring, SPA mount
-├── adapters/
-│   └── channel.py               # Channel abstraction (live Slack Socket Mode vs dry_run_simulator fallback)
-├── core/
-│   ├── config.py                # Pydantic Settings (.env loading: Mistral API, DB path, Slack tokens)
-│   ├── db.py                    # SQLite WAL connection pool, db_session(immediate=...), idempotent migrations
-│   ├── events.py                # Post-commit transactional EventBus + role-scoped SSE redaction (R9)
-│   ├── exceptions.py            # Typed domain errors (NotFoundError, ConflictError, ValidationError)
-│   ├── llm.py                   # Mistral SDK v3 client wrapper, retry/timeout, usage & latency tracking
-│   ├── schema.sql               # 19-table 3NF ANSI SQL + FTS5 schema (Postgres-ready)
-│   ├── seed.py                  # Deterministic 420-specialist seeder + demo scenarios (1B, 1A, 2B)
-│   ├── taxonomy.py              # 56 canonical skills, 9 weighted job bundles, ISO languages
-│   └── utils.py                 # Shared helpers
+├── adapters/            # External channel boundary (live Slack Socket Mode vs dry-run simulator)
+├── core/                # Shared kernel (config, SQLite WAL pool, schema/seed, taxonomy, LLM client, EventBus)
 └── domains/
-    ├── intake/                  # T1 initial intake, T1b atomic patches, Step-1 router, UX responder
-    │   ├── thread_router.py     # Step-1 Small 4 chat.parse(RouterDecision) + FTS5 catalog search
-    │   ├── skill_search.py      # In-memory SQLite FTS5 SkillCatalogIndex & JobCatalogIndex (Unicode folded)
-    │   ├── agent.py             # Large 4 (r=low) structured extraction (T1 v2) & atomic patcher (T1b v2_patch)
-    │   ├── prompts.py           # Versioned T1, T1b, Step-1 Router & UX Responder system prompts
-    │   ├── schemas.py           # Strict Pydantic contracts (LLMIntakeExtraction, PatchOperation, ...)
-    │   ├── rules.py             # Deterministic R1–R3 completeness gate, R8 pre-sales tagging, city normalization
-    │   ├── patch_engine.py      # Order-independent apply_correction_patch() & job-to-weighted-skill expansion
-    │   ├── persistence.py       # Transactional DB upsert preserving confirmed requests in multi-phase projects
-    │   ├── repository.py        # Pure-function SQL queries for intake threads
-    │   ├── responder.py         # Small 4 natural EN/FR reply + Python R3 missing-field guard
-    │   ├── service.py           # Conversation orchestration (T1 -> T1b -> T2 routing + optimistic concurrency)
-    │   └── router.py            # /api/intake/* REST endpoints (HTTP-only, 0 SQL)
-    ├── staffing/                # Matching, Plans B (0 LLM), Plan lifecycle, Cutover R7, Read models
-    │   ├── coverage.py          # Single unified slot/window coverage & prorated unfilled-demand engine
-    │   ├── matcher.py           # Deterministic 420-profile weighted skill + FTS5 bio + capacity ranker
-    │   ├── plan_b.py            # 0-LLM Plan A / B1 Relay / B2 Advisor / B3 Shift / B4 Cross-Region / 1D Upgrade
-    │   ├── orchestrator.py      # Shared Web + Slack BEGIN IMMEDIATE transactional orchestrator & async T4 briefs
-    │   ├── plans/               # Modular plan lifecycle package (with backward-compatible plan_service.py facade)
-    │   │   ├── proposal.py      # propose_plan_for_request, withdraw_plan, mark_request_unfilled_and_alert
-    │   │   ├── approvals.py     # respond_staff_checkin (reactive decline loop), decide_plan_by_account_lead
-    │   │   ├── confirmation.py  # validate_plan_allocations_capacity, confirm_plan (R5 + honest bypassed_by_sm)
-    │   │   └── lifecycle_helpers.py # Supersession, R5 collision arbitration, alert auto-close, AL thread sync
-    │   ├── cutover/             # T2 post-staffing change of plan & R7 cutover engine
-    │   │   ├── agent.py         # Large 4 (r=low) 14-action ActionParam extractor + read-only Plan Q&A
-    │   │   ├── prompts.py       # Versioned T2 Change-of-Plan system prompt
-    │   │   ├── schemas.py       # FSM-proof [{key, value}] ActionParam schema
-    │   │   ├── rules.py         # R7 cutover_date = max(today, effective_date), grounding, intent=="change_of_plan" guard
-    │   │   ├── actions.py       # SQL execution for all 14 action types (dates, FTE, HC, skills, kind, cancel)
-    │   │   ├── absence.py       # Mid-flight specialist unavailability (1E) -> completed/partial/replacement
-    │   │   └── service.py       # End-to-end cutover transaction & R9-scoped response builder
-    │   ├── read_models.py       # Queue & active-plan projections with strict R9 AL redaction
-    │   ├── repository.py        # Pure-function staffing lookups
-    │   ├── request_patch_service.py # Direct Web UI PATCH handler (preserves weights, invalidates stale plans)
-    │   └── router.py            # /api/staffing/* & /api/change-of-plan/* endpoints (HTTP-only, 0 SQL)
-    ├── talent/                  # Specialist directory, inbox, capacity calendar math
-    │   ├── capacity.py          # Working-day calendar, 1.0 - PTO - SUM(confirmed), prorated FTE & overlaps
-    │   ├── repository.py        # Pure-function pool, specialist inbox & taxonomy SQL queries
-    │   └── router.py            # /api/talent/* & /api/taxonomy/* endpoints (HTTP-only, 0 SQL)
-    ├── briefs/                  # T4 cloisonned brief writer (3-layer R9 + DLP) & RFC 5545 .ics export
-    │   ├── sanitizer.py         # Layer-1 whitelist + case-insensitive XML spotlighting + Layer-3 DLP scanner
-    │   ├── prompts.py           # Versioned T4 Brief Writer system prompt
-    │   ├── agent.py             # Large 4 (r=low) LLMBriefOutput + in-agent Layer-3 DLP enforcement
-    │   ├── repository.py        # Pure-function customer isolation lookup for Layer-3 DLP
-    │   ├── service.py           # Parallel ThreadPoolExecutor brief generation (client/mission/handover, draft-only)
-    │   ├── ics.py               # .ics download & Google Calendar link generator
-    │   └── router.py            # /api/briefs/* endpoints (HTTP-only, 0 SQL)
-    ├── analytics/               # T5 Leadership KPIs, alerts, grounded SQL Q&A, SSE stream, demo reset
-    │   ├── kpis.py              # Pure SQL R8/R9 KPIs (contracts, ACV/FTE, prorated unfilled, systemic latency)
-    │   ├── prompts.py           # Versioned T5 Tool-Router & Synthesis system prompts
-    │   ├── qa_agent.py          # 2-step chat.parse(LeadershipToolPlan) -> read-only SQL tools -> synthesis
-    │   ├── repository.py        # Pure-function leadership alerts queries & directive updates
-    │   └── router.py            # /api/analytics/*, /api/events/stream, /api/demo/reset (HTTP-only, 0 SQL)
-    └── slack/                   # Live Slack Socket Mode + Block Kit + zero-token Dry-Run Simulator
-        ├── blocks.py            # Block Kit card builders (4 role channels)
-        ├── bridge.py            # EventBus listener dispatching cards asynchronously to Slack channels
-        ├── handlers.py          # Inbound message/button/modal/slash-command handlers calling shared orchestrator
-        ├── socket_worker.py     # Outbound WebSocket Socket Mode lifecycle (0 ngrok)
-        ├── transport.py         # Live WebClient vs in-memory outbox simulator
-        └── router.py            # /api/slack/* status, outbox & simulation endpoints
+    ├── intake/          # Step-1 FTS5 router, T1 intake, T1b atomic patches, R1–R3 rules, UX responder
+    ├── staffing/        # Unified coverage, deterministic matching, Plans B (0 LLM), shared orchestrator
+    │   ├── plans/       # Plan proposal, specialist check-in, AL approval & R5 confirmation lifecycle
+    │   └── cutover/     # T2 post-staffing change of plan, R7 cutover actions & 1E absence replacement
+    ├── talent/          # 420-specialist directory, check-in inbox & working-day capacity calendar math
+    ├── briefs/          # T4 cloisonned brief writer (3-layer R9 + DLP) & RFC 5545 .ics export
+    ├── analytics/       # T5 Leadership KPIs (R8/R9), shortage alerts, 2-step SQL Q&A & SSE stream
+    └── slack/           # Live Slack Socket Mode worker, Block Kit builders, inbound handlers & outbox simulator
 ```
+
+**Domain module convention:** Each domain follows a flat `router.py` (HTTP-only) → services/rules → `repository.py` (SQL functions) layout; AI domains keep versioned system prompts in dedicated `prompts.py` files.
 
 ---
 
@@ -137,20 +76,19 @@ Mistral **never** writes raw SQL, never computes availability or working days, a
 
 ---
 
-## 5. REST & SSE API Reference (40 Endpoints)
+## 5. REST & SSE API Surface
 
-| Domain | Endpoints |
+Interactive OpenAPI documentation (all schemas and endpoints) is served live at `http://127.0.0.1:8000/docs`.
+
+| Route Prefix | Responsibility |
 |---|---|
-| **Health & Taxonomy** | `GET /api/health` · `GET /api/taxonomy/skills` · `GET /api/taxonomy/jobs` |
-| **Intake (`T1` / `T1b`)** | `POST /api/intake/parse` · `GET /api/intake/threads` · `POST /api/intake/threads` · `GET /api/intake/threads/{thread_id}` · `POST /api/intake/threads/{thread_id}/message` |
-| **Staffing & Plans** | `GET /api/staffing/queue` · `PATCH /api/staffing/requests/{request_id}` · `GET /api/staffing/requests/{request_id}/plans` · `POST /api/staffing/requests/{request_id}/propose` · `POST /api/staffing/requests/{request_id}/escalate-unfilled` · `GET /api/staffing/requests/{request_id}/replacement-candidates` · `POST /api/staffing/assign-replacement` · `POST /api/staffing/plans/{plan_id}/al-decision` · `POST /api/staffing/plans/{plan_id}/confirm` · `POST /api/staffing/plans/{plan_id}/withdraw` · `POST /api/staffing/allocations/{allocation_id}/staff-checkin` |
-| **Change of Plan (`T2`)** | `POST /api/change-of-plan/parse` · `POST /api/staffing/projects/{project_id}/apply-change` |
-| **Talent (420 Pool)** | `GET /api/talent/people` · `GET /api/talent/people/{person_id}/inbox` · `POST /api/talent/people/{person_id}/unavailability` |
-| **Briefs (`T4`) & `.ics`** | `POST /api/briefs/generate` · `GET /api/briefs/projects/{project_id}` · `POST /api/briefs/projects/{project_id}/generate-all` · `GET /api/briefs/allocations/{allocation_id}/ics` |
-| **Analytics (`T5`) & Live** | `GET /api/analytics/dashboard` · `POST /api/analytics/qa` · `POST /api/analytics/alerts/{alert_id}/directive` · `GET /api/events/stream` · `POST /api/demo/reset` |
-| **Slack (Live / Dry-Run)** | `GET /api/slack/status` · `GET /api/slack/outbox` · `POST /api/slack/outbox/clear` · `POST /api/slack/simulate/message` · `POST /api/slack/simulate/action` · `POST /api/slack/simulate/view` · `POST /api/slack/simulate/command` |
-
-Interactive OpenAPI docs are served live at `http://127.0.0.1:8000/docs`.
+| `/api/health`, `/api/taxonomy/*` | Service health check, canonical skill & job catalogs |
+| `/api/intake/*` | Direct `T1` parse & multi-turn Account Lead thread conversations (`T1` / `T1b` / `T2`) |
+| `/api/staffing/*`, `/api/change-of-plan/*` | Queue projection, manual PATCH, Plans A/B, propose/approve/confirm/withdraw, `T2` cutover & 1E replacements |
+| `/api/talent/*` | 420-specialist directory, check-in inbox & unavailability declarations |
+| `/api/briefs/*` | Single/batch `T4` cloisonned brief generation & RFC 5545 `.ics` export |
+| `/api/analytics/*`, `/api/events/stream`, `/api/demo/reset` | Leadership KPIs, `T5` grounded Q&A, alert directives, role-scoped SSE stream & scenario reset |
+| `/api/slack/*` | Live Socket Mode status, dry-run outbox inspection & event simulation |
 
 ---
 

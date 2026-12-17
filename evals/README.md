@@ -33,18 +33,14 @@ For the full empirical journey — baseline v1 → FTS5 `search_skills` A/B acro
 
 ```text
 evals/
-├── run_all.py                  # Unified CLI matrix runner (models × prompts × tasks × dry-run)
-├── e2e_live_journeys.py        # 56 live multi-role FastAPI + SQLite + Mistral API journeys
-├── shared/
-│   ├── metrics.py              # Cost estimation, p50/p95 latency, aggregation
-│   └── report.py               # Rich terminal tables, Markdown reports & local .xlsx trace export
-├── t1_intake_search/           # dataset.json (54) + evaluate.py
-├── t1b_intake_corrections/     # dataset.json (38) + evaluate.py
-├── t2_change_of_plan/          # dataset.json (38) + evaluate.py
-├── t4_briefs_and_safety/       # dataset.json (24) + evaluate.py
-├── t5_leadership_qa/           # dataset.json (17) + evaluate.py
-├── blind_generalization/       # dataset.json (20 unseen) + evaluate.py
-└── results/                    # 58 milestone Markdown reports referenced by docs/eval-decisions.md
+├── shared/                    # Cost estimation, latency metrics & Markdown/Excel reporting
+├── t1_intake_search/          # 54 initial intake & FTS5 search cases
+├── t1b_intake_corrections/    # 38 multi-turn atomic patch & offer Q&A cases
+├── t2_change_of_plan/         # 38 post-staffing cutover & plan Q&A cases
+├── t4_briefs_and_safety/      # 24 cloisonned briefs & R9/DLP safety cases
+├── t5_leadership_qa/          # 17 SQL-grounded KPI & anti-surveillance cases
+├── blind_generalization/      # 20 unseen held-out cases across all 5 AI tasks
+└── results/                   # Committed milestone Markdown reports referenced by docs/eval-decisions.md
 ```
 
 ---
